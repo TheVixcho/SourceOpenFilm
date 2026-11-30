@@ -4964,12 +4964,25 @@ impl eframe::App for StudioApp {
                         ui.add(egui::Image::new((tex.id(), egui::vec2(22.0, 22.0))));
                     }
                     ui.heading(egui::RichText::new(self.i18n.t("app_title")).strong());
+                    ui.label(
+                        egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                            .small()
+                            .strong()
+                            .color(theme::ACCENT_BLUE),
+                    );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let set_lbl = self.i18n.t("btn_settings");
                         let set_btn = icons::toggle_button(ctx, self.show_settings, Icon::Settings, &set_lbl);
                         if ui.add(set_btn).clicked() {
                             self.show_settings = !self.show_settings;
+                        }
+                        if ui
+                            .add(icons::button(ctx, Icon::Help, &self.i18n.t("btn_help_discord")))
+                            .on_hover_text(self.i18n.t("btn_help_discord_tip"))
+                            .clicked()
+                        {
+                            ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/AxJJRSh23z"));
                         }
                         let missing_tools = self.missing_tools_count();
                         if missing_tools > 0 {

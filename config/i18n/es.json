@@ -254,6 +254,8 @@
   "comp_revert": "Revertir al Original",
   "comp_reload_preview": "Recargar Vista Previa",
   "btn_settings": "Ajustes",
+  "btn_help_discord": "Ayuda (Discord)",
+  "btn_help_discord_tip": "Únete al Discord The Cursed Apple para ayuda y comunidad: https://discord.gg/AxJJRSh23z",
   "ed_title": "Editor de Animación y Keyframes",
   "ed_character": "Personaje:",
   "ed_empty_viewport_hint": "Editor vacío — elige un personaje en el panel izquierdo para agregar tu primer modelo.",

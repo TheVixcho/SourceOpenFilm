@@ -47,6 +47,7 @@ pub enum Icon {
     Image,
     Public,
     Key,
+    Help,
 }
 
 impl Icon {
@@ -89,6 +90,7 @@ impl Icon {
         Icon::Image,
         Icon::Public,
         Icon::Key,
+        Icon::Help,
     ];
 
     fn png_bytes(self) -> &'static [u8] {
@@ -130,6 +132,7 @@ impl Icon {
             Icon::Image => include_bytes!("../icons/material/image.png"),
             Icon::Public => include_bytes!("../icons/material/public.png"),
             Icon::Key => include_bytes!("../icons/material/key.png"),
+            Icon::Help => include_bytes!("../icons/material/help.png"),
         }
     }
 
@@ -172,6 +175,7 @@ impl Icon {
             Icon::Image => "mat_image",
             Icon::Public => "mat_public",
             Icon::Key => "mat_key",
+            Icon::Help => "mat_help",
         }
     }
 }
