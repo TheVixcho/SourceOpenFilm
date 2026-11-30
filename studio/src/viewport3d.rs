@@ -2830,7 +2830,7 @@ impl ViewportRenderer {
             }
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
-            if bg_kind == BackgroundKind::Image {
+            if use_editor_channels && bg_kind == BackgroundKind::Image {
                 if let Some(bg_tex) = self.bg_image_tex {
                     gl.disable(glow::DEPTH_TEST);
                     gl.use_program(Some(self.bg_quad_program));
@@ -2910,7 +2910,7 @@ impl ViewportRenderer {
             let mut active_map_lights: Vec<SceneLight> = Vec::new();
             let mut active_map_particles: Vec<(Mat4, f32, ParticleEmitter)> = Vec::new();
             if use_map_lights {
-                if bg_kind == BackgroundKind::Env3D {
+                if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                     if let Some(ref env) = self.env_scene {
                         let scl = env_scale.max(0.005);
                         let env_mat = Mat4::from_scale_rotation_translation(
@@ -2965,7 +2965,7 @@ impl ViewportRenderer {
                 }
             }
 
-            if bg_kind == BackgroundKind::Env3D {
+            if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                 if let Some(ref env) = self.env_scene {
                     let env_mat = Mat4::from_scale_rotation_translation(
                         Vec3::splat(env_scale.max(0.005)),

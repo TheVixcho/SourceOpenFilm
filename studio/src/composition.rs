@@ -3,7 +3,8 @@ use crate::icons::{self, Icon};
 use crate::theme;
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use image::{GenericImageView, Rgba};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 /// One editable texture belonging to the current model.
@@ -25,6 +26,156 @@ impl TextureSlot {
     fn active_path(&self) -> &Path {
         self.variant_path.as_deref().unwrap_or(&self.original_path)
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct TextureLibraryPresetMeta {
+    pub name: String,
+    pub created_at: String,
+    pub textures: Vec<String>,
+}
+
+/// One saved modified-texture composition stored inside `<hero_dir>/custom/library/<slug>/`.
+/// Each hero maintains its own independent set of saved texture compositions.
+pub struct TextureLibraryEntry {
+    pub slug: String,
+    pub name: String,
+    pub dir: PathBuf,
+    pub textures: Vec<String>,
+    thumbs: HashMap<String, Option<TextureHandle>>,
+}
+
+impl TextureLibraryEntry {
+    /// Override map `original_tex_name -> saved_preset_png_path` ready to pass to any
+    /// `ViewportRenderer::set_texture_overrides` without mutating working drafts.
+    pub fn override_table(&self) -> HashMap<String, PathBuf> {
+        let mut map = HashMap::new();
+        for tex in &self.textures {
+            let p = self.dir.join(tex);
+            if p.is_file() {
+                map.insert(tex.clone(), p);
+            }
+        }
+        map
+    }
+
+    /// Draw square 2D thumbnails of the modified textures stored in this composition preset.
+    pub fn draw_thumbnails(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, thumb_px: f32) {
+        ui.horizontal_wrapped(|ui| {
+            for tex_name in &self.textures {
+                let path = self.dir.join(tex_name);
+                if !path.is_file() {
+                    continue;
+                }
+                let cache_id = format!("comp_lib_{}_{}", self.dir.display(), tex_name);
+                let entry = self.thumbs.entry(tex_name.clone()).or_insert_with(|| {
+                    load_image_handle(ctx, &cache_id, &path, 160)
+                });
+                if let Some(handle) = entry.as_ref() {
+                    let (w, h) = image::image_dimensions(&path).unwrap_or((0, 0));
+                    let sz = egui::vec2(thumb_px, thumb_px);
+                    let resp = ui.add(
+                        egui::Image::new((handle.id(), sz))
+                            .rounding(4.0),
+                    );
+                    resp.on_hover_text(format!("{tex_name} ({w}x{h})"));
+                }
+            }
+        });
+    }
+}
+
+pub fn sanitize_preset_slug(name: &str) -> String {
+    let mut slug = String::new();
+    let mut last_us = false;
+    for ch in name.trim().chars() {
+        let lc = ch.to_ascii_lowercase();
+        if lc.is_ascii_alphanumeric() {
+            slug.push(lc);
+            last_us = false;
+        } else if !last_us && !slug.is_empty() {
+            slug.push('_');
+            last_us = true;
+        }
+    }
+    while slug.ends_with('_') {
+        slug.pop();
+    }
+    if slug.is_empty() {
+        "custom_look".to_string()
+    } else {
+        slug
+    }
+}
+
+/// Scan `<model_dir>/custom/library/*/preset.json` for all saved compositions of `glb`.
+pub fn list_hero_texture_library(glb: &Path) -> Vec<TextureLibraryEntry> {
+    let Some(dir) = glb.parent() else {
+        return Vec::new();
+    };
+    list_library_in_dir(&dir.join("custom").join("library"))
+}
+
+/// Return any directly active modified PNGs under `<model_dir>/custom/*.png` (working draft).
+pub fn active_working_custom_table(glb: &Path) -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+    let Some(dir) = glb.parent() else {
+        return map;
+    };
+    let custom_dir = dir.join("custom");
+    if let Ok(entries) = std::fs::read_dir(&custom_dir) {
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("png") {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    map.insert(name.to_string(), p);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn list_library_in_dir(lib_dir: &Path) -> Vec<TextureLibraryEntry> {
+    let Ok(entries) = std::fs::read_dir(lib_dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for e in entries.flatten() {
+        let p = e.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let meta_path = p.join("preset.json");
+        let Ok(raw) = std::fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_str::<TextureLibraryPresetMeta>(&raw) else {
+            continue;
+        };
+        let valid_textures: Vec<String> = meta
+            .textures
+            .into_iter()
+            .filter(|t| p.join(t).is_file())
+            .collect();
+        if valid_textures.is_empty() {
+            continue;
+        }
+        let slug = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("preset")
+            .to_string();
+        out.push(TextureLibraryEntry {
+            slug,
+            name: meta.name,
+            dir: p,
+            textures: valid_textures,
+            thumbs: HashMap::new(),
+        });
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -63,6 +214,13 @@ pub struct CompositionState {
     pub painting: bool,
     /// Whether the live override table needs to be pushed to the viewport.
     pub overrides_dirty: bool,
+    /// Dedicated hidden-parts state for Composition's 3D Paint viewport (never mutates Editor).
+    pub hidden_parts: BTreeSet<String>,
+    pub part_search: String,
+    /// Name input when saving modified textures into this hero's library.
+    pub preset_name_input: String,
+    /// Saved compositions belonging to `model_dir` (`<model_dir>/custom/library/`).
+    pub library_entries: Vec<TextureLibraryEntry>,
 }
 
 impl Default for CompositionState {
@@ -86,6 +244,10 @@ impl Default for CompositionState {
             can_undo_paint: false,
             painting: false,
             overrides_dirty: false,
+            hidden_parts: BTreeSet::new(),
+            part_search: String::new(),
+            preset_name_input: String::new(),
+            library_entries: Vec::new(),
         }
     }
 }
@@ -103,6 +265,9 @@ impl CompositionState {
             self.last_paint_pos = None;
             self.can_undo_paint = false;
             self.painting = false;
+            self.hidden_parts.clear();
+            self.part_search.clear();
+            self.library_entries.clear();
             return;
         };
         let dir = glb.parent().map(Path::to_path_buf);
@@ -117,6 +282,9 @@ impl CompositionState {
         self.last_paint_pos = None;
         self.can_undo_paint = false;
         self.painting = false;
+        self.hidden_parts.clear();
+        self.part_search.clear();
+        self.library_entries.clear();
         let Some(dir) = dir else {
             return;
         };
@@ -163,6 +331,10 @@ impl CompositionState {
                 })
                 .unwrap_or(0);
             self.selected = Some(preferred);
+        }
+        self.refresh_library();
+        if self.preset_name_input.trim().is_empty() {
+            self.preset_name_input = format!("Custom {}", self.library_entries.len() + 1);
         }
         self.overrides_dirty = true;
     }
@@ -217,6 +389,126 @@ impl CompositionState {
         self.model_dir.as_ref().map(|d| d.join("custom"))
     }
 
+    pub fn library_dir(&self) -> Option<PathBuf> {
+        self.custom_dir().map(|d| d.join("library"))
+    }
+
+    pub fn refresh_library(&mut self) {
+        self.library_entries = self
+            .library_dir()
+            .map(|d| list_library_in_dir(&d))
+            .unwrap_or_default();
+    }
+
+    pub fn modified_slots_count(&self) -> usize {
+        self.slots.iter().filter(|s| s.variant_path.is_some()).count()
+    }
+
+    /// Save all currently modified textures for this model into its own hero texture library
+    /// (`<model_dir>/custom/library/<slug>/`) so they can be viewed & applied per-character.
+    pub fn save_current_to_library(&mut self, name: &str) -> Result<String, String> {
+        let Some(lib_dir) = self.library_dir() else {
+            return Err("No model loaded".to_string());
+        };
+        let modified: Vec<(String, PathBuf)> = self
+            .slots
+            .iter()
+            .filter_map(|s| s.variant_path.as_ref().map(|p| (s.original_name.clone(), p.clone())))
+            .collect();
+        if modified.is_empty() {
+            return Err("No modified textures to save yet".to_string());
+        }
+        let clean_name = if name.trim().is_empty() {
+            format!("Custom {}", self.library_entries.len() + 1)
+        } else {
+            name.trim().to_string()
+        };
+        let slug = sanitize_preset_slug(&clean_name);
+        let preset_dir = lib_dir.join(&slug);
+        if preset_dir.exists() {
+            let _ = std::fs::remove_dir_all(&preset_dir);
+        }
+        std::fs::create_dir_all(&preset_dir).map_err(|e| e.to_string())?;
+
+        let mut saved_names = Vec::with_capacity(modified.len());
+        for (orig_name, src_path) in modified {
+            if src_path.is_file() {
+                let dst = preset_dir.join(&orig_name);
+                std::fs::copy(&src_path, &dst).map_err(|e| e.to_string())?;
+                saved_names.push(orig_name);
+            }
+        }
+        if saved_names.is_empty() {
+            let _ = std::fs::remove_dir_all(&preset_dir);
+            return Err("No modified PNG files found on disk".to_string());
+        }
+        let meta = TextureLibraryPresetMeta {
+            name: clean_name.clone(),
+            created_at: format!("{:?}", std::time::SystemTime::now()),
+            textures: saved_names,
+        };
+        let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+        std::fs::write(preset_dir.join("preset.json"), meta_json).map_err(|e| e.to_string())?;
+
+        self.refresh_library();
+        self.preset_name_input = format!("Custom {}", self.library_entries.len() + 1);
+        Ok(clean_name)
+    }
+
+    /// Load a saved hero texture preset from the library into active working `custom/` slots.
+    pub fn load_library_preset(&mut self, idx: usize) -> Result<String, String> {
+        let Some(entry) = self.library_entries.get(idx) else {
+            return Err("Preset not found".to_string());
+        };
+        let Some(custom_dir) = self.custom_dir() else {
+            return Err("No model loaded".to_string());
+        };
+        let entry_name = entry.name.clone();
+        let entry_dir = entry.dir.clone();
+        let entry_textures = entry.textures.clone();
+
+        std::fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
+        // Clear previous direct working PNGs inside `custom/` without touching `custom/library/`.
+        if let Ok(existing) = std::fs::read_dir(&custom_dir) {
+            for e in existing.flatten() {
+                let p = e.path();
+                if p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("png") {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        for slot in &mut self.slots {
+            slot.variant_path = None;
+            slot.preview_dirty = true;
+        }
+        for tex_name in &entry_textures {
+            let src = entry_dir.join(tex_name);
+            let dst = custom_dir.join(tex_name);
+            if src.is_file() {
+                std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+                if let Some(slot) = self.slots.iter_mut().find(|s| &s.original_name == tex_name) {
+                    slot.variant_path = Some(dst);
+                    slot.preview_dirty = true;
+                }
+            }
+        }
+        self.overrides_dirty = true;
+        Ok(entry_name)
+    }
+
+    /// Remove a saved composition preset from this hero's library.
+    pub fn delete_library_preset(&mut self, idx: usize) -> Result<String, String> {
+        let Some(entry) = self.library_entries.get(idx) else {
+            return Err("Preset not found".to_string());
+        };
+        let name = entry.name.clone();
+        if entry.dir.is_dir() {
+            std::fs::remove_dir_all(&entry.dir).map_err(|e| e.to_string())?;
+        }
+        self.refresh_library();
+        Ok(name)
+    }
+
     /// Mark every saved `(tex_name, variant_path)` pair as modified and refresh previews.
     pub fn mark_variants(&mut self, saved: &[(String, PathBuf)]) {
         for (name, path) in saved {
@@ -231,19 +523,28 @@ impl CompositionState {
     }
 }
 
-/// Load an image file into an egui texture for preview.
-fn load_preview(ctx: &egui::Context, name: &str, path: &Path) -> Option<TextureHandle> {
+/// Shared image decoder for texture previews & hero library thumbnails.
+fn load_image_handle(
+    ctx: &egui::Context,
+    cache_id: &str,
+    path: &Path,
+    max_dim: u32,
+) -> Option<TextureHandle> {
     let img = image::open(path).ok()?;
-    // Downscale previews to keep memory bounded; textures can be 2k+.
-    let img = if img.width() > 512 || img.height() > 512 {
-        img.resize(512, 512, image::imageops::FilterType::Triangle)
+    let img = if img.width() > max_dim || img.height() > max_dim {
+        img.resize(max_dim, max_dim, image::imageops::FilterType::Triangle)
     } else {
         img
     };
     let rgba = img.to_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
     let color = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-    Some(ctx.load_texture(format!("comp_prev_{name}"), color, TextureOptions::LINEAR))
+    Some(ctx.load_texture(cache_id, color, TextureOptions::LINEAR))
+}
+
+/// Load an image file into an egui texture for preview.
+fn load_preview(ctx: &egui::Context, name: &str, path: &Path) -> Option<TextureHandle> {
+    load_image_handle(ctx, &format!("comp_prev_{name}"), path, 512)
 }
 
 /// Write a tinted copy of `src` into `dst`. Multiplies the color channels by
@@ -298,6 +599,12 @@ pub enum CompositionAction {
     UndoPaint,
     /// Discard the live paint session.
     CancelPaint,
+    /// Save modified composition textures into this hero's texture library.
+    SaveToLibrary(String),
+    /// Apply a saved preset from this hero's texture library into working composition.
+    LoadLibraryPreset(usize),
+    /// Delete a saved preset from this hero's texture library.
+    DeleteLibraryPreset(usize),
 }
 
 pub fn draw_composition_page(
@@ -338,6 +645,26 @@ pub fn draw_composition_page(
                     st.mode = mode;
                 }
             }
+            ui.separator();
+            // Save current modified textures into this hero's texture library.
+            let mod_count = st.modified_slots_count();
+            let can_save_lib = !st.painting && mod_count > 0;
+            ui.label(i18n.t("comp_save_lib_name"));
+            ui.add(
+                egui::TextEdit::singleline(&mut st.preset_name_input)
+                    .desired_width(140.0),
+            );
+            if ui
+                .add_enabled(can_save_lib, icons::accent_button(&ctx, Icon::Save, &i18n.t("comp_save_lib_btn")))
+                .on_disabled_hover_text(i18n.t("comp_save_lib_empty"))
+                .clicked()
+            {
+                let name = st.preset_name_input.clone();
+                if matches!(action, CompositionAction::None) {
+                    action = CompositionAction::SaveToLibrary(name);
+                }
+            }
+
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(dir) = &st.model_dir {
                     let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -349,6 +676,71 @@ pub fn draw_composition_page(
                 }
             });
         });
+
+        // Per-hero saved texture compositions strip (with actual 2D texture thumbnails).
+        if !st.library_entries.is_empty() {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.strong(
+                    egui::RichText::new(i18n.t("comp_hero_lib_heading"))
+                        .small()
+                        .color(theme::ACCENT_AMBER()),
+                );
+                ui.label(
+                    egui::RichText::new(format!("({})", st.library_entries.len()))
+                        .small()
+                        .color(theme::TEXT_MUTED()),
+                );
+            });
+            let ctx = ui.ctx().clone();
+            let mut load_idx: Option<usize> = None;
+            let mut del_idx: Option<usize> = None;
+            egui::ScrollArea::horizontal()
+                .id_salt("comp_hero_lib_scroll")
+                .max_height(88.0)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for (idx, entry) in st.library_entries.iter_mut().enumerate() {
+                            theme::card_frame().show(ui, |ui| {
+                                ui.set_min_width(175.0);
+                                ui.horizontal(|ui| {
+                                    ui.strong(&entry.name);
+                                    ui.label(
+                                        egui::RichText::new(format!("({} tex)", entry.textures.len()))
+                                            .small()
+                                            .color(theme::TEXT_MUTED()),
+                                    );
+                                });
+                                entry.draw_thumbnails(ui, &ctx, 38.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add_enabled(!st.painting, egui::Button::new(i18n.t("comp_lib_load")).small())
+                                        .clicked()
+                                    {
+                                        load_idx = Some(idx);
+                                    }
+                                    if ui
+                                        .add_enabled(!st.painting, icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED()))
+                                        .on_hover_text(i18n.t("comp_lib_delete"))
+                                        .clicked()
+                                    {
+                                        del_idx = Some(idx);
+                                    }
+                                });
+                            });
+                        }
+                    });
+                });
+            if let Some(i) = load_idx {
+                if matches!(action, CompositionAction::None) {
+                    action = CompositionAction::LoadLibraryPreset(i);
+                }
+            } else if let Some(i) = del_idx {
+                if matches!(action, CompositionAction::None) {
+                    action = CompositionAction::DeleteLibraryPreset(i);
+                }
+            }
+        }
     });
 
     if st.mode == CompositionMode::Manage {
@@ -686,4 +1078,85 @@ fn draw_manage(
     });
 
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!(
+            "sof_comp_test_{}_{}",
+            label,
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    fn write_tiny_png(path: &Path, rgba: [u8; 4]) {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let img = image::RgbaImage::from_pixel(4, 4, Rgba(rgba));
+        img.save(path).unwrap();
+    }
+
+    #[test]
+    fn sanitize_slug_normalizes_names() {
+        assert_eq!(sanitize_preset_slug("Red Oni Haze!"), "red_oni_haze");
+        assert_eq!(sanitize_preset_slug("   "), "custom_look");
+        assert_eq!(sanitize_preset_slug("Gold-Blue_v2"), "gold_blue_v2");
+    }
+
+    #[test]
+    fn hero_texture_library_saves_lists_loads_and_isolates_per_hero() {
+        let root = temp_dir("hero_lib");
+        let haze_dir = root.join("heroes/haze");
+        let astro_dir = root.join("heroes/astro");
+        std::fs::create_dir_all(&haze_dir).unwrap();
+        std::fs::create_dir_all(&astro_dir).unwrap();
+
+        let haze_glb = haze_dir.join("haze.glb");
+        let astro_glb = astro_dir.join("astro.glb");
+        std::fs::write(&haze_glb, b"glb").unwrap();
+        std::fs::write(&astro_glb, b"glb").unwrap();
+
+        write_tiny_png(&haze_dir.join("haze_v2_color_psd.png"), [20, 20, 20, 255]);
+        write_tiny_png(&astro_dir.join("astro_v2_color_psd.png"), [180, 90, 30, 255]);
+
+        // Modify Haze's texture in working custom/ and save into Haze's library.
+        let mut st = CompositionState::default();
+        st.sync_to_model(Some(&haze_glb));
+        assert_eq!(st.slots.len(), 1);
+        let custom_haze = haze_dir.join("custom/haze_v2_color_psd.png");
+        write_tiny_png(&custom_haze, [220, 40, 40, 255]);
+        st.mark_variants(&[("haze_v2_color_psd.png".to_string(), custom_haze.clone())]);
+
+        let saved_name = st.save_current_to_library("Crimson Haze").unwrap();
+        assert_eq!(saved_name, "Crimson Haze");
+
+        // Haze's hero library has Crimson Haze; Astro's hero library remains completely empty.
+        let haze_lib = list_hero_texture_library(&haze_glb);
+        assert_eq!(haze_lib.len(), 1);
+        assert_eq!(haze_lib[0].name, "Crimson Haze");
+        assert!(haze_lib[0].override_table().contains_key("haze_v2_color_psd.png"));
+        assert!(list_hero_texture_library(&astro_glb).is_empty());
+
+        // Clearing active custom PNG then loading Crimson Haze from library restores it.
+        let _ = std::fs::remove_file(&custom_haze);
+        st.slots[0].variant_path = None;
+        let loaded = st.load_library_preset(0).unwrap();
+        assert_eq!(loaded, "Crimson Haze");
+        assert!(custom_haze.is_file());
+        assert!(st.slots[0].variant_path.is_some());
+
+        // Deleting removes it cleanly from Haze's library.
+        let deleted = st.delete_library_preset(0).unwrap();
+        assert_eq!(deleted, "Crimson Haze");
+        assert!(list_hero_texture_library(&haze_glb).is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

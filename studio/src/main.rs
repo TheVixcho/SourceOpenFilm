@@ -368,12 +368,24 @@ struct StudioApp {
     export_job: Option<ExportJob>,
     viewport_settings: Arc<Mutex<ViewportSettings>>,
     viewport_renderer: Option<Arc<Mutex<ViewportRenderer>>>,
+    /// Dedicated 3D renderer/state for Composition Texture Studio & 3D Paint.
+    /// Completely separate from Editor so backgrounds are never loaded or shared.
+    paint_settings: Arc<Mutex<ViewportSettings>>,
+    paint_renderer: Option<Arc<Mutex<ViewportRenderer>>>,
+    /// Model currently loaded inside Composition's 3D Paint viewport.
+    paint_glb: Option<PathBuf>,
     /// Independent renderer/state for the Viewer library preview. Kept separate
     /// so previewing assets never changes the model loaded in the Editor.
     preview_settings: Arc<Mutex<ViewportSettings>>,
     preview_renderer: Option<Arc<Mutex<ViewportRenderer>>>,
     /// Asset currently previewed in the Viewer library (Viewer-only).
     library_preview_glb: Option<PathBuf>,
+    /// Saved Composition texture presets for `library_preview_glb` (varies per hero).
+    library_hero_textures: Vec<composition::TextureLibraryEntry>,
+    /// Active texture preset slug being previewed in Viewer Library (`None` = Original).
+    library_active_preset_slug: Option<String>,
+    /// Deferred Editor background from startup autosave (loaded only when entering Editor).
+    pending_editor_bg: Option<(BackgroundKind, Option<PathBuf>)>,
     /// Application brand icon texture (from `studio/icons/sof_icon.png`).
     app_icon_tex: Option<egui::TextureHandle>,
     /// Auto-frame the character's face once this GLB finishes async loading in Face Editor.
@@ -444,6 +456,25 @@ impl StudioApp {
             }
         });
 
+        // Dedicated renderer for Composition 3D Paint Studio (strictly no backgrounds).
+        let paint_settings = Arc::new(Mutex::new(ViewportSettings {
+            render_mode: RenderMode::Deadlock,
+            bg_kind: BackgroundKind::None,
+            use_map_lights: false,
+            use_editor_channels: false,
+            show_grid: true,
+            ..ViewportSettings::default()
+        }));
+        let paint_renderer = cc.gl.as_ref().and_then(|gl| {
+            match ViewportRenderer::new(gl, Arc::clone(&paint_settings)) {
+                Ok(r) => Some(Arc::new(Mutex::new(r))),
+                Err(err) => {
+                    state.lock().unwrap().logs.push(format!("Paint viewport init error: {}", err));
+                    None
+                }
+            }
+        });
+
         let mut app = Self {
             render_fps: cfg.default_fps,
             cfg,
@@ -483,9 +514,15 @@ impl StudioApp {
             export_job: None,
             viewport_settings,
             viewport_renderer,
+            paint_settings,
+            paint_renderer,
+            paint_glb: None,
             preview_settings,
             preview_renderer,
             library_preview_glb: None,
+            library_hero_textures: Vec::new(),
+            library_active_preset_slug: None,
+            pending_editor_bg: None,
             app_icon_tex: load_app_icon_texture(&cc.egui_ctx),
             pending_face_focus_glb: None,
             show_deadlock_style_bar: false,
@@ -500,10 +537,11 @@ impl StudioApp {
         let first_glb = app.state.lock().unwrap().local_glbs.first().cloned();
         app.selected_scene = first_scene;
         app.import_source_glb = first_glb;
-        // Restore the last autosaved Editor session so work survives restarts.
+        // Restore the last autosaved Editor session cleanly while deferring any heavy
+        // background map until the user actually enters the Editor workspace.
         let autosave = app.autosave_path();
         if autosave.is_file() {
-            app.load_editor_project_from_path(&autosave);
+            app.load_editor_project_from_path_inner(&autosave, true);
         }
         // Start with the Editor completely empty so launching and entering
         // the Editor is instantaneous; the user picks the first model on demand.
@@ -1481,11 +1519,59 @@ impl StudioApp {
     }
 
     /// Load a model into the Viewer's independent preview renderer. Never
-    /// touches the Editor's model/state.
+    /// touches the Editor's model/state and never loads any background.
     fn request_preview_load(&self, glb: PathBuf) {
+        if let Ok(mut pv) = self.preview_settings.lock() {
+            pv.bg_kind = BackgroundKind::None;
+            pv.use_map_lights = false;
+            pv.use_editor_channels = false;
+        }
         if let Some(ref r) = self.preview_renderer {
             if let Ok(mut guard) = r.lock() {
                 guard.request_load(glb);
+            }
+        }
+    }
+
+    /// Load a model into Composition's dedicated 3D Paint renderer. Never touches
+    /// the Editor viewport or loads any background.
+    fn request_paint_load(&mut self, glb: PathBuf) {
+        self.paint_glb = Some(glb.clone());
+        self.composition.sync_to_model(Some(&glb));
+        let overrides = self.composition.override_table();
+        self.composition.overrides_dirty = false;
+        if let Ok(mut pv) = self.paint_settings.lock() {
+            pv.bg_kind = BackgroundKind::None;
+            pv.use_map_lights = false;
+            pv.use_editor_channels = false;
+            pv.hidden_parts = self.composition.hidden_parts.clone();
+        }
+        if let Some(ref r) = self.paint_renderer {
+            if let Ok(mut guard) = r.lock() {
+                guard.cancel_paint();
+                guard.set_texture_overrides(overrides);
+                guard.request_load(glb);
+            }
+        }
+    }
+
+    /// Refresh the cached per-hero texture library list for the currently selected Viewer Library asset.
+    fn refresh_library_hero_textures(&mut self) {
+        self.library_hero_textures = self
+            .library_preview_glb
+            .as_deref()
+            .map(composition::list_hero_texture_library)
+            .unwrap_or_default();
+        if let Some(ref active) = self.library_active_preset_slug {
+            if active != "__working_custom__"
+                && !self.library_hero_textures.iter().any(|e| &e.slug == active)
+            {
+                self.library_active_preset_slug = None;
+                if let Some(ref r) = self.preview_renderer {
+                    if let Ok(mut guard) = r.lock() {
+                        guard.set_texture_overrides(std::collections::HashMap::new());
+                    }
+                }
             }
         }
     }
@@ -3969,23 +4055,48 @@ impl StudioApp {
         }
     }
 
-    /// 3D viewport used by the Composition paint mode. Left-drag paints the
-    /// active texture; right-drag orbits, middle-drag or Shift+drag pans, wheel zooms.
+    /// Dedicated 3D viewport used exclusively by Composition Texture Studio / 3D Paint
+    /// (completely isolated from Editor; never loads or displays a background).
+    /// Left-drag paints the active texture; right-drag orbits, middle-drag or Shift+drag pans, wheel zooms.
     fn draw_paint_viewport(&mut self, ui: &mut egui::Ui, _busy: bool) {
         theme::card_frame().show(ui, |ui| {
-            let mut vp = self.viewport_settings.lock().unwrap();
+            let mut vp = self.paint_settings.lock().unwrap();
+            vp.bg_kind = BackgroundKind::None;
+            vp.use_map_lights = false;
+            vp.use_editor_channels = false;
             // Clay mode hides albedo textures completely; switch to Shaded so paint is visible.
             if vp.render_mode == RenderMode::Clay {
                 vp.render_mode = RenderMode::Shaded;
             }
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 ui.strong(
-                    egui::RichText::new(self.i18n.t("vp_title")).color(theme::ACCENT_AMBER()),
+                    egui::RichText::new(self.i18n.t("comp_paint_vp_title"))
+                        .color(theme::ACCENT_AMBER()),
                 );
+                if let Some(ref p) = self.paint_glb {
+                    if let Some(fname) = p.file_name().and_then(|s| s.to_str()) {
+                        ui.label(egui::RichText::new(format!("· {fname}")).color(theme::TEXT_MUTED()));
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
                     ui.selectable_value(&mut vp.render_mode, RenderMode::Unlit, self.i18n.t("vp_mode_unlit"));
                     ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
+                    ui.separator();
+                    ui.toggle_value(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
+                    ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
+                    if ui.small_button(self.i18n.t("vp_back")).clicked() {
+                        vp.yaw = std::f32::consts::PI;
+                        vp.pitch = 0.06;
+                    }
+                    if ui.small_button(self.i18n.t("vp_side")).clicked() {
+                        vp.yaw = std::f32::consts::FRAC_PI_2;
+                        vp.pitch = 0.04;
+                    }
+                    if ui.small_button(self.i18n.t("vp_front")).clicked() {
+                        vp.yaw = 0.0;
+                        vp.pitch = 0.04;
+                    }
                 });
             });
 
@@ -4002,7 +4113,7 @@ impl StudioApp {
 
             // Ctrl+Z undoes the last paint stroke while a session is active.
             if painting && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Z)) {
-                if let Some(ref r) = self.viewport_renderer {
+                if let Some(ref r) = self.paint_renderer {
                     if let Ok(mut guard) = r.lock() {
                         if guard.undo_paint() {
                             ui.ctx().request_repaint();
@@ -4044,7 +4155,7 @@ impl StudioApp {
                             erase: self.composition.brush_erase,
                             stroke_start,
                         };
-                        if let Some(ref r) = self.viewport_renderer {
+                        if let Some(ref r) = self.paint_renderer {
                             if let Ok(mut guard) = r.lock() {
                                 guard.request_paint(req);
                             }
@@ -4055,7 +4166,7 @@ impl StudioApp {
                 }
             } else {
                 if self.composition.last_paint_pos.is_some() {
-                    if let Some(ref r) = self.viewport_renderer {
+                    if let Some(ref r) = self.paint_renderer {
                         if let Ok(mut guard) = r.lock() {
                             guard.finish_paint_stroke();
                         }
@@ -4085,9 +4196,15 @@ impl StudioApp {
                     vp.distance = (vp.distance * (1.0 - scroll * 0.0015)).clamp(0.3, 1500.0);
                 }
             }
+            let paint_loading = vp
+                .loading_glb
+                .as_ref()
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .map(ToString::to_string);
             drop(vp);
 
-            if let Some(ref renderer_arc) = self.viewport_renderer {
+            if let Some(ref renderer_arc) = self.paint_renderer {
                 let renderer = Arc::clone(renderer_arc);
                 let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
                     let v = info.viewport_in_pixels();
@@ -4102,6 +4219,17 @@ impl StudioApp {
                     rect,
                     callback: Arc::new(cb),
                 });
+            }
+            if let Some(fname) = paint_loading {
+                let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(260.0, 34.0));
+                ui.painter().rect_filled(badge, 6.0, egui::Color32::from_black_alpha(190));
+                ui.painter().text(
+                    badge.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} {}…", self.i18n.t("vp_loading"), fname),
+                    egui::FontId::proportional(13.0),
+                    theme::ACCENT_AMBER(),
+                );
             }
 
             // Live 1:1 brush cursor ring overlay while painting.
@@ -4686,8 +4814,8 @@ impl StudioApp {
             }
 
             let avail = ui.available_size();
-            // Leave room below for the animation list.
-            let canvas = egui::vec2(avail.x.max(240.0), (avail.y - 170.0).max(200.0));
+            // Leave room below for the hero texture composition library + animation list.
+            let canvas = egui::vec2(avail.x.max(240.0), (avail.y - 245.0).max(200.0));
             let (rect, response) = ui.allocate_exact_size(canvas, egui::Sense::click_and_drag());
 
             if response.dragged() {
@@ -4754,63 +4882,182 @@ impl StudioApp {
                 );
             }
 
-            // --- Animation list + playback for the previewed model ---
-            if self.library_preview_glb.is_some() {
+            // --- Hero Composition Textures Library + Animations below the 3D preview ---
+            if let Some(lib_glb) = self.library_preview_glb.clone() {
                 let anims: Vec<(String, f32)> = self
                     .preview_renderer
                     .as_ref()
                     .and_then(|r| r.lock().ok())
                     .map(|g| g.loaded_anim_names())
                     .unwrap_or_default();
-                if !anims.is_empty() {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        let playing = self.preview_settings.lock().unwrap().playing;
-                        let lbl = if playing { self.i18n.t("vp_pause") } else { self.i18n.t("vp_play") };
-                        if ui.add(theme::primary_button(&lbl)).clicked() {
-                            let mut pv = self.preview_settings.lock().unwrap();
-                            pv.playing = !pv.playing;
+                let mut jump_to_comp = false;
+                ui.separator();
+                ui.columns(2, |cols| {
+                    // LEFT: Per-hero saved Composition textures (shows actual texture thumbnails).
+                    let tex_ui = &mut cols[0];
+                    let ctx = tex_ui.ctx().clone();
+                    tex_ui.horizontal(|ui| {
+                        ui.add(icons::image(&ctx, Icon::Brush, 14.0, theme::ACCENT_AMBER()));
+                        ui.strong(
+                            egui::RichText::new(self.i18n.t("lib_hero_tex_heading"))
+                                .color(theme::ACCENT_AMBER()),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(icons::small_button(&ctx, Icon::Brush, &self.i18n.t("lib_hero_tex_open_comp")))
+                                .clicked()
+                            {
+                                jump_to_comp = true;
+                            }
+                        });
+                    });
+
+                    let working_draft = composition::active_working_custom_table(&lib_glb);
+                    tex_ui.horizontal_wrapped(|ui| {
+                        let is_orig = self.library_active_preset_slug.is_none();
+                        if ui
+                            .selectable_label(is_orig, self.i18n.t("lib_hero_tex_original"))
+                            .clicked()
+                            && !is_orig
+                        {
+                            self.library_active_preset_slug = None;
+                            if let Some(ref r) = self.preview_renderer {
+                                if let Ok(mut guard) = r.lock() {
+                                    guard.set_texture_overrides(std::collections::HashMap::new());
+                                }
+                            }
                         }
-                        let cur = self
-                            .preview_settings
-                            .lock()
-                            .unwrap()
-                            .active_anim_name
-                            .clone()
-                            .unwrap_or_else(|| "...".to_string());
-                        let short = cur.rsplit('/').next().unwrap_or(&cur).to_string();
-                        ui.label(
-                            egui::RichText::new(self.i18n.tf("lib_anim_count", "count", anims.len()))
+                        if !working_draft.is_empty() {
+                            let is_draft =
+                                self.library_active_preset_slug.as_deref() == Some("__working_custom__");
+                            if ui
+                                .selectable_label(
+                                    is_draft,
+                                    format!("* {} ({})", self.i18n.t("lib_hero_tex_draft"), working_draft.len()),
+                                )
+                                .clicked()
+                            {
+                                self.library_active_preset_slug = Some("__working_custom__".to_string());
+                                if let Some(ref r) = self.preview_renderer {
+                                    if let Ok(mut guard) = r.lock() {
+                                        guard.set_texture_overrides(working_draft.clone());
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                    let mut apply_idx: Option<usize> = None;
+                    let active_slug = self.library_active_preset_slug.clone();
+                    if self.library_hero_textures.is_empty() {
+                        tex_ui.label(
+                            egui::RichText::new(self.i18n.t("lib_hero_tex_empty"))
                                 .small()
                                 .color(theme::TEXT_MUTED()),
                         );
-                        ui.label(egui::RichText::new(short).color(theme::ACCENT_GREEN()));
-                    });
-                    egui::ScrollArea::vertical()
-                        .id_salt("lib_anim_list")
-                        .max_height(120.0)
-                        .show(ui, |ui| {
-                            for (name, dur) in &anims {
-                                let short = name.rsplit('/').next().unwrap_or(name);
-                                let sel = self
-                                    .preview_settings
-                                    .lock()
-                                    .unwrap()
-                                    .active_anim_name
-                                    .as_deref()
-                                    == Some(name.as_str());
-                                if ui
-                                    .selectable_label(sel, format!("{short}  ({dur:.1}s)"))
-                                    .clicked()
-                                {
-                                    let mut pv = self.preview_settings.lock().unwrap();
-                                    pv.active_anim_name = Some(name.clone());
-                                    pv.current_time = 0.0;
-                                    pv.anim_duration = dur.max(0.01);
-                                    pv.playing = true;
+                    } else {
+                        egui::ScrollArea::vertical()
+                            .id_salt("lib_hero_textures_scroll")
+                            .max_height(155.0)
+                            .show(tex_ui, |ui| {
+                                for (idx, entry) in self.library_hero_textures.iter_mut().enumerate() {
+                                    let is_active = active_slug.as_deref() == Some(entry.slug.as_str());
+                                    theme::card_frame().show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.strong(&entry.name);
+                                            ui.label(
+                                                egui::RichText::new(format!("({} tex)", entry.textures.len()))
+                                                    .small()
+                                                    .color(theme::TEXT_MUTED()),
+                                            );
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                let lbl = if is_active {
+                                                    self.i18n.t("lib_hero_tex_active")
+                                                } else {
+                                                    self.i18n.t("lib_hero_tex_preview")
+                                                };
+                                                let btn = if is_active {
+                                                    theme::accent_button(&lbl).small()
+                                                } else {
+                                                    egui::Button::new(lbl).small()
+                                                };
+                                                if ui.add(btn).clicked() {
+                                                    apply_idx = Some(idx);
+                                                }
+                                            });
+                                        });
+                                        entry.draw_thumbnails(ui, &ctx, 44.0);
+                                    });
+                                }
+                            });
+                    }
+                    if let Some(i) = apply_idx {
+                        if let Some(entry) = self.library_hero_textures.get(i) {
+                            let table = entry.override_table();
+                            self.library_active_preset_slug = Some(entry.slug.clone());
+                            if let Some(ref r) = self.preview_renderer {
+                                if let Ok(mut guard) = r.lock() {
+                                    guard.set_texture_overrides(table);
                                 }
                             }
+                        }
+                    }
+
+                    // RIGHT: Animations list + playback for the previewed model.
+                    let anim_ui = &mut cols[1];
+                    if !anims.is_empty() {
+                        anim_ui.horizontal(|ui| {
+                            let playing = self.preview_settings.lock().unwrap().playing;
+                            let lbl = if playing { self.i18n.t("vp_pause") } else { self.i18n.t("vp_play") };
+                            if ui.add(theme::primary_button(&lbl)).clicked() {
+                                let mut pv = self.preview_settings.lock().unwrap();
+                                pv.playing = !pv.playing;
+                            }
+                            let cur = self
+                                .preview_settings
+                                .lock()
+                                .unwrap()
+                                .active_anim_name
+                                .clone()
+                                .unwrap_or_else(|| "...".to_string());
+                            let short = cur.rsplit('/').next().unwrap_or(&cur).to_string();
+                            ui.label(
+                                egui::RichText::new(self.i18n.tf("lib_anim_count", "count", anims.len()))
+                                    .small()
+                                    .color(theme::TEXT_MUTED()),
+                            );
+                            ui.label(egui::RichText::new(short).color(theme::ACCENT_GREEN()));
                         });
+                        egui::ScrollArea::vertical()
+                            .id_salt("lib_anim_list")
+                            .max_height(155.0)
+                            .show(anim_ui, |ui| {
+                                for (name, dur) in &anims {
+                                    let short = name.rsplit('/').next().unwrap_or(name);
+                                    let sel = self
+                                        .preview_settings
+                                        .lock()
+                                        .unwrap()
+                                        .active_anim_name
+                                        .as_deref()
+                                        == Some(name.as_str());
+                                    if ui
+                                        .selectable_label(sel, format!("{short}  ({dur:.1}s)"))
+                                        .clicked()
+                                    {
+                                        let mut pv = self.preview_settings.lock().unwrap();
+                                        pv.active_anim_name = Some(name.clone());
+                                        pv.current_time = 0.0;
+                                        pv.anim_duration = dur.max(0.01);
+                                        pv.playing = true;
+                                    }
+                                }
+                            });
+                    }
+                });
+                if jump_to_comp {
+                    self.request_paint_load(lib_glb);
+                    self.page = WorkspacePage::Composition;
                 }
             }
         });
@@ -4892,9 +5139,16 @@ impl StudioApp {
                         let name = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
                         let is_sel = self.library_preview_glb.as_ref() == Some(g);
                         if ui.selectable_label(is_sel, name).clicked() {
-                            // Viewer-only preview: load into the preview renderer.
-                            // Does NOT change the Editor's model.
+                            // Viewer-only preview: load into the independent preview renderer
+                            // with no background and load this hero's Composition texture library.
                             self.library_preview_glb = Some(g.clone());
+                            self.library_active_preset_slug = None;
+                            if let Some(ref r) = self.preview_renderer {
+                                if let Ok(mut guard) = r.lock() {
+                                    guard.set_texture_overrides(std::collections::HashMap::new());
+                                }
+                            }
+                            self.refresh_library_hero_textures();
                             self.request_preview_load(g.clone());
                         }
                     }
@@ -5586,6 +5840,10 @@ impl StudioApp {
     /// Load a project file by path into the Editor + viewport. Returns `true`
     /// on success. Shared by the Timeline "Load Project" button and Export.
     fn load_editor_project_from_path(&mut self, path: &Path) -> bool {
+        self.load_editor_project_from_path_inner(path, false)
+    }
+
+    fn load_editor_project_from_path_inner(&mut self, path: &Path, defer_bg: bool) -> bool {
         let root = self.root();
         let txt = match fs::read_to_string(path) {
             Ok(t) => t,
@@ -5640,9 +5898,14 @@ impl StudioApp {
         }
         self.sync_editor_channel_pool();
 
-        // Restore the background in the live viewport.
+        // Restore or defer Editor background so picking/opening models in other pages never loads maps.
         let bg_path = project.bg_path.as_ref().map(PathBuf::from);
-        self.request_viewport_background(project.bg_kind, bg_path);
+        if defer_bg {
+            self.pending_editor_bg = Some((project.bg_kind, bg_path));
+        } else {
+            self.pending_editor_bg = None;
+            self.request_viewport_background(project.bg_kind, bg_path);
+        }
 
         Self::push_log(&self.state, format!("Project loaded: {}", path.display()));
         true
@@ -5725,14 +5988,21 @@ impl eframe::App for StudioApp {
                 }
                 WorkspacePage::Editor => {
                     self.viewport_settings.lock().unwrap().use_editor_channels = true;
+                    if let Some((bg_kind, bg_path)) = self.pending_editor_bg.take() {
+                        self.request_viewport_background(bg_kind, bg_path);
+                    }
                     self.sync_editor_channel_pool();
                 }
                 WorkspacePage::Composition => {
                     self.viewport_settings.lock().unwrap().use_editor_channels = false;
-                    if let Some(ref glb) = self.preview_glb.clone() {
-                        let loaded = self.viewport_settings.lock().unwrap().loaded_glb.clone();
-                        if loaded.as_ref() != Some(glb) {
-                            self.request_viewport_load(glb.clone());
+                    // Composition uses its own dedicated `paint_renderer` (never Editor's viewport).
+                    if self.paint_glb.is_none() {
+                        let initial = self
+                            .library_preview_glb
+                            .clone()
+                            .or_else(|| self.preview_glb.clone());
+                        if let Some(glb) = initial {
+                            self.request_paint_load(glb);
                         }
                     }
                 }
@@ -5848,6 +6118,14 @@ impl eframe::App for StudioApp {
             }
         }
 
+        // Advance Composition's dedicated Paint 3D viewport auto-rotate independently.
+        if self.page == WorkspacePage::Composition && !self.show_settings {
+            let mut pv = self.paint_settings.lock().unwrap();
+            if pv.loaded_glb.is_some() && pv.auto_rotate {
+                pv.yaw += dt * 0.65;
+            }
+        }
+
         let any_ch_loading = self
             .viewport_renderer
             .as_ref()
@@ -5869,8 +6147,7 @@ impl eframe::App for StudioApp {
                     && ((self.page == WorkspacePage::Editor
                         && (self.editor.playing || previewing_anim || vp.auto_rotate))
                         || (self.page == WorkspacePage::Animator
-                            && (self.animator.playing || vp.auto_rotate))
-                        || (self.page == WorkspacePage::Composition && self.composition.painting)));
+                            && (self.animator.playing || vp.auto_rotate))));
             drop(vp);
             // The Viewer library uses the independent preview renderer.
             let preview_active = self.page == WorkspacePage::Viewer
@@ -5880,7 +6157,13 @@ impl eframe::App for StudioApp {
                     pv.loading_glb.is_some()
                         || (pv.loaded_glb.is_some() && (pv.playing || pv.auto_rotate))
                 };
-            editor_active || preview_active
+            // Composition uses its own dedicated Paint 3D renderer.
+            let paint_active = self.page == WorkspacePage::Composition && {
+                let pv = self.paint_settings.lock().unwrap();
+                pv.loading_glb.is_some()
+                    || (pv.loaded_glb.is_some() && (self.composition.painting || pv.auto_rotate))
+            };
+            editor_active || preview_active || paint_active
         };
 
         let newly_cloned = {
@@ -6293,6 +6576,7 @@ impl eframe::App for StudioApp {
                                 }
                             }
                             EditorAction::SetBackground(kind, path) => {
+                                self.pending_editor_bg = None;
                                 if kind == BackgroundKind::Env3D {
                                     if let Some(ref p) = path {
                                         if viewport3d::is_hideout_map(p) {
@@ -6565,15 +6849,49 @@ impl eframe::App for StudioApp {
                     }
 
                     WorkspacePage::Composition => {
-                        self.composition.sync_to_model(self.preview_glb.as_ref());
-                        if let Some(ref r) = self.viewport_renderer {
+                        // Direct model selector inside Composition (never loads any background
+                        // and never changes Editor's scene or channels).
+                        let mut picked_paint_glb: Option<PathBuf> = None;
+                        theme::card_frame().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.add(icons::image(&ctx, Icon::ViewInAr, 15.0, theme::ACCENT_AMBER()));
+                                ui.strong(
+                                    egui::RichText::new(self.i18n.t("comp_model_select"))
+                                        .color(theme::ACCENT_AMBER()),
+                                );
+                                let cur_name = self
+                                    .paint_glb
+                                    .as_ref()
+                                    .and_then(|p| p.file_name())
+                                    .and_then(|s| s.to_str())
+                                    .unwrap_or("...");
+                                egui::ComboBox::from_id_salt("comp_model_picker")
+                                    .width(260.0)
+                                    .selected_text(cur_name)
+                                    .show_ui(ui, |ui| {
+                                        for g in &local_glbs {
+                                            let lbl = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                            let is_cur = self.paint_glb.as_ref() == Some(g);
+                                            if ui.selectable_label(is_cur, lbl).clicked() && !is_cur {
+                                                picked_paint_glb = Some(g.clone());
+                                            }
+                                        }
+                                    });
+                            });
+                        });
+                        if let Some(g) = picked_paint_glb {
+                            self.request_paint_load(g);
+                        }
+
+                        self.composition.sync_to_model(self.paint_glb.as_ref());
+                        if let Some(ref r) = self.paint_renderer {
                             if let Ok(guard) = r.lock() {
                                 self.composition
                                     .sync_paintable_textures(guard.paintable_tex_names());
                                 self.composition.can_undo_paint = guard.can_undo_paint();
                             }
                         }
-                        if self.preview_glb.is_some()
+                        if self.paint_glb.is_some()
                             && self.composition.paintable_textures.is_empty()
                         {
                             ui.ctx().request_repaint();
@@ -6582,14 +6900,14 @@ impl eframe::App for StudioApp {
                             draw_composition_page(ui, &mut self.composition, &self.i18n);
 
                         let comp_part_groups = self
-                            .viewport_renderer
+                            .paint_renderer
                             .as_ref()
                             .and_then(|r| r.lock().ok())
                             .map(|r| r.scene_part_groups())
                             .unwrap_or_default();
 
                         // 3D paint mode: brush controls + parts toggle on the left,
-                        // live 3D viewport with paint capture on the right.
+                        // dedicated Paint 3D viewport (isolated from Editor) on the right.
                         if self.composition.mode == composition::CompositionMode::Paint3D
                             && self.composition.model_dir.is_some()
                         {
@@ -6614,14 +6932,14 @@ impl eframe::App for StudioApp {
                                                     editor::draw_model_parts_ui(
                                                         ui,
                                                         &comp_part_groups,
-                                                        &mut self.editor.hidden_parts,
-                                                        &mut self.editor.part_search,
+                                                        &mut self.composition.hidden_parts,
+                                                        &mut self.composition.part_search,
                                                         &self.i18n,
                                                         "paint_parts",
                                                     );
                                                 });
-                                                self.viewport_settings.lock().unwrap().hidden_parts =
-                                                    self.editor.hidden_parts.clone();
+                                                self.paint_settings.lock().unwrap().hidden_parts =
+                                                    self.composition.hidden_parts.clone();
                                             }
                                         });
                                     self.draw_paint_viewport(&mut cols[1], busy);
@@ -6632,7 +6950,7 @@ impl eframe::App for StudioApp {
                         match comp_action {
                             CompositionAction::None => {}
                             CompositionAction::OverridesChanged(table) => {
-                                if let Some(ref r) = self.viewport_renderer {
+                                if let Some(ref r) = self.paint_renderer {
                                     if let Ok(mut guard) = r.lock() {
                                         guard.set_texture_overrides(table);
                                     }
@@ -6647,7 +6965,7 @@ impl eframe::App for StudioApp {
                             CompositionAction::BeginPaint => {
                                 let sources = self.composition.paint_sources();
                                 let locked = self.composition.paint_target.clone();
-                                if let Some(ref r) = self.viewport_renderer {
+                                if let Some(ref r) = self.paint_renderer {
                                     if let Ok(mut guard) = r.lock() {
                                         match guard.begin_paint(locked, sources) {
                                             Ok(()) => Self::push_log(
@@ -6664,7 +6982,7 @@ impl eframe::App for StudioApp {
                             }
                             CompositionAction::CommitPaint => {
                                 if let Some(custom_dir) = self.composition.custom_dir() {
-                                    if let Some(ref r) = self.viewport_renderer {
+                                    if let Some(ref r) = self.paint_renderer {
                                         let saved = {
                                             let mut guard = r.lock().unwrap();
                                             guard.commit_paint(&custom_dir)
@@ -6695,7 +7013,7 @@ impl eframe::App for StudioApp {
                                 }
                             }
                             CompositionAction::UndoPaint => {
-                                if let Some(ref r) = self.viewport_renderer {
+                                if let Some(ref r) = self.paint_renderer {
                                     if let Ok(mut guard) = r.lock() {
                                         if guard.undo_paint() {
                                             ui.ctx().request_repaint();
@@ -6704,12 +7022,55 @@ impl eframe::App for StudioApp {
                                 }
                             }
                             CompositionAction::CancelPaint => {
-                                if let Some(ref r) = self.viewport_renderer {
+                                if let Some(ref r) = self.paint_renderer {
                                     if let Ok(mut guard) = r.lock() {
                                         guard.cancel_paint();
                                     }
                                 }
                                 Self::push_log(&self.state, "3D paint cancelled.");
+                            }
+                            CompositionAction::SaveToLibrary(preset_name) => {
+                                match self.composition.save_current_to_library(&preset_name) {
+                                    Ok(saved) => {
+                                        self.refresh_library_hero_textures();
+                                        Self::push_log(
+                                            &self.state,
+                                            format!("Saved composition '{}' to hero texture library.", saved),
+                                        );
+                                    }
+                                    Err(e) => Self::push_log(&self.state, e),
+                                }
+                            }
+                            CompositionAction::LoadLibraryPreset(idx) => {
+                                match self.composition.load_library_preset(idx) {
+                                    Ok(loaded) => {
+                                        let table = self.composition.override_table();
+                                        self.composition.overrides_dirty = false;
+                                        if let Some(ref r) = self.paint_renderer {
+                                            if let Ok(mut guard) = r.lock() {
+                                                guard.cancel_paint();
+                                                guard.set_texture_overrides(table);
+                                            }
+                                        }
+                                        Self::push_log(
+                                            &self.state,
+                                            format!("Loaded hero texture preset '{}'.", loaded),
+                                        );
+                                    }
+                                    Err(e) => Self::push_log(&self.state, e),
+                                }
+                            }
+                            CompositionAction::DeleteLibraryPreset(idx) => {
+                                match self.composition.delete_library_preset(idx) {
+                                    Ok(deleted) => {
+                                        self.refresh_library_hero_textures();
+                                        Self::push_log(
+                                            &self.state,
+                                            format!("Deleted hero texture preset '{}'.", deleted),
+                                        );
+                                    }
+                                    Err(e) => Self::push_log(&self.state, e),
+                                }
                             }
                         }
                     }
