@@ -1,9 +1,14 @@
-name: CI (Linux & Windows)
+name: Build & Publish (Linux & Windows x64)
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ "v*" ]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   check-i18n-and-scripts:
@@ -13,10 +18,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Verify i18n parity & Python syntax
+      - name: Verify i18n parity, Python syntax & zero Valve assets
         run: |
           python3 - <<'PY'
-          import json, pathlib, py_compile, re
+          import json, pathlib, py_compile, re, subprocess
           root = pathlib.Path(".")
           en = json.loads((root / "config/i18n/en.json").read_text(encoding="utf-8"))
           es = json.loads((root / "config/i18n/es.json").read_text(encoding="utf-8"))
@@ -27,31 +32,152 @@ jobs:
                   used.add(m.group(1))
           missing = sorted(used - set(en))
           assert not missing, f"Missing i18n keys: {missing}"
-          for py in (root / "scripts").rglob("*.py"):
+          for py in list((root / "scripts").rglob("*.py")) + list((root / "addon").rglob("*.py")):
               py_compile.compile(str(py), doraise=True)
-          print(f"OK: {len(en)} i18n keys in parity, all Python scripts valid.")
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          forbidden = (".vpk", ".glb", ".gltf", ".bin", ".blend", ".mp4", ".webm", ".mov", ".so", ".dll", ".exe")
+          bad = [f for f in tracked if f.lower().endswith(forbidden)]
+          assert not bad, f"Forbidden binary/asset tracked: {bad}"
+          print(f"OK: {len(en)} i18n keys in parity, {len(tracked)} clean tracked files.")
           PY
 
-  build-and-test:
+  build-and-package:
+    needs: check-i18n-and-scripts
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            target: x86_64-unknown-linux-gnu
+            bin_name: sourceopenfilm
+            archive_ext: tar.gz
+          - os: windows-latest
+            platform: windows-x64
+            target: x86_64-pc-windows-msvc
+            bin_name: sourceopenfilm.exe
+            archive_ext: zip
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+
       - name: Install Linux GUI/OpenGL build libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev libgl1-mesa-dev pkg-config
+
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: studio
+
       - name: Run unit tests
         working-directory: studio
-        run: cargo test
-      - name: Build release binary
+        run: cargo test --target ${{ matrix.target }}
+
+      - name: Build release binary (x64)
         working-directory: studio
-        run: cargo build --release
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Stage portable distribution (${{ matrix.platform }})
+        shell: bash
+        run: |
+          PKG="SourceOpenFilm-${{ matrix.platform }}"
+          STAGE="dist/${PKG}"
+          mkdir -p "${STAGE}"
+
+          cp "studio/target/${{ matrix.target }}/release/${{ matrix.bin_name }}" "${STAGE}/"
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            chmod +x "${STAGE}/${{ matrix.bin_name }}"
+          fi
+
+          # Runtime config, scripts, Blender addon, and bundled default animations
+          mkdir -p "${STAGE}/config/i18n"
+          cp config/i18n/*.json "${STAGE}/config/i18n/"
+          cp config/paths.example.json "${STAGE}/config/paths.example.json"
+
+          cp -r scripts "${STAGE}/scripts"
+          cp -r addon "${STAGE}/addon"
+
+          mkdir -p "${STAGE}/assets/default_animations"
+          cp assets/default_animations/*.sofanim.json "${STAGE}/assets/default_animations/"
+          for d in assets/heroes assets/maps assets/props assets/textures assets/animations assets/_raw \
+                   scenes/projects scenes/editor_projects scenes/templates \
+                   renders/frames renders/images renders/video \
+                   tools/source2viewer logs; do
+            mkdir -p "${STAGE}/${d}"
+            touch "${STAGE}/${d}/.gitkeep"
+          done
+
+          # Licenses & docs
+          cp README.md LICENSE "${STAGE}/"
+          mkdir -p "${STAGE}/licenses/material-icons"
+          cp studio/icons/material/LICENSE studio/icons/material/NOTICE.md "${STAGE}/licenses/material-icons/"
+
+          # Strip any stray __pycache__
+          find "${STAGE}" -name "__pycache__" -type d -exec rm -rf {} +
+
+          mkdir -p out
+          if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
+            tar -C dist -czf "out/${PKG}.tar.gz" "${PKG}"
+          else
+            (cd dist && 7z a -tzip "../out/${PKG}.zip" "${PKG}")
+          fi
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SourceOpenFilm-${{ matrix.platform }}
+          path: out/SourceOpenFilm-${{ matrix.platform }}.${{ matrix.archive_ext }}
+          retention-days: 14
+
+  publish-release:
+    needs: build-and-package
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        run: |
+          cd artifacts
+          sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release on GitHub (Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            artifacts/SourceOpenFilm-linux-x64.tar.gz
+            artifacts/SourceOpenFilm-windows-x64.zip
+            artifacts/SHA256SUMS.txt
+
+      - name: Publish Rolling Latest Build on GitHub (main/master push)
+        if: "!startsWith(github.ref, 'refs/tags/v')"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: "SourceOpenFilm Latest (Linux & Windows x64)"
+          prerelease: true
+          make_latest: true
+          body: |
+            Automated x64 build from commit `${{ github.sha }}` on `${{ github.ref_name }}`.
+
+            ### Downloads
+            - **Linux x64:** `SourceOpenFilm-linux-x64.tar.gz`
+            - **Windows x64:** `SourceOpenFilm-windows-x64.zip`
+
+            Extract the archive, place `Source2Viewer-CLI` inside `tools/source2viewer/`, and run `sourceopenfilm` (`sourceopenfilm.exe` on Windows).
+          files: |
+            artifacts/SourceOpenFilm-linux-x64.tar.gz
+            artifacts/SourceOpenFilm-windows-x64.zip
+            artifacts/SHA256SUMS.txt

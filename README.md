@@ -28,6 +28,17 @@ Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**
 
 ---
 
+## Download Pre-built Releases (Linux & Windows x64)
+
+Every push automatically compiles and publishes ready-to-run x64 archives on the GitHub **Releases** page:
+
+- **Linux x64:** `SourceOpenFilm-linux-x64.tar.gz` — extract and run `./sourceopenfilm`
+- **Windows x64:** `SourceOpenFilm-windows-x64.zip` — extract and run `sourceopenfilm.exe`
+
+You still only need **Python 3**, **Source2Viewer-CLI** (placed in `tools/source2viewer/`), and optionally **Blender** & **ffmpeg** (or build from source below).
+
+---
+
 ## Requirements (Linux & Windows)
 
 | Tool | Purpose | Linux | Windows (10/11) |
