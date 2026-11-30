@@ -3,6 +3,7 @@
 Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**, built with **Rust (`eframe`/`egui` + OpenGL)**, **Source2Viewer-CLI**, **Blender**, and **ffmpeg** — with **zero** unofficial Valve SDKs and **zero** modification of your Steam installation.
 
 - **Community & Support:** Join our Discord server **The Cursed Apple** — <https://discord.gg/AxJJRSh23z>
+- **Support the project:** Donations help keep the project alive — [![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/vixcho) <https://ko-fi.com/vixcho>
 
 ---
 
@@ -177,6 +178,16 @@ SourceOpenFilm/
 ```
 
 ---
+
+## Support the project
+
+SourceOpenFilm is free and open-source. **Donations help keep the project alive** — covering development time and tooling so new features and fixes keep coming.
+
+[![Donate on Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/vixcho)
+
+👉 **<https://ko-fi.com/vixcho>**
+
+You can also donate directly from the app: click the **❤ Donate** button in the top bar.
 
 ## Legal, Safety & Credits
 

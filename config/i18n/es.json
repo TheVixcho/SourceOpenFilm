@@ -256,6 +256,8 @@
   "btn_settings": "Ajustes",
   "btn_help_discord": "Ayuda (Discord)",
   "btn_help_discord_tip": "Únete al Discord The Cursed Apple para ayuda y comunidad: https://discord.gg/AxJJRSh23z",
+  "btn_donate": "Donar",
+  "btn_donate_tip": "Las donaciones ayudan a mantener el proyecto. Apóyalo en Ko-fi: https://ko-fi.com/vixcho",
   "ed_title": "Editor de Animación y Keyframes",
   "ed_character": "Personaje:",
   "ed_empty_viewport_hint": "Editor vacío — elige un personaje en el panel izquierdo para agregar tu primer modelo.",

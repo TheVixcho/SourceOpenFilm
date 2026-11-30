@@ -4984,6 +4984,13 @@ impl eframe::App for StudioApp {
                         {
                             ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/AxJJRSh23z"));
                         }
+                        if ui
+                            .add(icons::button(ctx, Icon::Favorite, &self.i18n.t("btn_donate")))
+                            .on_hover_text(self.i18n.t("btn_donate_tip"))
+                            .clicked()
+                        {
+                            ctx.open_url(egui::OpenUrl::new_tab("https://ko-fi.com/vixcho"));
+                        }
                         let missing_tools = self.missing_tools_count();
                         if missing_tools > 0 {
                             let warn_lbl = self.i18n.tf("tools_missing_badge", "count", missing_tools);
