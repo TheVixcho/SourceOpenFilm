@@ -49,6 +49,9 @@ struct PathsConfig {
     default_render_engine: String,
     #[serde(default = "default_lang")]
     language: String,
+    /// Selected UI theme id (see `theme::THEMES`). Defaults to "dark".
+    #[serde(default = "default_theme")]
+    theme: String,
     /// Extra folders the user added with their own models/animations. These are
     /// scanned into the Viewer library alongside `assets/`.
     #[serde(default)]
@@ -57,6 +60,10 @@ struct PathsConfig {
 
 fn default_lang() -> String {
     "en".to_string()
+}
+
+fn default_theme() -> String {
+    "dark".to_string()
 }
 
 fn default_vpk_mode() -> String {
@@ -334,7 +341,7 @@ fn load_app_icon_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
 
 impl StudioApp {
     fn new(cc: &eframe::CreationContext<'_>, mut cfg: PathsConfig) -> Self {
-        theme::apply_studio_theme(&cc.egui_ctx);
+        theme::apply_theme(&cc.egui_ctx, theme::index_of(&cfg.theme));
         if cfg.deadlock_dir.is_empty() {
             cfg.deadlock_dir = Path::new(&cfg.deadlock_vpk)
                 .ancestors()
@@ -470,6 +477,292 @@ impl StudioApp {
         if let Ok(json) = serde_json::to_string_pretty(&self.cfg) {
             let _ = fs::write(&cfg_path, format!("{}\n", json));
         }
+    }
+
+    /// Theme picker inspired by the ProyecThor selector: a responsive grid of
+    /// cards, each a live miniature of the Studio window painted in that theme's
+    /// own palette, with name, tag, palette dots and an Active/Apply badge.
+    fn draw_theme_selector(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            let img = icons::image(ctx, Icon::LightMode, 16.0, theme::ACCENT_AMBER());
+            ui.add(img);
+            ui.strong(egui::RichText::new(self.i18n.t("set_appearance")).color(theme::ACCENT_AMBER()));
+        });
+        ui.label(
+            egui::RichText::new(self.i18n.t("set_theme_hint"))
+                .small()
+                .color(theme::TEXT_MUTED()),
+        );
+        ui.add_space(8.0);
+
+        let active_idx = theme::index_of(&self.cfg.theme);
+        let mut chosen: Option<usize> = None;
+
+        let card_w = 188.0_f32;
+        let spacing = ui.spacing().item_spacing.x;
+        let avail = ui.available_width();
+        let cols = ((avail + spacing) / (card_w + spacing)).floor().max(1.0) as usize;
+
+        egui::Grid::new("sof_theme_grid")
+            .spacing(egui::vec2(10.0, 10.0))
+            .show(ui, |ui| {
+                for (i, def) in theme::THEMES.iter().enumerate() {
+                    let name = self.i18n.t(def.name_key);
+                    let tag = self.i18n.t(def.tag_key);
+                    if Self::theme_card(ui, &def.palette, &name, &tag, i == active_idx, &self.i18n) {
+                        chosen = Some(i);
+                    }
+                    if (i + 1) % cols == 0 {
+                        ui.end_row();
+                    }
+                }
+            });
+
+        if let Some(i) = chosen {
+            let id = theme::id_of(i).to_string();
+            if id != self.cfg.theme {
+                self.cfg.theme = id;
+                theme::apply_theme(ctx, i);
+                self.save_config();
+            }
+        }
+    }
+
+    /// Draw one theme preview card painted entirely with `p`'s colours.
+    /// Returns true when clicked.
+    fn theme_card(
+        ui: &mut egui::Ui,
+        p: &theme::Palette,
+        name: &str,
+        tag: &str,
+        active: bool,
+        i18n: &I18n,
+    ) -> bool {
+        let card_w = 188.0_f32;
+        let card_h = 168.0_f32;
+        let (rect, resp) =
+            ui.allocate_exact_size(egui::vec2(card_w, card_h), egui::Sense::click());
+        let hovered = resp.hovered();
+        let painter = ui.painter_at(rect);
+
+        // Outer card surface uses the CURRENT theme so it blends with Settings.
+        let border = if active {
+            theme::ACCENT_BLUE()
+        } else if hovered {
+            p.accent_blue
+        } else {
+            theme::BORDER_SUBTLE()
+        };
+        painter.rect(
+            rect,
+            egui::Rounding::same(10.0),
+            theme::BG_CARD(),
+            egui::Stroke::new(if active { 2.0_f32 } else { 1.0_f32 }, border),
+        );
+
+        let pad = 8.0_f32;
+        let mini = egui::Rect::from_min_size(
+            rect.min + egui::vec2(pad, pad),
+            egui::vec2(card_w - pad * 2.0, 96.0),
+        );
+        // Miniature window body (this theme's deepest background).
+        painter.rect(
+            mini,
+            egui::Rounding::same(7.0),
+            p.bg_dark,
+            egui::Stroke::new(1.0_f32, p.border_subtle),
+        );
+
+        let inner = mini.shrink(5.0);
+        // ── Title bar: traffic-light dots + a little toolbar pill ──
+        let bar_h = 10.0_f32;
+        let dot_r = 2.2_f32;
+        let dot_y = inner.top() + bar_h * 0.5;
+        for (k, c) in [
+            egui::Color32::from_rgb(255, 95, 87),
+            egui::Color32::from_rgb(254, 188, 46),
+            egui::Color32::from_rgb(40, 200, 64),
+        ]
+        .iter()
+        .enumerate()
+        {
+            painter.circle_filled(
+                egui::pos2(inner.left() + 4.0 + k as f32 * 6.0, dot_y),
+                dot_r,
+                *c,
+            );
+        }
+        // Toolbar pill (panel surface + accent chip).
+        let pill = egui::Rect::from_min_size(
+            egui::pos2(inner.center().x - 20.0, inner.top() + 1.5),
+            egui::vec2(46.0, bar_h - 2.0),
+        );
+        painter.rect(pill, egui::Rounding::same(3.5), p.bg_panel, egui::Stroke::NONE);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                pill.min + egui::vec2(3.0, 2.0),
+                egui::vec2(10.0, pill.height() - 4.0),
+            ),
+            egui::Rounding::same(1.5),
+            p.accent_blue,
+        );
+        // Ready chip on the right.
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(inner.right() - 14.0, inner.top() + 2.0),
+                egui::vec2(14.0, bar_h - 3.5),
+            ),
+            egui::Rounding::same(3.0),
+            p.accent_green,
+        );
+
+        // ── Three columns: library | stanzas (with active slide) | live ──
+        let body = egui::Rect::from_min_max(
+            egui::pos2(inner.left(), inner.top() + bar_h + 3.0),
+            inner.max,
+        );
+        let gap = 4.0_f32;
+        let c1_w = body.width() * 0.24;
+        let c3_w = body.width() * 0.28;
+        let c2_w = body.width() - c1_w - c3_w - gap * 2.0;
+
+        let col1 = egui::Rect::from_min_size(body.min, egui::vec2(c1_w, body.height()));
+        let col2 = egui::Rect::from_min_size(
+            egui::pos2(col1.right() + gap, body.top()),
+            egui::vec2(c2_w, body.height()),
+        );
+        let col3 = egui::Rect::from_min_size(
+            egui::pos2(col2.right() + gap, body.top()),
+            egui::vec2(c3_w, body.height()),
+        );
+        for c in [col1, col2, col3] {
+            painter.rect(c, egui::Rounding::same(4.0), p.bg_panel, egui::Stroke::NONE);
+        }
+        // Library rows.
+        for (k, w) in [0.72_f32, 0.84, 0.66, 0.9].iter().enumerate() {
+            let fill = if k == 0 { p.accent_blue } else { p.bg_widget };
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    col1.min + egui::vec2(3.0, 4.0 + k as f32 * 6.0),
+                    egui::vec2((col1.width() - 6.0) * *w, 3.0),
+                ),
+                egui::Rounding::same(1.5),
+                fill,
+            );
+        }
+        // Active stanza (highlighted card) + a dim one.
+        let slide = egui::Rect::from_min_size(
+            col2.min + egui::vec2(3.0, 3.0),
+            egui::vec2((col2.width() - 6.0) * 0.46, body.height() * 0.42),
+        );
+        painter.rect(
+            slide,
+            egui::Rounding::same(3.0),
+            p.bg_card,
+            egui::Stroke::new(1.2_f32, p.accent_blue),
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_size(slide.min + egui::vec2(2.0, 2.0), egui::vec2(slide.width() - 4.0, 3.0)),
+            egui::Rounding::same(1.0),
+            p.accent_blue,
+        );
+        let slide2 = egui::Rect::from_min_size(
+            egui::pos2(slide.right() + 4.0, slide.top()),
+            egui::vec2(slide.width(), slide.height()),
+        );
+        painter.rect(slide2, egui::Rounding::same(3.0), p.bg_widget, egui::Stroke::NONE);
+        // Live monitor.
+        let live = egui::Rect::from_min_size(
+            col3.min + egui::vec2(3.0, 3.0),
+            egui::vec2(col3.width() - 6.0, body.height() * 0.5),
+        );
+        painter.rect(
+            live,
+            egui::Rounding::same(3.0),
+            egui::Color32::from_rgb(5, 5, 7),
+            egui::Stroke::new(1.0_f32, p.accent_blue.linear_multiply(0.6)),
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(live.center().x - 10.0, live.center().y - 2.0),
+                egui::vec2(20.0, 2.5),
+            ),
+            egui::Rounding::same(1.2),
+            p.text_primary,
+        );
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(col3.left() + 3.0, live.bottom() + 3.0),
+                egui::vec2(col3.width() - 6.0, body.bottom() - live.bottom() - 4.0),
+            ),
+            egui::Rounding::same(3.0),
+            p.accent_amber,
+        );
+
+        // ── Footer: name + tag + palette dots ──
+        let foot_y = mini.bottom() + 6.0;
+        painter.text(
+            egui::pos2(rect.left() + pad + 2.0, foot_y),
+            egui::Align2::LEFT_TOP,
+            name,
+            egui::FontId::proportional(12.5),
+            theme::TEXT_PRIMARY(),
+        );
+        painter.text(
+            egui::pos2(rect.left() + pad + 2.0, foot_y + 16.0),
+            egui::Align2::LEFT_TOP,
+            tag,
+            egui::FontId::proportional(10.0),
+            theme::TEXT_MUTED(),
+        );
+        // Palette dots (root / panel / blue / amber).
+        let dots = [p.bg_dark, p.bg_panel, p.accent_blue, p.accent_amber];
+        for (k, c) in dots.iter().enumerate() {
+            let cx = rect.right() - pad - 6.0 - k as f32 * 13.0;
+            painter.circle(
+                egui::pos2(cx, foot_y + 20.0),
+                5.0,
+                *c,
+                egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
+            );
+        }
+
+        // ── Active / Apply badge (top-right of the miniature) ──
+        if active || hovered {
+            let label = if active {
+                format!("✓ {}", i18n.t("theme_active"))
+            } else {
+                i18n.t("theme_apply")
+            };
+            let galley = painter.layout_no_wrap(
+                label.clone(),
+                egui::FontId::proportional(9.5),
+                egui::Color32::WHITE,
+            );
+            let bw = galley.size().x + 12.0;
+            let badge = egui::Rect::from_min_size(
+                egui::pos2(mini.right() - bw - 4.0, mini.top() + 4.0),
+                egui::vec2(bw, 16.0),
+            );
+            let (bg, fg) = if active {
+                (p.accent_blue, if p.is_light { egui::Color32::WHITE } else { p.accent_ink })
+            } else {
+                (egui::Color32::from_black_alpha(170), egui::Color32::WHITE)
+            };
+            painter.rect_filled(badge, egui::Rounding::same(8.0), bg);
+            painter.text(
+                badge.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(9.5),
+                fg,
+            );
+        }
+
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        resp.clicked()
     }
 
     fn request_viewport_load(&self, glb: PathBuf) {
@@ -1824,7 +2117,7 @@ impl StudioApp {
             {
                 let mut vp = self.viewport_settings.lock().unwrap();
                 ui.horizontal(|ui| {
-                    ui.strong(egui::RichText::new(self.i18n.t("vp_title")).color(theme::ACCENT_AMBER));
+                    ui.strong(egui::RichText::new(self.i18n.t("vp_title")).color(theme::ACCENT_AMBER()));
                     if editor_mode {
                         if let Some(ch) = self.editor.channels.get(self.editor.active_channel) {
                             let col = editor::EditorState::channel_color(self.editor.active_channel);
@@ -1832,11 +2125,11 @@ impl StudioApp {
                         }
                         if let Some(ref p) = self.editor.active_model_glb {
                             let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                            ui.label(egui::RichText::new(format!("({})", name)).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(format!("({})", name)).small().color(theme::TEXT_MUTED()));
                         }
                     } else if let Some(ref p) = vp.loaded_glb {
                         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                        ui.label(egui::RichText::new(format!("· {}", name)).color(theme::TEXT_MUTED));
+                        ui.label(egui::RichText::new(format!("· {}", name)).color(theme::TEXT_MUTED()));
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let ctx = ui.ctx().clone();
@@ -1918,8 +2211,8 @@ impl StudioApp {
 
                 if vp.render_mode == RenderMode::Deadlock && self.show_deadlock_style_bar {
                     egui::Frame::none()
-                        .fill(theme::BG_DARK)
-                        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                        .fill(theme::BG_DARK())
+                        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
                         .rounding(egui::Rounding::same(5.0))
                         .inner_margin(egui::Margin::symmetric(8.0, 4.0))
                         .show(ui, |ui| {
@@ -2119,6 +2412,46 @@ impl StudioApp {
                         vp.distance = (vp.distance * (1.0 - scroll * 0.0015)).clamp(0.3, 1500.0);
                     }
                 }
+
+                // WASD fly-navigation: while the LEFT mouse button is held over the
+                // preview, WASD moves the camera target on the view plane and
+                // Q/E (or Space/Ctrl) move it vertically. Scales with distance so
+                // it stays fast on huge maps. Only active on left-hold so it never
+                // fights text fields or other shortcuts.
+                let lmb_down = response.dragged_by(egui::PointerButton::Primary)
+                    || (response.hovered()
+                        && ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary)));
+                if lmb_down && !ui.ctx().wants_keyboard_input() {
+                    let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
+                    let speed = (vp.distance.max(1.0) * 1.6) * dt;
+                    let (fwd_k, back_k, left_k, right_k, up_k, down_k) = ui.input(|i| {
+                        (
+                            i.key_down(egui::Key::W),
+                            i.key_down(egui::Key::S),
+                            i.key_down(egui::Key::A),
+                            i.key_down(egui::Key::D),
+                            i.key_down(egui::Key::E) || i.key_down(egui::Key::Space),
+                            i.key_down(egui::Key::Q) || i.modifiers.ctrl,
+                        )
+                    });
+                    // Ground-plane forward/right derived from yaw (same basis as pan).
+                    let right = glam::Vec3::new(vp.yaw.cos(), 0.0, -vp.yaw.sin());
+                    let forward = glam::Vec3::new(-vp.yaw.sin(), 0.0, -vp.yaw.cos());
+                    let mut mv = glam::Vec3::ZERO;
+                    if fwd_k { mv += forward; }
+                    if back_k { mv -= forward; }
+                    if right_k { mv += right; }
+                    if left_k { mv -= right; }
+                    if up_k { mv.y += 1.0; }
+                    if down_k { mv.y -= 1.0; }
+                    if mv.length_squared() > 0.0 {
+                        let mv = mv.normalize() * speed;
+                        vp.pan_x += mv.x;
+                        vp.pan_y += mv.y;
+                        vp.pan_z += mv.z;
+                        ui.ctx().request_repaint();
+                    }
+                }
                 if response.double_clicked() && !(editor_mode && self.editor.move_model_mode) {
                     vp.yaw = 0.45;
                     vp.pitch = 0.18;
@@ -2129,7 +2462,7 @@ impl StudioApp {
 
                 if let Some(ref renderer_arc) = self.viewport_renderer {
                     if editor_mode && render_rect != rect {
-                        ui.painter().rect_filled(rect, 4.0, theme::BG_DARK);
+                        ui.painter().rect_filled(rect, 4.0, theme::BG_DARK());
                     }
                     let renderer = Arc::clone(renderer_arc);
                     let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
@@ -2150,7 +2483,7 @@ impl StudioApp {
                         ui.painter().rect_stroke(
                             render_rect,
                             0.0,
-                            egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE),
+                            egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
                         );
 
                         // Video-editor style selection brackets & hover tags on 3D channels.
@@ -2272,13 +2605,13 @@ impl StudioApp {
                             egui::vec2(bw, 26.0),
                         );
                         ui.painter().rect_filled(badge, 5.0, egui::Color32::from_black_alpha(200));
-                        ui.painter().rect_stroke(badge, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER));
+                        ui.painter().rect_stroke(badge, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER()));
                         ui.painter().text(
                             badge.center(),
                             egui::Align2::CENTER_CENTER,
                             txt,
                             egui::FontId::proportional(12.0),
-                            theme::ACCENT_AMBER,
+                            theme::ACCENT_AMBER(),
                         );
                         badge_y += 32.0;
                     }
@@ -2290,13 +2623,13 @@ impl StudioApp {
                             egui::vec2(bw, 26.0),
                         );
                         ui.painter().rect_filled(badge, 5.0, egui::Color32::from_black_alpha(200));
-                        ui.painter().rect_stroke(badge, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE));
+                        ui.painter().rect_stroke(badge, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE()));
                         ui.painter().text(
                             badge.center(),
                             egui::Align2::CENTER_CENTER,
                             txt,
                             egui::FontId::proportional(12.0),
-                            theme::ACCENT_BLUE,
+                            theme::ACCENT_BLUE(),
                         );
                     }
 
@@ -2323,7 +2656,7 @@ impl StudioApp {
                             egui::Align2::CENTER_CENTER,
                             self.i18n.t("ed_empty_viewport_hint"),
                             egui::FontId::proportional(13.5),
-                            theme::TEXT_MUTED,
+                            theme::TEXT_MUTED(),
                         );
                     } else if editor_mode {
                         if let Some(ref prev) = self.editor.preview_anim {
@@ -2343,7 +2676,7 @@ impl StudioApp {
                             ui.painter().rect_stroke(
                                 pill,
                                 5.0,
-                                egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE.linear_multiply(0.8)),
+                                egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE().linear_multiply(0.8)),
                             );
                             ui.painter().text(
                                 pill.left_center() + egui::vec2(8.0, 0.0),
@@ -2355,13 +2688,13 @@ impl StudioApp {
                         }
                     }
                 } else {
-                    ui.painter().rect_filled(rect, 6.0, theme::BG_DARK);
+                    ui.painter().rect_filled(rect, 6.0, theme::BG_DARK());
                     ui.painter().text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         self.i18n.t("vp_empty"),
                         egui::FontId::proportional(14.0),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                 }
             }
@@ -2386,7 +2719,7 @@ impl StudioApp {
             } else {
                 "vp_hint"
             };
-            ui.label(egui::RichText::new(self.i18n.t(hint_key)).small().color(theme::TEXT_MUTED));
+            ui.label(egui::RichText::new(self.i18n.t(hint_key)).small().color(theme::TEXT_MUTED()));
         });
     }
 
@@ -2441,14 +2774,14 @@ impl StudioApp {
                 } else {
                     self.i18n.t("an_title")
                 };
-                ui.strong(egui::RichText::new(header_title).color(theme::ACCENT_AMBER));
+                ui.strong(egui::RichText::new(header_title).color(theme::ACCENT_AMBER()));
                 if let Some(pin_id) = self.animator.active_face_pin {
                     ui.colored_label(
-                        theme::ACCENT_GREEN,
+                        theme::ACCENT_GREEN(),
                         format!("· {}", self.i18n.t(AnimatorState::face_pin_label_key(pin_id))),
                     );
                 } else if let Some(ref b) = self.animator.selected_bone {
-                    ui.colored_label(theme::ACCENT_GREEN, format!("· {b}"));
+                    ui.colored_label(theme::ACCENT_GREEN(), format!("· {b}"));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
@@ -2832,7 +3165,7 @@ impl StudioApp {
                         let py = (hpos.y - 26.0).max(rect.top() + 6.0);
                         let pill = egui::Rect::from_min_size(egui::pos2(px, py), egui::vec2(pill_w, 22.0));
                         painter.rect_filled(pill, 5.0, egui::Color32::from_black_alpha(215));
-                        painter.rect_stroke(pill, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER));
+                        painter.rect_stroke(pill, 5.0, egui::Stroke::new(1.0_f32, theme::ACCENT_AMBER()));
                         painter.text(
                             pill.center(),
                             egui::Align2::CENTER_CENTER,
@@ -2861,9 +3194,9 @@ impl StudioApp {
                         }
                         let is_face = is_facial_bone(bname);
                         let (r, fill, stroke) = if *is_sel {
-                            (6.0, theme::ACCENT_GREEN, egui::Color32::WHITE)
+                            (6.0, theme::ACCENT_GREEN(), egui::Color32::WHITE)
                         } else if *is_keyed {
-                            (4.5, theme::ACCENT_AMBER, egui::Color32::WHITE)
+                            (4.5, theme::ACCENT_AMBER(), egui::Color32::WHITE)
                         } else if is_face {
                             (4.2, egui::Color32::from_rgb(80, 195, 255), egui::Color32::from_black_alpha(180))
                         } else {
@@ -2878,7 +3211,7 @@ impl StudioApp {
                         let pill_w = (hname.len() as f32 * 6.8 + 14.0).max(52.0);
                         let pill = egui::Rect::from_min_size(pill_pos, egui::vec2(pill_w, 20.0));
                         painter.rect_filled(pill, 4.0, egui::Color32::from_black_alpha(205));
-                        painter.rect_stroke(pill, 4.0, egui::Stroke::new(1.0_f32, theme::ACCENT_GREEN));
+                        painter.rect_stroke(pill, 4.0, egui::Stroke::new(1.0_f32, theme::ACCENT_GREEN()));
                         painter.text(
                             pill.center(),
                             egui::Align2::CENTER_CENTER,
@@ -2897,7 +3230,7 @@ impl StudioApp {
                         egui::Align2::CENTER_CENTER,
                         format!("{} {}…", self.i18n.t("vp_loading"), fname),
                         egui::FontId::proportional(13.0),
-                        theme::ACCENT_AMBER,
+                        theme::ACCENT_AMBER(),
                     );
                 } else if self.animator.model_glb.is_none() {
                     ui.painter().text(
@@ -2905,7 +3238,7 @@ impl StudioApp {
                         egui::Align2::CENTER_CENTER,
                         self.i18n.t("an_empty_model"),
                         egui::FontId::proportional(13.5),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                 }
             }
@@ -2918,7 +3251,7 @@ impl StudioApp {
             ui.label(
                 egui::RichText::new(self.i18n.t(hint_key))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         });
 
@@ -2940,7 +3273,7 @@ impl StudioApp {
             }
             ui.horizontal(|ui| {
                 ui.strong(
-                    egui::RichText::new(self.i18n.t("vp_title")).color(theme::ACCENT_AMBER),
+                    egui::RichText::new(self.i18n.t("vp_title")).color(theme::ACCENT_AMBER()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
@@ -3101,7 +3434,7 @@ impl StudioApp {
             ui.label(
                 egui::RichText::new(self.i18n.t(hint_key))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         });
     }
@@ -3114,12 +3447,12 @@ impl StudioApp {
             ui.label(
                 egui::RichText::new(self.i18n.t("export_hint"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.separator();
 
             // --- Export source: current Editor state, or a saved project ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_source")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(self.i18n.t("export_source")).color(theme::ACCENT_AMBER()));
             ui.horizontal(|ui| {
                 ui.selectable_value(
                     &mut self.export.source,
@@ -3181,7 +3514,7 @@ impl StudioApp {
                     ui.label(
                         egui::RichText::new(self.i18n.t("export_no_projects"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 }
             }
@@ -3189,7 +3522,7 @@ impl StudioApp {
             ui.add_space(6.0);
 
             // --- Format ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_format")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(self.i18n.t("export_format")).color(theme::ACCENT_AMBER()));
             ui.horizontal(|ui| {
                 ui.selectable_value(&mut self.export.format, ExportFormat::Png, self.i18n.t("export_fmt_png"));
                 ui.selectable_value(&mut self.export.format, ExportFormat::Jpg, self.i18n.t("export_fmt_jpg"));
@@ -3201,7 +3534,7 @@ impl StudioApp {
                     ui.label(
                         egui::RichText::new(self.i18n.t("export_png_note"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 }
                 ExportFormat::Jpg => {
@@ -3232,18 +3565,18 @@ impl StudioApp {
                 ui.label(
                     egui::RichText::new(self.i18n.tf("export_frame_note", "frame", f))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             }
 
             ui.add_space(8.0);
 
             // --- Layers ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_layers")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(self.i18n.t("export_layers")).color(theme::ACCENT_AMBER()));
             ui.label(
                 egui::RichText::new(self.i18n.t("export_layers_hint"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             let l = &mut self.export.layers;
             ui.horizontal_wrapped(|ui| {
@@ -3257,7 +3590,7 @@ impl StudioApp {
             ui.label(
                 egui::RichText::new(self.i18n.t("export_layer_character_note"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
 
             ui.add_space(10.0);
@@ -3273,7 +3606,7 @@ impl StudioApp {
                 } else {
                     self.i18n.t("export_no_model")
                 };
-                ui.colored_label(theme::ACCENT_AMBER, msg);
+                ui.colored_label(theme::ACCENT_AMBER(), msg);
             } else if ui
                 .add_enabled(!busy, theme::accent_button(&self.i18n.t("export_btn")))
                 .clicked()
@@ -3379,14 +3712,14 @@ impl StudioApp {
 
         ui.horizontal(|ui| {
             ui.strong(
-                egui::RichText::new(self.i18n.t("tools_heading")).color(theme::ACCENT_AMBER),
+                egui::RichText::new(self.i18n.t("tools_heading")).color(theme::ACCENT_AMBER()),
             );
             ui.add_space(6.0);
             let (badge_color, badge_text) = if missing_count == 0 {
-                (theme::ACCENT_GREEN, self.i18n.t("tools_all_ready"))
+                (theme::ACCENT_GREEN(), self.i18n.t("tools_all_ready"))
             } else {
                 (
-                    theme::ACCENT_AMBER,
+                    theme::ACCENT_AMBER(),
                     self.i18n.tf("tools_missing_badge", "count", missing_count),
                 )
             };
@@ -3402,24 +3735,24 @@ impl StudioApp {
         ui.label(
             egui::RichText::new(self.i18n.t("tools_hint"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         ui.add_space(4.0);
 
         let status_badge = |ui: &mut egui::Ui, i18n: &I18n, st: &ToolStatus| {
             let (col, txt) = match st {
-                ToolStatus::Ready(_) => (theme::ACCENT_GREEN, i18n.t("tools_status_ok")),
+                ToolStatus::Ready(_) => (theme::ACCENT_GREEN(), i18n.t("tools_status_ok")),
                 ToolStatus::NotExecutable(_) => {
-                    (theme::ACCENT_AMBER, i18n.t("tools_status_not_exec"))
+                    (theme::ACCENT_AMBER(), i18n.t("tools_status_not_exec"))
                 }
-                ToolStatus::Missing(_) => (theme::ACCENT_AMBER, i18n.t("tools_status_missing")),
+                ToolStatus::Missing(_) => (theme::ACCENT_AMBER(), i18n.t("tools_status_missing")),
             };
             ui.label(egui::RichText::new(txt).small().strong().color(col));
         };
 
         let row_frame = egui::Frame::none()
-            .fill(theme::BG_PANEL)
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+            .fill(theme::BG_PANEL())
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
             .rounding(egui::Rounding::same(6.0))
             .inner_margin(egui::Margin::same(8.0));
 
@@ -3430,7 +3763,7 @@ impl StudioApp {
                 ui.label(
                     egui::RichText::new(format!("· {}", self.i18n.t("tools_s2v_role")))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     status_badge(ui, &self.i18n, &s2v_status);
@@ -3457,9 +3790,9 @@ impl StudioApp {
                 ui.monospace(s2v_status.display_path());
             }
             let where_color = if s2v_status.is_ready() {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             } else {
-                theme::ACCENT_AMBER
+                theme::ACCENT_AMBER()
             };
             ui.label(
                 egui::RichText::new(self.i18n.tf("tools_s2v_where", "path", s2v_dir.display()))
@@ -3476,7 +3809,7 @@ impl StudioApp {
                 ui.label(
                     egui::RichText::new(format!("· {}", self.i18n.t("tools_blender_role")))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     status_badge(ui, &self.i18n, &blender_status);
@@ -3496,9 +3829,9 @@ impl StudioApp {
                 ui.monospace(blender_status.display_path());
             }
             let where_color = if blender_status.is_ready() {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             } else {
-                theme::ACCENT_AMBER
+                theme::ACCENT_AMBER()
             };
             ui.label(
                 egui::RichText::new(self.i18n.t("tools_blender_where"))
@@ -3515,7 +3848,7 @@ impl StudioApp {
                 ui.label(
                     egui::RichText::new(format!("· {}", self.i18n.t("tools_ffmpeg_role")))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     status_badge(ui, &self.i18n, &ffmpeg_status);
@@ -3535,9 +3868,9 @@ impl StudioApp {
                 ui.monospace(ffmpeg_status.display_path());
             }
             let where_color = if ffmpeg_status.is_ready() {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             } else {
-                theme::ACCENT_AMBER
+                theme::ACCENT_AMBER()
             };
             ui.label(
                 egui::RichText::new(self.i18n.t("tools_ffmpeg_where"))
@@ -3572,7 +3905,7 @@ impl StudioApp {
                 ui.heading(self.i18n.t("gate_heading"));
                 ui.label(
                     egui::RichText::new(self.i18n.t("gate_body"))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 ui.add_space(10.0);
 
@@ -3593,7 +3926,7 @@ impl StudioApp {
                 let valid = dir.join("game/citadel/pak01_dir.vpk").is_file()
                     || dir.join("citadel/pak01_dir.vpk").is_file();
                 if !self.cfg.deadlock_dir.trim().is_empty() && !valid {
-                    ui.colored_label(theme::ACCENT_AMBER, self.i18n.t("gate_invalid_dir"));
+                    ui.colored_label(theme::ACCENT_AMBER(), self.i18n.t("gate_invalid_dir"));
                 }
 
                 ui.add_space(8.0);
@@ -3615,7 +3948,7 @@ impl StudioApp {
                 ui.label(
                     egui::RichText::new(self.i18n.t("gate_note"))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             });
 
@@ -3632,10 +3965,10 @@ impl StudioApp {
         theme::card_frame().show(ui, |ui| {
             let mut vp = self.preview_settings.lock().unwrap();
             ui.horizontal(|ui| {
-                ui.strong(egui::RichText::new(self.i18n.t("lib_preview")).color(theme::ACCENT_AMBER));
+                ui.strong(egui::RichText::new(self.i18n.t("lib_preview")).color(theme::ACCENT_AMBER()));
                 if let Some(ref p) = self.library_preview_glb {
                     let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                    ui.label(egui::RichText::new(format!("· {}", name)).color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(format!("· {}", name)).color(theme::TEXT_MUTED()));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.toggle_value(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
@@ -3700,17 +4033,17 @@ impl StudioApp {
                         egui::Align2::CENTER_CENTER,
                         format!("{} {}…", self.i18n.t("vp_loading"), fname),
                         egui::FontId::proportional(13.0),
-                        theme::ACCENT_AMBER,
+                        theme::ACCENT_AMBER(),
                     );
                 }
             } else {
-                ui.painter().rect_filled(rect, 6.0, theme::BG_DARK);
+                ui.painter().rect_filled(rect, 6.0, theme::BG_DARK());
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     self.i18n.t("vp_empty"),
                     egui::FontId::proportional(14.0),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
             }
 
@@ -3742,9 +4075,9 @@ impl StudioApp {
                         ui.label(
                             egui::RichText::new(self.i18n.tf("lib_anim_count", "count", anims.len()))
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_MUTED()),
                         );
-                        ui.label(egui::RichText::new(short).color(theme::ACCENT_GREEN));
+                        ui.label(egui::RichText::new(short).color(theme::ACCENT_GREEN()));
                     });
                     egui::ScrollArea::vertical()
                         .id_salt("lib_anim_list")
@@ -3820,7 +4153,7 @@ impl StudioApp {
             ui.columns(2, |cols| {
                 // LEFT: filterable list of models/assets.
                 let left = &mut cols[0];
-                left.strong(egui::RichText::new(self.i18n.t("lib_heading")).color(theme::ACCENT_AMBER));
+                left.strong(egui::RichText::new(self.i18n.t("lib_heading")).color(theme::ACCENT_AMBER()));
                 left.separator();
                 self.draw_category_filter(left);
                 left.horizontal(|ui| {
@@ -3845,7 +4178,7 @@ impl StudioApp {
                 left.label(
                     egui::RichText::new(self.i18n.tf("showing_results", "count", filtered.len()))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 egui::ScrollArea::vertical().max_height(left.available_height()).show(left, |ui| {
                     for g in &filtered {
@@ -3862,7 +4195,7 @@ impl StudioApp {
                         ui.label(
                             egui::RichText::new(self.i18n.t("lib_empty"))
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_MUTED()),
                         );
                     }
                 });
@@ -3875,11 +4208,11 @@ impl StudioApp {
 
     fn draw_browse_vpk_tab(&mut self, ui: &mut egui::Ui, busy: bool) {
         theme::card_frame().show(ui, |ui| {
-            ui.strong(egui::RichText::new(self.i18n.t("browse_heading")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(self.i18n.t("browse_heading")).color(theme::ACCENT_AMBER()));
             ui.label(
                 egui::RichText::new(self.i18n.t("browse_hint"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             ui.separator();
 
@@ -3939,7 +4272,7 @@ impl StudioApp {
                 self.vpk_page = pages.saturating_sub(1);
             }
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(self.i18n.tf("showing_results", "count", total)).color(theme::TEXT_MUTED));
+                ui.label(egui::RichText::new(self.i18n.tf("showing_results", "count", total)).color(theme::TEXT_MUTED()));
                 if pages > 1 {
                     ui.separator();
                     if ui.button("<").clicked() && self.vpk_page > 0 {
@@ -3966,7 +4299,7 @@ impl StudioApp {
                 let s2v_dir = self.root().join("tools/source2viewer");
                 ui.horizontal_wrapped(|ui| {
                     ui.colored_label(
-                        theme::ACCENT_AMBER,
+                        theme::ACCENT_AMBER(),
                         self.i18n.tf("vpk_s2v_missing_warn", "path", s2v_dir.display()),
                     );
                     if ui.small_button(self.i18n.t("btn_settings")).clicked() {
@@ -3994,16 +4327,16 @@ impl StudioApp {
     fn draw_sources_tab(&mut self, ui: &mut egui::Ui, busy: bool) {
         egui::ScrollArea::vertical().show(ui, |ui| {
             theme::card_frame().show(ui, |ui| {
-                ui.strong(egui::RichText::new(self.i18n.t("sources_heading")).color(theme::ACCENT_AMBER));
+                ui.strong(egui::RichText::new(self.i18n.t("sources_heading")).color(theme::ACCENT_AMBER()));
                 ui.separator();
 
                 // VPK clone status (read-only info; the clone is the only source).
                 ui.horizontal(|ui| {
                     ui.label(self.i18n.t("sources_clone_status"));
                     if self.has_clone() {
-                        ui.colored_label(theme::ACCENT_GREEN, self.i18n.t("sources_clone_ok"));
+                        ui.colored_label(theme::ACCENT_GREEN(), self.i18n.t("sources_clone_ok"));
                     } else {
-                        ui.colored_label(theme::ACCENT_AMBER, self.i18n.t("sources_clone_missing"));
+                        ui.colored_label(theme::ACCENT_AMBER(), self.i18n.t("sources_clone_missing"));
                     }
                 });
                 ui.horizontal(|ui| {
@@ -4019,9 +4352,9 @@ impl StudioApp {
                         } else {
                             format!("{} ({} total)", main_maps.join(", "), total_maps)
                         };
-                        ui.colored_label(theme::ACCENT_GREEN, preview);
+                        ui.colored_label(theme::ACCENT_GREEN(), preview);
                     } else {
-                        ui.colored_label(theme::ACCENT_AMBER, self.i18n.t("sources_maps_missing"));
+                        ui.colored_label(theme::ACCENT_AMBER(), self.i18n.t("sources_maps_missing"));
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -4047,11 +4380,11 @@ impl StudioApp {
                 ui.add_space(10.0);
                 ui.separator();
                 // User-added folders with their own models / animations.
-                ui.strong(egui::RichText::new(self.i18n.t("sources_folders_heading")).color(theme::ACCENT_AMBER));
+                ui.strong(egui::RichText::new(self.i18n.t("sources_folders_heading")).color(theme::ACCENT_AMBER()));
                 ui.label(
                     egui::RichText::new(self.i18n.t("sources_folders_hint"))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
                 if ui.add(theme::primary_button(&self.i18n.t("sources_add_folder"))).clicked() {
                     if let Some(folder) = rfd::FileDialog::new().pick_folder() {
@@ -4867,9 +5200,9 @@ impl eframe::App for StudioApp {
         egui::TopBottomPanel::bottom("davinci_switcher")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
+                    .fill(theme::BG_PANEL())
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -4903,9 +5236,9 @@ impl eframe::App for StudioApp {
         egui::TopBottomPanel::bottom("logs_panel")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_DARK)
+                    .fill(theme::BG_DARK())
                     .inner_margin(egui::Margin::symmetric(14.0, 5.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -4944,7 +5277,7 @@ impl eframe::App for StudioApp {
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             for line in &logs {
-                                ui.monospace(egui::RichText::new(line).small().color(theme::TEXT_MUTED));
+                                ui.monospace(egui::RichText::new(line).small().color(theme::TEXT_MUTED()));
                             }
                         });
                 }
@@ -4954,9 +5287,9 @@ impl eframe::App for StudioApp {
         egui::TopBottomPanel::top("top_bar")
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_PANEL)
+                    .fill(theme::BG_PANEL())
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE)),
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -4968,7 +5301,7 @@ impl eframe::App for StudioApp {
                         egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                             .small()
                             .strong()
-                            .color(theme::ACCENT_BLUE),
+                            .color(theme::ACCENT_BLUE()),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -5052,7 +5385,7 @@ impl eframe::App for StudioApp {
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
-                    .fill(theme::BG_DARK)
+                    .fill(theme::BG_DARK())
                     .inner_margin(egui::Margin::same(10.0)),
             )
             .show(ctx, |ui| {
@@ -5068,15 +5401,15 @@ impl eframe::App for StudioApp {
                                     "safety_badge_direct"
                                 };
                                 egui::Frame::none()
-                                    .fill(theme::ACCENT_GREEN.linear_multiply(0.14))
-                                    .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_GREEN.linear_multiply(0.5)))
+                                    .fill(theme::ACCENT_GREEN().linear_multiply(0.14))
+                                    .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_GREEN().linear_multiply(0.5)))
                                     .rounding(egui::Rounding::same(12.0))
                                     .inner_margin(egui::Margin::symmetric(10.0, 3.0))
                                     .show(ui, |ui| {
                                         ui.label(
                                             egui::RichText::new(self.i18n.t(badge_key))
                                                 .small()
-                                                .color(theme::ACCENT_GREEN),
+                                                .color(theme::ACCENT_GREEN()),
                                         );
                                     });
                             });
@@ -5101,7 +5434,7 @@ impl eframe::App for StudioApp {
                                 ui.monospace(&self.cfg.deadlock_vpk);
                             });
 
-                            ui.label(egui::RichText::new(self.i18n.t("set_clone_info")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(self.i18n.t("set_clone_info")).small().color(theme::TEXT_MUTED()));
                             ui.add_space(4.0);
 
                             ui.horizontal_wrapped(|ui| {
@@ -5149,6 +5482,9 @@ impl eframe::App for StudioApp {
                                 }
                             });
 
+                            ui.separator();
+                            self.draw_theme_selector(ui, ctx);
+
                             ui.add_space(8.0);
                             if ui.add(theme::primary_button(&self.i18n.t("set_btn_save"))).clicked() {
                                 self.render_fps = self.cfg.default_fps;
@@ -5171,7 +5507,13 @@ impl eframe::App for StudioApp {
                 match self.page {
                     WorkspacePage::Editor => {
                         let avail_h = ui.available_height();
-                        let timeline_h = 250.0_f32;
+                        // Timeline height grows with the number of model channels
+                        // (each character gets its own clip/bone row) so the
+                        // tracks never overflow into the viewport above.
+                        let n_ch = self.editor.channels.len().max(1) as f32;
+                        let row_h = if n_ch <= 3.0 { 29.0 } else { (29.0 - (n_ch - 3.0) * 2.0).max(18.0) };
+                        let tracks_h = 24.0 + (n_ch + 2.0) * (row_h + 5.0);
+                        let timeline_h = (155.0 + tracks_h).clamp(250.0, (avail_h - 240.0).max(250.0));
                         let top_h = (avail_h - timeline_h - 8.0).max(240.0);
                         let (char_base_center, part_groups) = self
                             .viewport_renderer
@@ -5211,14 +5553,20 @@ impl eframe::App for StudioApp {
 
                         ui.add_space(6.0);
                         let vp_particles = self.viewport_settings.lock().unwrap().particles.clone();
-                        let timeline_action = draw_editor_bottom_panel(
-                            ui,
-                            &mut self.editor,
-                            &vp_anims,
-                            &vp_particles,
-                            &self.i18n,
-                            self.render_fps,
-                        );
+                        let mut timeline_action = EditorAction::None;
+                        egui::ScrollArea::vertical()
+                            .max_height(timeline_h)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                timeline_action = draw_editor_bottom_panel(
+                                    ui,
+                                    &mut self.editor,
+                                    &vp_anims,
+                                    &vp_particles,
+                                    &self.i18n,
+                                    self.render_fps,
+                                );
+                            });
                         // The timeline only emits project save/load; prefer it
                         // when the left panel produced nothing this frame.
                         if matches!(pending_action, EditorAction::None) {
@@ -5292,6 +5640,19 @@ impl eframe::App for StudioApp {
                             EditorAction::RemoveChannel(idx) => {
                                 self.editor.remove_channel(idx);
                                 self.sync_editor_channel_pool();
+                            }
+                            EditorAction::PlaceInLobby(world) => {
+                                // Move the active character to the lobby spot and
+                                // frame the camera on it so the move is visible.
+                                // In editor-channel mode the orbit target is
+                                // (0,1,0) + pan, so set pan to the world point
+                                // (matching focus_camera_on_channel's convention).
+                                self.editor.char_pos = world;
+                                let mut vp = self.viewport_settings.lock().unwrap();
+                                vp.pan_x = world[0];
+                                vp.pan_y = world[1] - 1.0;
+                                vp.pan_z = world[2];
+                                vp.distance = vp.distance.clamp(3.0, 14.0);
                             }
                         }
                     }
@@ -5665,7 +6026,7 @@ fn refresh_workspace_state(root: &Path, state: &Arc<Mutex<SharedState>>) {
     let mut maps = Vec::new();
     collect_files_with_ext(&root.join("assets").join("maps"), "glb", &mut maps);
     collect_files_with_ext(&root.join("assets").join("maps"), "gltf", &mut maps);
-    maps.sort();
+    maps = rank_map_files(maps);
     let mut scenes = Vec::new();
     collect_files_with_ext(&root.join("scenes").join("projects"), "blend", &mut scenes);
     collect_files_with_ext(&root.join("scenes").join("templates"), "blend", &mut scenes);
@@ -5704,6 +6065,51 @@ fn fit_aspect_rect(outer: egui::Rect, aspect: f32) -> egui::Rect {
     };
     let center = outer.center();
     egui::Rect::from_center_size(center, egui::vec2(w, h))
+}
+
+/// Rank and filter extracted map `.glb`/`.gltf` files for the map picker.
+///
+/// A single Deadlock map extracts into hundreds of fragments: one big baked
+/// world glb (named after the map folder, e.g. `dl_hideout/dl_hideout.glb`)
+/// plus many tiny trigger/brush volumes with no visible geometry (a few hundred
+/// bytes each). Showing all of them makes users load an empty fragment and see
+/// "nothing". This keeps the renderable glbs and, per map folder, puts the full
+/// baked map first, then the rest by descending size.
+fn rank_map_files(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    // Drop near-empty stub glbs (invisible trigger/brush/logic volumes). Real
+    // geometry glbs are well above this; the stubs are ~240-260 bytes.
+    const MIN_RENDERABLE_BYTES: u64 = 4 * 1024;
+    files.retain(|p| {
+        fs::metadata(p).map(|m| m.len() >= MIN_RENDERABLE_BYTES).unwrap_or(true)
+    });
+
+    fn folder_name(p: &Path) -> Option<String> {
+        p.parent()
+            .and_then(|d| d.file_name())
+            .and_then(|s| s.to_str())
+            .map(|s| s.to_lowercase())
+    }
+    fn stem(p: &Path) -> Option<String> {
+        p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_lowercase())
+    }
+    files.sort_by(|a, b| {
+        let a_full = folder_name(a).is_some() && folder_name(a) == stem(a);
+        let b_full = folder_name(b).is_some() && folder_name(b) == stem(b);
+        // Group by folder so a map's files stay together.
+        let fa = folder_name(a).unwrap_or_default();
+        let fb = folder_name(b).unwrap_or_default();
+        fa.cmp(&fb)
+            // Full baked map first within its folder.
+            .then(b_full.cmp(&a_full))
+            // Then larger geometry first.
+            .then_with(|| {
+                let sa = fs::metadata(a).map(|m| m.len()).unwrap_or(0);
+                let sb = fs::metadata(b).map(|m| m.len()).unwrap_or(0);
+                sb.cmp(&sa)
+            })
+            .then_with(|| a.cmp(b))
+    });
+    files
 }
 
 fn collect_files_with_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
@@ -6020,6 +6426,7 @@ fn load_paths_config() -> PathsConfig {
         default_fps: 30,
         default_render_engine: "BLENDER_EEVEE".to_string(),
         language: "en".to_string(),
+        theme: "dark".to_string(),
         user_folders: Vec::new(),
     };
     if let Ok(json) = serde_json::to_string_pretty(&cfg) {
@@ -6093,6 +6500,37 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tool_check_tests {
     use super::*;
+
+    #[test]
+    fn rank_map_files_puts_full_map_first_and_drops_stubs() {
+        let dir = std::env::temp_dir().join(format!("sof_maptest_{}", std::process::id()));
+        let map_dir = dir.join("dl_hideout");
+        fs::create_dir_all(&map_dir).unwrap();
+
+        let full = map_dir.join("dl_hideout.glb"); // full baked map (name == folder)
+        let world = map_dir.join("world.glb"); // another big world glb
+        let prop = map_dir.join("n0_some_prop_0.glb"); // a real fragment
+        let stub = map_dir.join("48364_tiny_trigger.glb"); // invisible stub
+
+        fs::write(&full, vec![0u8; 50_000]).unwrap();
+        fs::write(&world, vec![0u8; 80_000]).unwrap();
+        fs::write(&prop, vec![0u8; 10_000]).unwrap();
+        fs::write(&stub, vec![0u8; 240]).unwrap();
+
+        let ranked = rank_map_files(vec![prop.clone(), stub.clone(), world.clone(), full.clone()]);
+
+        // The sub-4KB trigger stub is filtered out.
+        assert!(!ranked.contains(&stub), "stub glb should be dropped");
+        assert_eq!(ranked.len(), 3);
+        // The glb named after the folder (the full baked map) ranks first even
+        // though world.glb is larger.
+        assert_eq!(ranked[0], full, "full map must be first");
+        // Remaining renderable fragments follow by descending size.
+        assert_eq!(ranked[1], world);
+        assert_eq!(ranked[2], prop);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn check_tool_status_handles_missing_and_path_bins() {

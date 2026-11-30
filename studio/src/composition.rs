@@ -311,7 +311,7 @@ pub fn draw_composition_page(
         theme::card_frame().show(ui, |ui| {
             ui.label(
                 egui::RichText::new(i18n.t("comp_no_model"))
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         });
         return action;
@@ -344,7 +344,7 @@ pub fn draw_composition_page(
                     ui.label(
                         egui::RichText::new(format!("· {name}"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 }
             });
@@ -379,7 +379,7 @@ pub fn draw_paint_controls(
     let mut action = CompositionAction::None;
 
     theme::card_frame().show(ui, |ui| {
-        ui.strong(egui::RichText::new(i18n.t("comp_mode_paint")).color(theme::ACCENT_AMBER));
+        ui.strong(egui::RichText::new(i18n.t("comp_mode_paint")).color(theme::ACCENT_AMBER()));
         ui.separator();
 
         // Texture target selector (Auto all albedo surfaces, or lock to one color texture).
@@ -408,7 +408,7 @@ pub fn draw_paint_controls(
         });
 
         ui.add_space(6.0);
-        ui.label(egui::RichText::new(i18n.t("comp_brush")).color(theme::ACCENT_AMBER));
+        ui.label(egui::RichText::new(i18n.t("comp_brush")).color(theme::ACCENT_AMBER()));
 
         // Tool mode: Brush vs Eraser (restores original texture).
         ui.horizontal(|ui| {
@@ -449,7 +449,7 @@ pub fn draw_paint_controls(
             ui.label(
                 egui::RichText::new(i18n.t("comp_paint_start_hint"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         } else {
             ui.horizontal_wrapped(|ui| {
@@ -473,7 +473,7 @@ pub fn draw_paint_controls(
             ui.label(
                 egui::RichText::new(i18n.t("comp_paint_active_hint"))
                     .small()
-                    .color(theme::ACCENT_GREEN),
+                    .color(theme::ACCENT_GREEN()),
             );
         }
     });
@@ -493,7 +493,7 @@ fn draw_manage(
         // LEFT: texture list.
         theme::card_frame().show(&mut cols[0], |ui| {
             ui.strong(
-                egui::RichText::new(i18n.t("comp_textures")).color(theme::ACCENT_AMBER),
+                egui::RichText::new(i18n.t("comp_textures")).color(theme::ACCENT_AMBER()),
             );
             ui.separator();
             egui::ScrollArea::vertical()
@@ -511,7 +511,7 @@ fn draw_manage(
                         };
                         let is_sel = st.selected == Some(idx);
                         let text = if modified {
-                            egui::RichText::new(lbl).color(theme::ACCENT_GREEN)
+                            egui::RichText::new(lbl).color(theme::ACCENT_GREEN())
                         } else {
                             egui::RichText::new(lbl)
                         };
@@ -550,10 +550,10 @@ fn draw_manage(
                     ui.label(
                         egui::RichText::new(format!("{w}×{h}"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     if has_variant {
-                        ui.colored_label(theme::ACCENT_GREEN, i18n.t("comp_reskinned"));
+                        ui.colored_label(theme::ACCENT_GREEN(), i18n.t("comp_reskinned"));
                     }
                 });
             });
@@ -571,7 +571,7 @@ fn draw_manage(
             ui.add_space(6.0);
 
             // --- Tint / recolor controls ---
-            ui.strong(egui::RichText::new(i18n.t("comp_tint")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(i18n.t("comp_tint")).color(theme::ACCENT_AMBER()));
             ui.horizontal(|ui| {
                 ui.label(i18n.t("comp_tint_color"));
                 ui.color_edit_button_rgb(&mut st.tint_rgb);

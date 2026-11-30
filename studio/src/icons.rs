@@ -208,16 +208,16 @@ pub fn image(ctx: &egui::Context, icon: Icon, size: f32, tint: Color32) -> egui:
 
 pub fn button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
     egui::Button::image_and_text(
-        image(ctx, icon, 15.0, theme::TEXT_PRIMARY),
-        egui::RichText::new(label.to_string()).color(theme::TEXT_PRIMARY),
+        image(ctx, icon, 15.0, theme::TEXT_PRIMARY()),
+        egui::RichText::new(label.to_string()).color(theme::TEXT_PRIMARY()),
     )
     .rounding(Rounding::same(6.0))
 }
 
 pub fn small_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
     egui::Button::image_and_text(
-        image(ctx, icon, 13.0, theme::TEXT_PRIMARY),
-        egui::RichText::new(label.to_string()).small().color(theme::TEXT_PRIMARY),
+        image(ctx, icon, 13.0, theme::TEXT_PRIMARY()),
+        egui::RichText::new(label.to_string()).small().color(theme::TEXT_PRIMARY()),
     )
     .small()
     .rounding(Rounding::same(5.0))
@@ -228,7 +228,7 @@ pub fn primary_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::But
         image(ctx, icon, 15.0, Color32::WHITE),
         egui::RichText::new(label.to_string()).color(Color32::WHITE).strong(),
     )
-    .fill(theme::ACCENT_BLUE)
+    .fill(theme::ACCENT_BLUE())
     .rounding(Rounding::same(6.0))
 }
 
@@ -238,7 +238,7 @@ pub fn accent_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Butt
         image(ctx, icon, 15.0, ink),
         egui::RichText::new(label.to_string()).color(ink).strong(),
     )
-    .fill(theme::ACCENT_AMBER)
+    .fill(theme::ACCENT_AMBER())
     .rounding(Rounding::same(6.0))
 }
 
@@ -257,7 +257,7 @@ pub fn small_toggle_button(ctx: &egui::Context, active: bool, icon: Icon, label:
             egui::RichText::new(label.to_string()).small().color(Color32::WHITE).strong(),
         )
         .small()
-        .fill(theme::ACCENT_BLUE)
+        .fill(theme::ACCENT_BLUE())
         .rounding(Rounding::same(5.0))
     } else {
         small_button(ctx, icon, label)

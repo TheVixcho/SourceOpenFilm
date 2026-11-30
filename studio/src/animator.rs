@@ -1383,8 +1383,8 @@ pub fn draw_animator_left_panel(
         // Header: Model selector + quick Save & New buttons
         ui.horizontal_wrapped(|ui| {
             let ctx = ui.ctx().clone();
-            ui.add(icons::image(&ctx, Icon::Animation, 16.0, theme::ACCENT_AMBER));
-            ui.strong(egui::RichText::new(i18n.t("an_title")).color(theme::ACCENT_AMBER));
+            ui.add(icons::image(&ctx, Icon::Animation, 16.0, theme::ACCENT_AMBER()));
+            ui.strong(egui::RichText::new(i18n.t("an_title")).color(theme::ACCENT_AMBER()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .add(icons::accent_button(&ctx, Icon::Save, &i18n.t("an_btn_save")))
@@ -1427,9 +1427,9 @@ pub fn draw_animator_left_panel(
 
         if let Some((ref msg, is_err)) = st.status_banner {
             let col = if is_err {
-                theme::ACCENT_AMBER
+                theme::ACCENT_AMBER()
             } else {
-                theme::ACCENT_GREEN
+                theme::ACCENT_GREEN()
             };
             ui.label(egui::RichText::new(msg).small().color(col));
         }
@@ -1531,7 +1531,7 @@ fn draw_facial_subtab(
         ui.label(
             egui::RichText::new(i18n.t("an_empty_model"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return action;
     }
@@ -1550,20 +1550,20 @@ fn draw_facial_subtab(
         ui.label(
             egui::RichText::new(i18n.t(mode_key))
                 .small()
-                .color(theme::ACCENT_GREEN),
+                .color(theme::ACCENT_GREEN()),
         );
     }
     ui.label(
         egui::RichText::new(i18n.t("an_face_pins_hint"))
             .small()
-            .color(theme::TEXT_MUTED),
+            .color(theme::TEXT_MUTED()),
     );
 
     // 1-click Natural Facial Expression Presets + Intensity Control
     ui.add_space(4.0);
     theme::card_frame().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(i18n.t("an_facial_presets")).color(theme::ACCENT_BLUE));
+            ui.strong(egui::RichText::new(i18n.t("an_facial_presets")).color(theme::ACCENT_BLUE()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add(
                     egui::Slider::new(&mut st.face_preset_intensity, 0.25..=1.50)
@@ -1594,7 +1594,7 @@ fn draw_facial_subtab(
             ui.label(
                 egui::RichText::new(i18n.t("an_visemes_label"))
                     .small()
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
             for (id, lbl) in [
                 ("vis_a", "Ah"),
@@ -1619,7 +1619,7 @@ fn draw_facial_subtab(
 
     theme::card_frame().show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(i18n.t("an_facial_controls")).color(theme::ACCENT_AMBER));
+            ui.strong(egui::RichText::new(i18n.t("an_facial_controls")).color(theme::ACCENT_AMBER()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button(i18n.t("ed_btn_del_key")).clicked() {
                     st.push_undo();
@@ -1645,7 +1645,7 @@ fn draw_facial_subtab(
         };
 
         // Mouth & Jaw
-        ui.label(egui::RichText::new(i18n.t("an_sec_mouth")).small().strong().color(theme::ACCENT_BLUE));
+        ui.label(egui::RichText::new(i18n.t("an_sec_mouth")).small().strong().color(theme::ACCENT_BLUE()));
         {
             let (ds, ch) = slider_row(ui, "an_sl_smile", &mut fp.smile, -1.0..=1.0);
             fp_drag_started |= ds;
@@ -1653,7 +1653,7 @@ fn draw_facial_subtab(
         }
         if !st.face_mirror || fp.smile_l.abs() > 0.001 || fp.smile_r.abs() > 0.001 {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t("an_sl_smile_lr")).small().color(theme::TEXT_MUTED));
+                ui.label(egui::RichText::new(i18n.t("an_sl_smile_lr")).small().color(theme::TEXT_MUTED()));
                 let rl = ui.add(egui::DragValue::new(&mut fp.smile_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
                 let rr = ui.add(egui::DragValue::new(&mut fp.smile_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
                 fp_drag_started |= rl.drag_started() || rr.drag_started();
@@ -1677,7 +1677,7 @@ fn draw_facial_subtab(
 
         ui.separator();
         // Eyes & Eyebrows
-        ui.label(egui::RichText::new(i18n.t("an_sec_eyes_brows")).small().strong().color(theme::ACCENT_BLUE));
+        ui.label(egui::RichText::new(i18n.t("an_sec_eyes_brows")).small().strong().color(theme::ACCENT_BLUE()));
         {
             let (ds, ch) = slider_row(ui, "an_sl_brow_raise", &mut fp.brow_raise, -1.0..=1.0);
             fp_drag_started |= ds;
@@ -1685,7 +1685,7 @@ fn draw_facial_subtab(
         }
         if !st.face_mirror || fp.brow_l.abs() > 0.001 || fp.brow_r.abs() > 0.001 {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t("an_sl_brow_lr")).small().color(theme::TEXT_MUTED));
+                ui.label(egui::RichText::new(i18n.t("an_sl_brow_lr")).small().color(theme::TEXT_MUTED()));
                 let rl = ui.add(egui::DragValue::new(&mut fp.brow_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
                 let rr = ui.add(egui::DragValue::new(&mut fp.brow_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
                 fp_drag_started |= rl.drag_started() || rr.drag_started();
@@ -1716,7 +1716,7 @@ fn draw_facial_subtab(
             }
         });
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("L / R:").small().color(theme::TEXT_MUTED));
+            ui.label(egui::RichText::new("L / R:").small().color(theme::TEXT_MUTED()));
             let rl = ui.add(egui::DragValue::new(&mut fp.blink_l).prefix("L ").range(0.0..=1.0).speed(0.02));
             let rr = ui.add(egui::DragValue::new(&mut fp.blink_r).prefix("R ").range(0.0..=1.0).speed(0.02));
             fp_drag_started |= rl.drag_started() || rr.drag_started();
@@ -1756,7 +1756,7 @@ fn draw_facial_subtab(
                     egui::RichText::new(format!("{} ({hb})", i18n.t("an_head_ctrl")))
                         .small()
                         .strong()
-                        .color(theme::ACCENT_AMBER),
+                        .color(theme::ACCENT_AMBER()),
                 );
                 for (lbl, idx, range) in [
                     ("an_head_nod", 0usize, -60.0..=60.0),
@@ -1805,7 +1805,7 @@ fn draw_facial_subtab(
         egui::RichText::new(i18n.t("an_cal_heading"))
             .small()
             .strong()
-            .color(theme::ACCENT_BLUE),
+            .color(theme::ACCENT_BLUE()),
     )
     .default_open(false)
     .show(ui, |ui| {
@@ -1821,7 +1821,7 @@ fn draw_facial_subtab(
                 ))
                 .small()
                 .monospace()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
             );
         }
         ui.horizontal(|ui| {
@@ -1860,7 +1860,7 @@ fn draw_facial_subtab(
         egui::RichText::new(format!("{} ({})", i18n.t("an_facial_bones_list"), face_bones.len()))
             .small()
             .strong()
-            .color(theme::ACCENT_BLUE),
+            .color(theme::ACCENT_BLUE()),
     )
     .default_open(false)
     .show(ui, |ui| {
@@ -1891,7 +1891,7 @@ fn draw_pose_subtab(
         ui.label(
             egui::RichText::new(i18n.t("an_empty_model"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return AnimatorAction::None;
     }
@@ -1934,7 +1934,7 @@ fn draw_pose_subtab(
     // Quick Body Pose Presets (calibrated in Character Space on Haze GLB!)
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(i18n.t("an_pose_presets")).small().color(theme::TEXT_MUTED));
+        ui.label(egui::RichText::new(i18n.t("an_pose_presets")).small().color(theme::TEXT_MUTED()));
         for (id, key) in [
             ("neutral", "an_pose_neutral"),
             ("relaxed", "an_pose_relaxed"),
@@ -1951,7 +1951,7 @@ fn draw_pose_subtab(
 
     // Quick Hand / Finger Presets (universal Deadlock finger rig!)
     ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(i18n.t("an_hands_presets")).small().color(theme::TEXT_MUTED));
+        ui.label(egui::RichText::new(i18n.t("an_hands_presets")).small().color(theme::TEXT_MUTED()));
         for (id, key) in [
             ("open", "an_hand_open"),
             ("fist", "an_hand_fist"),
@@ -2066,7 +2066,7 @@ fn draw_selected_bone_inspector(
         ui.label(
             egui::RichText::new(i18n.t("an_pick_bone_hint"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return;
     };
@@ -2082,15 +2082,15 @@ fn draw_selected_bone_inspector(
             .unwrap_or(false);
 
         ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(&bone).color(theme::ACCENT_GREEN));
+            ui.strong(egui::RichText::new(&bone).color(theme::ACCENT_GREEN()));
             if has_key_here {
-                ui.colored_label(theme::ACCENT_AMBER, "[K]");
+                ui.colored_label(theme::ACCENT_AMBER(), "[K]");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
                     egui::RichText::new(i18n.tf("ed_bone_keys_count", "count", kf_count))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             });
         });
@@ -2103,7 +2103,7 @@ fn draw_selected_bone_inspector(
             ("ed_bone_rot_roll", 2),
         ] {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t(lbl_key)).small().color(theme::TEXT_MUTED));
+                ui.label(egui::RichText::new(i18n.t(lbl_key)).small().color(theme::TEXT_MUTED()));
                 let r = ui.add(egui::Slider::new(&mut c_rot[idx], -180.0..=180.0).suffix("°"));
                 drag_started |= r.drag_started();
                 changed |= r.changed();
@@ -2111,7 +2111,7 @@ fn draw_selected_bone_inspector(
         }
 
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(i18n.t("ed_bone_pos")).small().color(theme::TEXT_MUTED));
+            ui.label(egui::RichText::new(i18n.t("ed_bone_pos")).small().color(theme::TEXT_MUTED()));
             let rx = ui.add(egui::DragValue::new(&mut c_pos[0]).prefix("L/R ").speed(0.004));
             let ry = ui.add(egui::DragValue::new(&mut c_pos[1]).prefix("U/D ").speed(0.004));
             let rz = ui.add(egui::DragValue::new(&mut c_pos[2]).prefix("Fwd ").speed(0.004));
@@ -2169,11 +2169,11 @@ fn draw_library_subtab(
     let mut action = AnimatorAction::None;
 
     theme::card_frame().show(ui, |ui| {
-        ui.strong(egui::RichText::new(i18n.t("an_meta_heading")).color(theme::ACCENT_AMBER));
+        ui.strong(egui::RichText::new(i18n.t("an_meta_heading")).color(theme::ACCENT_AMBER()));
         ui.label(
             egui::RichText::new(i18n.t("an_share_hint"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         ui.add_space(4.0);
 
@@ -2237,7 +2237,7 @@ fn draw_library_subtab(
 
         if st.show_paste_json {
             ui.add_space(4.0);
-            ui.label(egui::RichText::new(i18n.t("an_paste_json_hint")).small().color(theme::TEXT_MUTED));
+            ui.label(egui::RichText::new(i18n.t("an_paste_json_hint")).small().color(theme::TEXT_MUTED()));
             ui.add(
                 egui::TextEdit::multiline(&mut st.paste_json_buf)
                     .desired_rows(4)
@@ -2272,7 +2272,7 @@ fn draw_library_subtab(
                 i18n.t("an_saved_list_heading"),
                 saved_anims.len()
             ))
-            .color(theme::ACCENT_BLUE),
+            .color(theme::ACCENT_BLUE()),
         );
         ui.add(
             egui::TextEdit::singleline(&mut st.library_search)
@@ -2285,7 +2285,7 @@ fn draw_library_subtab(
         ui.label(
             egui::RichText::new(i18n.t("an_saved_empty"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return action;
     }
@@ -2303,21 +2303,21 @@ fn draw_library_subtab(
         }
         ui.add_space(4.0);
         egui::Frame::none()
-            .fill(theme::BG_PANEL)
-            .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+            .fill(theme::BG_PANEL())
+            .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
             .rounding(Rounding::same(6.0))
             .inner_margin(egui::Margin::same(8.0))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     let (cat_col, cat_txt) = match a.category {
-                        CustomAnimCategory::Facial => (theme::ACCENT_AMBER, "FACIAL"),
-                        CustomAnimCategory::Pose => (theme::ACCENT_BLUE, "POSE"),
-                        CustomAnimCategory::FullBody => (theme::ACCENT_GREEN, "FULL"),
+                        CustomAnimCategory::Facial => (theme::ACCENT_AMBER(), "FACIAL"),
+                        CustomAnimCategory::Pose => (theme::ACCENT_BLUE(), "POSE"),
+                        CustomAnimCategory::FullBody => (theme::ACCENT_GREEN(), "FULL"),
                     };
                     ui.colored_label(cat_col, egui::RichText::new(cat_txt).small().strong());
                     if entry.is_builtin {
                         ui.colored_label(
-                            theme::ACCENT_AMBER,
+                            theme::ACCENT_AMBER(),
                             egui::RichText::new(i18n.t("an_badge_default")).small().strong(),
                         );
                     }
@@ -2326,7 +2326,7 @@ fn draw_library_subtab(
                         ui.label(
                             egui::RichText::new(format!("by {}", a.author))
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_MUTED()),
                         );
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2339,7 +2339,7 @@ fn draw_library_subtab(
                                 a.facial_keyframes.len()
                             ))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                         );
                     });
                 });
@@ -2349,7 +2349,7 @@ fn draw_library_subtab(
                     } else {
                         format!("{} · Hero: {}", a.description, a.target_hero)
                     };
-                    ui.label(egui::RichText::new(meta).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(meta).small().color(theme::TEXT_MUTED()));
                 }
                 ui.horizontal_wrapped(|ui| {
                     let ctx = ui.ctx().clone();
@@ -2375,7 +2375,7 @@ fn draw_library_subtab(
                     }
                     if !entry.is_builtin
                         && ui
-                            .add(icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED))
+                            .add(icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED()))
                             .clicked()
                     {
                         action = AnimatorAction::DeleteSaved(entry.path.clone());
@@ -2693,8 +2693,8 @@ pub fn draw_animator_timeline(
 
                 // Paint background & ruler
                 let painter = ui.painter_at(rect);
-                painter.rect_filled(rect, Rounding::same(6.0), theme::BG_DARK);
-                painter.rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, theme::BORDER_SUBTLE));
+                painter.rect_filled(rect, Rounding::same(6.0), theme::BG_DARK());
+                painter.rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, theme::BORDER_SUBTLE()));
 
                 let step = if st.total_frames <= 60 {
                     5
@@ -2717,7 +2717,7 @@ pub fn draw_animator_timeline(
                         egui::Align2::LEFT_TOP,
                         format!("{tick}"),
                         egui::FontId::monospace(10.0),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                     tick = if tick == 1 { step } else { tick + step };
                 }
@@ -2735,17 +2735,17 @@ pub fn draw_animator_timeline(
                 // Row 0: All Keyframes summary
                 let y0 = rect.top() + ruler_h + 4.0;
                 let row0 = Rect::from_min_size(Pos2::new(rect.left() + 2.0, y0), Vec2::new(rect.width() - 4.0, row_h - 2.0));
-                painter.rect_filled(row0, Rounding::same(3.0), theme::BG_PANEL);
+                painter.rect_filled(row0, Rounding::same(3.0), theme::BG_PANEL());
                 painter.text(
                     Pos2::new(rect.left() + 8.0, row0.center().y),
                     egui::Align2::LEFT_CENTER,
                     i18n.t("an_all_bones_row"),
                     egui::FontId::proportional(11.0),
-                    theme::ACCENT_AMBER,
+                    theme::ACCENT_AMBER(),
                 );
                 for f in st.all_keyed_frames() {
                     let cx = frame_to_x(f as f32);
-                    draw_diamond(cx, row0.center().y, 5.2, theme::ACCENT_AMBER, Color32::WHITE);
+                    draw_diamond(cx, row0.center().y, 5.2, theme::ACCENT_AMBER(), Color32::WHITE);
                 }
 
                 // Row 1: Facial Expressions track
@@ -2772,7 +2772,7 @@ pub fn draw_animator_timeline(
                         egui::Align2::LEFT_CENTER,
                         i18n.t("an_dopesheet_empty"),
                         egui::FontId::proportional(11.5),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                 } else {
                     for (idx, bname) in keyed_bones.iter().enumerate() {
@@ -2783,7 +2783,7 @@ pub fn draw_animator_timeline(
                         );
                         let is_sel = st.selected_bone.as_deref() == Some(bname.as_str());
                         let fill = if is_sel {
-                            theme::ACCENT_BLUE.linear_multiply(0.24)
+                            theme::ACCENT_BLUE().linear_multiply(0.24)
                         } else if idx % 2 == 0 {
                             Color32::from_rgb(20, 23, 31)
                         } else {
@@ -2791,11 +2791,11 @@ pub fn draw_animator_timeline(
                         };
                         painter.rect_filled(rrect, Rounding::same(2.0), fill);
                         let label_col = if is_sel {
-                            theme::ACCENT_GREEN
+                            theme::ACCENT_GREEN()
                         } else if is_facial_bone(bname) {
                             Color32::from_rgb(130, 205, 250)
                         } else {
-                            theme::TEXT_PRIMARY
+                            theme::TEXT_PRIMARY()
                         };
                         painter.text(
                             Pos2::new(rect.left() + 8.0, rrect.center().y),
@@ -2808,9 +2808,9 @@ pub fn draw_animator_timeline(
                             for &kf in tr.keys() {
                                 let cx = frame_to_x(kf as f32);
                                 let dcol = if is_sel {
-                                    theme::ACCENT_GREEN
+                                    theme::ACCENT_GREEN()
                                 } else {
-                                    theme::ACCENT_BLUE
+                                    theme::ACCENT_BLUE()
                                 };
                                 draw_diamond(cx, rrect.center().y, 4.8, dcol, Color32::WHITE);
                             }

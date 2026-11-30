@@ -91,7 +91,8 @@ pub struct EditorBakeSpec {
 pub enum EditorSubTab {
     Character,
     Bones,
-    LightsAndBg,
+    Lights,
+    Environment,
     Camera,
     Effects,
 }
@@ -609,6 +610,12 @@ impl EditorState {
     }
 
     /// Distinct timeline color for each model channel.
+    /// dl_hideout lobby spawn as a scale-independent NATIVE map coordinate.
+    /// Derived from the in-game lobby spot observed at env scale 0.77 and world
+    /// position (48, 94.2, -313.5): native = world / 0.77. Multiply by the active
+    /// env scale to place the character on the same spot at any scale.
+    pub const LOBBY_NATIVE: [f32; 3] = [62.337_666, 122.337_67, -407.142_86];
+
     pub fn channel_color(idx: usize) -> egui::Color32 {
         // A small, readable palette; wraps around for many channels.
         const PALETTE: [egui::Color32; 6] = [
@@ -639,6 +646,27 @@ impl EditorState {
             }
         }
         set
+    }
+
+    /// Animation clips for a given channel index. For the active channel it reads
+    /// the live `clips`; others read their stored channel data. Returns an empty
+    /// slice for out-of-range indices.
+    pub fn channel_clips(&self, idx: usize) -> &[TimelineClip] {
+        if idx == self.active_channel {
+            &self.clips
+        } else if let Some(ch) = self.channels.get(idx) {
+            &ch.clips
+        } else {
+            &[]
+        }
+    }
+
+    /// Display name of a channel index (falls back to "Model N").
+    pub fn channel_name(&self, idx: usize) -> String {
+        self.channels
+            .get(idx)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| format!("Model {}", idx + 1))
     }
 
     // --- Multi-model channel management ---
@@ -1036,6 +1064,9 @@ pub enum EditorAction {
     AddChannel,
     /// Remove the model channel at this index.
     RemoveChannel(usize),
+    /// Place the active character at the dl_hideout lobby spawn (world pos) and
+    /// focus the camera there.
+    PlaceInLobby([f32; 3]),
 }
 
 fn matches_bone_group(bone: &str, group: BoneGroupFilter) -> bool {
@@ -1074,12 +1105,12 @@ pub fn draw_model_parts_ui(
         .count();
 
     ui.horizontal(|ui| {
-        ui.strong(egui::RichText::new(i18n.t("ed_parts_heading")).color(theme::ACCENT_AMBER));
+        ui.strong(egui::RichText::new(i18n.t("ed_parts_heading")).color(theme::ACCENT_AMBER()));
         if hidden_count > 0 {
             ui.label(
                 egui::RichText::new(format!("({} {})", hidden_count, i18n.t("ed_parts_hidden")))
                     .small()
-                    .color(theme::ACCENT_BLUE),
+                    .color(theme::ACCENT_BLUE()),
             );
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1093,7 +1124,7 @@ pub fn draw_model_parts_ui(
         ui.label(
             egui::RichText::new(i18n.t("ed_parts_none"))
                 .small()
-                .color(theme::TEXT_MUTED),
+                .color(theme::TEXT_MUTED()),
         );
         return;
     }
@@ -1199,7 +1230,8 @@ pub fn draw_editor_left_panel(
             for (tab, icon, key) in [
                 (EditorSubTab::Character, Icon::Person, "ed_sub_character"),
                 (EditorSubTab::Bones, Icon::AccessibilityNew, "ed_sub_bones"),
-                (EditorSubTab::LightsAndBg, Icon::LightMode, "ed_sub_lights"),
+                (EditorSubTab::Lights, Icon::LightMode, "ed_sub_lights"),
+                (EditorSubTab::Environment, Icon::Public, "ed_sub_environment"),
                 (EditorSubTab::Camera, Icon::Videocam, "ed_sub_camera"),
                 (EditorSubTab::Effects, Icon::AutoAwesome, "ed_sub_effects"),
             ] {
@@ -1222,8 +1254,8 @@ pub fn draw_editor_left_panel(
                     // --- Video-Editor Model Channels (zero-reload persistent layers) ---
                     ui.horizontal(|ui| {
                         let ctx = ui.ctx().clone();
-                        ui.add(icons::image(&ctx, Icon::Layers, 15.0, theme::ACCENT_BLUE));
-                        ui.strong(egui::RichText::new(i18n.t("ed_channels_heading")).color(theme::ACCENT_BLUE));
+                        ui.add(icons::image(&ctx, Icon::Layers, 15.0, theme::ACCENT_BLUE()));
+                        ui.strong(egui::RichText::new(i18n.t("ed_channels_heading")).color(theme::ACCENT_BLUE()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(icons::small_button(&ctx, Icon::Add, &i18n.t("ed_channel_add"))).clicked() {
                                 action = EditorAction::AddChannel;
@@ -1233,7 +1265,7 @@ pub fn draw_editor_left_panel(
                     ui.label(
                         egui::RichText::new(i18n.t("ed_channels_hint"))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                     ui.add_space(2.0);
 
@@ -1263,12 +1295,12 @@ pub fn draw_editor_left_panel(
                         let row_fill = if active {
                             Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 36)
                         } else {
-                            theme::BG_WIDGET
+                            theme::BG_WIDGET()
                         };
                         let row_stroke = if active {
                             Stroke::new(1.5_f32, color)
                         } else {
-                            Stroke::new(1.0_f32, theme::BORDER_SUBTLE)
+                            Stroke::new(1.0_f32, theme::BORDER_SUBTLE())
                         };
                         egui::Frame::none()
                             .fill(row_fill)
@@ -1288,7 +1320,7 @@ pub fn draw_editor_left_panel(
                                             .strong()
                                             .color(if active { Color32::WHITE } else { color }),
                                     )
-                                    .fill(if active { color } else { theme::BG_DARK })
+                                    .fill(if active { color } else { theme::BG_DARK() })
                                     .stroke(Stroke::new(1.0_f32, color));
                                     if ui.add(btn).clicked() && !active {
                                         action = EditorAction::SwitchChannel(i);
@@ -1298,7 +1330,7 @@ pub fn draw_editor_left_panel(
                                         ui.label(
                                             egui::RichText::new(&ch_file)
                                                 .small()
-                                                .color(theme::TEXT_MUTED),
+                                                .color(theme::TEXT_MUTED()),
                                         );
                                     }
 
@@ -1306,7 +1338,7 @@ pub fn draw_editor_left_panel(
                                         let ctx = ui.ctx().clone();
                                         if ch_count > 1 {
                                             if ui
-                                                .add(icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED))
+                                                .add(icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED()))
                                                 .on_hover_text(i18n.t("ed_channel_remove"))
                                                 .clicked()
                                             {
@@ -1321,7 +1353,7 @@ pub fn draw_editor_left_panel(
                                             action = EditorAction::FocusChannel(i);
                                         }
                                         let vis_icon = if ch_visible { Icon::Visibility } else { Icon::VisibilityOff };
-                                        let vis_tint = if ch_visible { theme::ACCENT_GREEN } else { theme::TEXT_MUTED };
+                                        let vis_tint = if ch_visible { theme::ACCENT_GREEN() } else { theme::TEXT_MUTED() };
                                         let vis_tip = if ch_visible { i18n.t("ed_channel_show") } else { i18n.t("ed_channel_hide") };
                                         if ui
                                             .add(icons::icon_button(&ctx, vis_icon, 14.0, vis_tint))
@@ -1370,7 +1402,7 @@ pub fn draw_editor_left_panel(
                                     ui.label(
                                         egui::RichText::new(i18n.t("ed_bg_env3d"))
                                             .small()
-                                            .color(theme::ACCENT_AMBER),
+                                            .color(theme::ACCENT_AMBER()),
                                     );
                                     for m in local_maps {
                                         let n = m.file_name().and_then(|s| s.to_str()).unwrap_or("");
@@ -1403,7 +1435,7 @@ pub fn draw_editor_left_panel(
                     ui.separator();
                     ui.horizontal(|ui| {
                         let ctx = ui.ctx().clone();
-                        ui.strong(egui::RichText::new(i18n.t("ed_char_transform")).color(theme::ACCENT_AMBER));
+                        ui.strong(egui::RichText::new(i18n.t("ed_char_transform")).color(theme::ACCENT_AMBER()));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui.add(icons::small_button(&ctx, Icon::Refresh, &i18n.t("ed_reset"))).clicked() {
                                 ed.char_pos = [0.0, 0.0, 0.0];
@@ -1431,13 +1463,13 @@ pub fn draw_editor_left_panel(
                             }
                         });
                     });
-                    ui.label(egui::RichText::new(i18n.t("ed_char_pos")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_char_pos")).small().color(theme::TEXT_MUTED()));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut ed.char_pos[0]).prefix("X ").speed(0.05));
                         ui.add(egui::DragValue::new(&mut ed.char_pos[1]).prefix("Y ").speed(0.05));
                         ui.add(egui::DragValue::new(&mut ed.char_pos[2]).prefix("Z ").speed(0.05));
                     });
-                    ui.label(egui::RichText::new(i18n.t("ed_char_rot")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_char_rot")).small().color(theme::TEXT_MUTED()));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut ed.char_rot_deg[0]).prefix("Rx ").speed(1.0).range(-180.0..=180.0));
                         ui.add(egui::DragValue::new(&mut ed.char_rot_deg[1]).prefix("Ry ").speed(1.0).range(-180.0..=180.0));
@@ -1481,7 +1513,7 @@ pub fn draw_editor_left_panel(
                         }
                         if let Some(ref pick) = ed.clip_picker_anim.clone() {
                             let short = pick.rsplit('/').next().unwrap_or(pick);
-                            ui.label(egui::RichText::new(short).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(short).small().color(theme::TEXT_MUTED()));
                             if ui.small_button(i18n.t("ed_btn_add_clip")).clicked() {
                                 let dur = vp_anims
                                     .iter()
@@ -1531,7 +1563,7 @@ pub fn draw_editor_left_panel(
                 }
 
                 EditorSubTab::Bones => {
-                    ui.label(egui::RichText::new(i18n.t("ed_bone_help")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_bone_help")).small().color(theme::TEXT_MUTED()));
                     ui.add_space(4.0);
 
                     ui.horizontal_wrapped(|ui| {
@@ -1560,25 +1592,25 @@ pub fn draw_editor_left_panel(
                             let kf_count = ed.bone_keyframes.get(&bone).map(|m| m.len()).unwrap_or(0);
 
                             ui.horizontal(|ui| {
-                                ui.strong(egui::RichText::new(&bone).color(theme::ACCENT_GREEN));
+                                ui.strong(egui::RichText::new(&bone).color(theme::ACCENT_GREEN()));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(
                                         egui::RichText::new(i18n.tf("ed_bone_keys_count", "count", kf_count))
                                             .small()
-                                            .color(theme::TEXT_MUTED),
+                                            .color(theme::TEXT_MUTED()),
                                     );
                                 });
                             });
 
                             let mut changed = false;
-                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_tilt")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_tilt")).small().color(theme::TEXT_MUTED()));
                             changed |= ui.add(egui::Slider::new(&mut delta.rot_deg[0], -180.0..=180.0).suffix("°")).changed();
-                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_turn")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_turn")).small().color(theme::TEXT_MUTED()));
                             changed |= ui.add(egui::Slider::new(&mut delta.rot_deg[1], -180.0..=180.0).suffix("°")).changed();
-                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_roll")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bone_rot_roll")).small().color(theme::TEXT_MUTED()));
                             changed |= ui.add(egui::Slider::new(&mut delta.rot_deg[2], -180.0..=180.0).suffix("°")).changed();
 
-                            ui.label(egui::RichText::new(i18n.t("ed_bone_pos")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bone_pos")).small().color(theme::TEXT_MUTED()));
                             ui.horizontal(|ui| {
                                 changed |= ui.add(egui::DragValue::new(&mut delta.pos_offset[0]).prefix("Tx ").speed(0.01)).changed();
                                 changed |= ui.add(egui::DragValue::new(&mut delta.pos_offset[1]).prefix("Ty ").speed(0.01)).changed();
@@ -1640,13 +1672,13 @@ pub fn draw_editor_left_panel(
                     }
                 }
 
-                EditorSubTab::LightsAndBg => {
+                EditorSubTab::Lights => {
                     // Deadlock Stylized NPR Look controls (4 core Valve style parameters + Outline & Bloom)
                     theme::card_frame().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.strong(
                                 egui::RichText::new(i18n.t("dl_style_heading"))
-                                    .color(theme::ACCENT_AMBER),
+                                    .color(theme::ACCENT_AMBER()),
                             );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let is_dl = vp_settings.render_mode == RenderMode::Deadlock;
@@ -1666,7 +1698,7 @@ pub fn draw_editor_left_panel(
                             });
                         });
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(egui::RichText::new(i18n.t("dl_style_presets")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("dl_style_presets")).small().color(theme::TEXT_MUTED()));
                             for (pid, pkey) in [
                                 ("classic", "dl_preset_classic"),
                                 ("hideout_warm", "dl_preset_hideout"),
@@ -1721,7 +1753,7 @@ pub fn draw_editor_left_panel(
                     ui.add_space(6.0);
                     ui.separator();
 
-                    ui.strong(egui::RichText::new(i18n.t("ed_lights_heading")).color(theme::ACCENT_AMBER));
+                    ui.strong(egui::RichText::new(i18n.t("ed_lights_heading")).color(theme::ACCENT_AMBER()));
                     ui.horizontal(|ui| {
                         ui.checkbox(&mut vp_settings.use_custom_lights, i18n.t("ed_lights_use_custom"));
                         ui.checkbox(&mut vp_settings.show_light_gizmos, i18n.t("ed_lights_gizmos"));
@@ -1738,7 +1770,7 @@ pub fn draw_editor_left_panel(
                         ui.label(
                             egui::RichText::new(i18n.tf("ed_lights_key_count", "count", ed.light_keyframes.len()))
                                 .small()
-                                .color(theme::TEXT_MUTED),
+                                .color(theme::TEXT_MUTED()),
                         );
                     });
                     ui.horizontal(|ui| {
@@ -1794,7 +1826,7 @@ pub fn draw_editor_left_panel(
                                     LightKind::Sun => "SUN",
                                     LightKind::Point => "POINT",
                                 };
-                                ui.colored_label(theme::ACCENT_AMBER, badge);
+                                ui.colored_label(theme::ACCENT_AMBER(), badge);
                                 ui.add(egui::TextEdit::singleline(&mut light.name).desired_width(110.0));
                                 ui.color_edit_button_rgb(&mut light.color);
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1835,9 +1867,10 @@ pub fn draw_editor_left_panel(
                     if let Some(idx) = remove_idx {
                         vp_settings.lights.remove(idx);
                     }
+                }
 
-                    ui.separator();
-                    ui.strong(egui::RichText::new(i18n.t("ed_bg_heading")).color(theme::ACCENT_BLUE));
+                EditorSubTab::Environment => {
+                    ui.strong(egui::RichText::new(i18n.t("ed_bg_heading")).color(theme::ACCENT_BLUE()));
                     ui.horizontal_wrapped(|ui| {
                         if ui.selectable_label(ed.bg_kind == BackgroundKind::None, i18n.t("ed_bg_none")).clicked() {
                             ed.bg_kind = BackgroundKind::None;
@@ -1893,13 +1926,13 @@ pub fn draw_editor_left_panel(
 
                     if ed.bg_kind == BackgroundKind::Env3D {
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(i18n.t("ed_bg_env_pos")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bg_env_pos")).small().color(theme::TEXT_MUTED()));
                             ui.add(egui::DragValue::new(&mut ed.env_pos[0]).prefix("X ").speed(0.25));
                             ui.add(egui::DragValue::new(&mut ed.env_pos[1]).prefix("Y ").speed(0.25));
                             ui.add(egui::DragValue::new(&mut ed.env_pos[2]).prefix("Z ").speed(0.25));
                         });
                         ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(i18n.t("ed_bg_env_scale")).small().color(theme::TEXT_MUTED));
+                            ui.label(egui::RichText::new(i18n.t("ed_bg_env_scale")).small().color(theme::TEXT_MUTED()));
                             ui.add(egui::DragValue::new(&mut ed.env_scale).prefix("S ").speed(0.02).range(0.005..=20.0));
                             ui.add(egui::DragValue::new(&mut ed.env_rot_y).prefix("Ry ").speed(1.0).range(-180.0..=180.0));
                             if ui.small_button(i18n.t("ed_reset")).clicked() {
@@ -1908,11 +1941,41 @@ pub fn draw_editor_left_panel(
                                 ed.env_scale = 1.0;
                             }
                         });
+
+                        // "Place in lobby" preset: anchor the active character at the
+                        // dl_hideout lobby spot. The spawn is stored as the scale-
+                        // independent native map coordinate and multiplied by the
+                        // current env scale, so it lands on the same world spot at any
+                        // env scale (0.77 -> (48, 94.2, -313.5); 1.0 -> 1:1 native).
+                        let is_hideout = ed
+                            .bg_path
+                            .as_ref()
+                            .and_then(|p| p.file_stem())
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_lowercase().contains("dl_hideout"))
+                            .unwrap_or(false);
+                        if is_hideout {
+                            ui.add_space(2.0);
+                            if ui
+                                .add(icons::accent_button(&ui.ctx().clone(), Icon::MyLocation, &i18n.t("ed_bg_place_lobby")))
+                                .on_hover_text(i18n.t("ed_bg_place_lobby_hint"))
+                                .clicked()
+                            {
+                                let s = ed.env_scale.max(0.005);
+                                let world = [
+                                    EditorState::LOBBY_NATIVE[0] * s + ed.env_pos[0],
+                                    EditorState::LOBBY_NATIVE[1] * s + ed.env_pos[1],
+                                    EditorState::LOBBY_NATIVE[2] * s + ed.env_pos[2],
+                                ];
+                                ed.char_pos = world;
+                                action = EditorAction::PlaceInLobby(world);
+                            }
+                        }
                     }
                 }
 
                 EditorSubTab::Camera => {
-                    ui.strong(egui::RichText::new(i18n.t("ed_cam_heading")).color(theme::ACCENT_BLUE));
+                    ui.strong(egui::RichText::new(i18n.t("ed_cam_heading")).color(theme::ACCENT_BLUE()));
                     ui.checkbox(&mut ed.follow_camera_timeline, i18n.t("ed_cam_follow_tl"));
 
                     let cur_frame = ed.current_frame.round() as i32;
@@ -1944,14 +2007,14 @@ pub fn draw_editor_left_panel(
                     });
 
                     ui.separator();
-                    ui.label(egui::RichText::new(i18n.t("ed_cam_target")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_cam_target")).small().color(theme::TEXT_MUTED()));
                     ui.horizontal(|ui| {
                         ui.add(egui::DragValue::new(&mut vp_settings.pan_x).prefix("X ").speed(0.05));
                         ui.add(egui::DragValue::new(&mut vp_settings.pan_y).prefix("Y ").speed(0.05));
                         ui.add(egui::DragValue::new(&mut vp_settings.pan_z).prefix("Z ").speed(0.05));
                     });
 
-                    ui.label(egui::RichText::new(i18n.t("ed_cam_orbit")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_cam_orbit")).small().color(theme::TEXT_MUTED()));
                     let mut yaw_deg = vp_settings.yaw.to_degrees();
                     let mut pitch_deg = vp_settings.pitch.to_degrees();
                     if ui.add(egui::Slider::new(&mut yaw_deg, -180.0..=180.0).prefix("Yaw ").suffix("°")).changed() {
@@ -1961,7 +2024,7 @@ pub fn draw_editor_left_panel(
                         vp_settings.pitch = pitch_deg.to_radians();
                     }
 
-                    ui.label(egui::RichText::new(i18n.t("ed_cam_dist_fov")).small().color(theme::TEXT_MUTED));
+                    ui.label(egui::RichText::new(i18n.t("ed_cam_dist_fov")).small().color(theme::TEXT_MUTED()));
                     ui.add(egui::Slider::new(&mut vp_settings.distance, 0.3..=100.0).prefix("Zoom ").logarithmic(true));
                     ui.add(egui::Slider::new(&mut vp_settings.fov_deg, 15.0..=105.0).prefix("FOV ").suffix("°"));
 
@@ -1973,7 +2036,7 @@ pub fn draw_editor_left_panel(
                     ui.label(
                         egui::RichText::new(format!("Target: ({:.2}, {:.2}, {:.2})", world_tgt[0], world_tgt[1], world_tgt[2]))
                             .small()
-                            .color(theme::TEXT_MUTED),
+                            .color(theme::TEXT_MUTED()),
                     );
                 }
 
@@ -1987,7 +2050,7 @@ pub fn draw_editor_left_panel(
                         }
                     });
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(i18n.t("fx_presets")).small().color(theme::TEXT_MUTED));
+                        ui.label(egui::RichText::new(i18n.t("fx_presets")).small().color(theme::TEXT_MUTED()));
                         if ui.button(i18n.t("fx_preset_cinematic")).clicked() {
                             vp_settings.use_post_fx = true;
                             vp_settings.post_fx = VideoPostFx {
@@ -2077,9 +2140,9 @@ pub fn draw_editor_left_panel(
                     ui.separator();
 
                     // ── Section 2: Deadlock VPK & Preset Particles ──
-                    ui.strong(egui::RichText::new(i18n.t("pt_heading")).color(theme::ACCENT_BLUE));
+                    ui.strong(egui::RichText::new(i18n.t("pt_heading")).color(theme::ACCENT_BLUE()));
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(i18n.t("pt_presets")).small().color(theme::TEXT_MUTED));
+                        ui.label(egui::RichText::new(i18n.t("pt_presets")).small().color(theme::TEXT_MUTED()));
                         for (kind, lbl) in [
                             ("sparks", "+ Sparks"),
                             ("smoke", "+ Smoke"),
@@ -2100,7 +2163,7 @@ pub fn draw_editor_left_panel(
                             ui.label(
                                 egui::RichText::new(format!("{} .vpcf_c", vpk_particles.len()))
                                     .small()
-                                    .color(theme::ACCENT_GREEN),
+                                    .color(theme::ACCENT_GREEN()),
                             );
                         }
                     });
@@ -2146,7 +2209,7 @@ pub fn draw_editor_left_panel(
                             ui.horizontal(|ui| {
                                 ui.checkbox(&mut pt.enabled, "");
                                 ui.colored_label(
-                                    theme::ACCENT_AMBER,
+                                    theme::ACCENT_AMBER(),
                                     if pt.vpk_path.is_some() { "VPK" } else { "FX" },
                                 );
                                 ui.add(egui::TextEdit::singleline(&mut pt.name).desired_width(130.0));
@@ -2206,7 +2269,7 @@ pub fn draw_editor_left_panel(
                 }
             });
         } else {
-            ui.colored_label(theme::ACCENT_AMBER, i18n.t("ed_no_scene"));
+            ui.colored_label(theme::ACCENT_AMBER(), i18n.t("ed_no_scene"));
         }
     });
 
@@ -2372,7 +2435,7 @@ fn draw_editor_anim_browser(
             ui.centered_and_justified(|ui| {
                 ui.label(
                     egui::RichText::new(i18n.t("ed_anim_empty"))
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             });
             return;
@@ -2396,7 +2459,7 @@ fn draw_editor_anim_browser(
             // LEFT: Non-dropdown scrollable animation grid (click = live 3D preview, double-click = add clip).
             ui.allocate_ui(Vec2::new(list_w, body_h), |ui| {
                 egui::Frame::none()
-                    .fill(theme::BG_DARK)
+                    .fill(theme::BG_DARK())
                     .rounding(Rounding::same(6.0))
                     .inner_margin(egui::Margin::same(6.0))
                     .show(ui, |ui| {
@@ -2429,20 +2492,20 @@ fn draw_editor_anim_browser(
                                             let is_picked = ed.clip_picker_anim.as_deref() == Some(name.as_str());
                                             let is_custom = name.starts_with("custom/");
                                             let fill = if is_previewing {
-                                                theme::ACCENT_BLUE
+                                                theme::ACCENT_BLUE()
                                             } else if is_picked {
                                                 Color32::from_rgb(47, 89, 158)
                                             } else if is_custom {
                                                 Color32::from_rgb(44, 52, 42)
                                             } else {
-                                                theme::BG_WIDGET
+                                                theme::BG_WIDGET()
                                             };
                                             let stroke = if is_previewing {
                                                 Stroke::new(1.5_f32, Color32::WHITE.linear_multiply(0.85))
                                             } else if is_custom {
-                                                Stroke::new(1.0_f32, theme::ACCENT_AMBER.linear_multiply(0.7))
+                                                Stroke::new(1.0_f32, theme::ACCENT_AMBER().linear_multiply(0.7))
                                             } else {
-                                                Stroke::new(1.0_f32, theme::BORDER_SUBTLE)
+                                                Stroke::new(1.0_f32, theme::BORDER_SUBTLE())
                                             };
                                             let tile_lbl = format!(
                                                 "{}{}{}  ·  {:.1}s ({}f)",
@@ -2458,7 +2521,7 @@ fn draw_editor_anim_browser(
                                                     .color(if is_previewing {
                                                         Color32::WHITE
                                                     } else {
-                                                        theme::TEXT_PRIMARY
+                                                        theme::TEXT_PRIMARY()
                                                     }),
                                             )
                                             .fill(fill)
@@ -2499,15 +2562,15 @@ fn draw_editor_anim_browser(
             // RIGHT: Live 3D Preview Inspector & Add to Timeline controls.
             ui.allocate_ui(Vec2::new(preview_w, body_h), |ui| {
                 egui::Frame::none()
-                    .fill(theme::BG_WIDGET)
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                    .fill(theme::BG_WIDGET())
+                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
                     .rounding(Rounding::same(6.0))
                     .inner_margin(egui::Margin::same(8.0))
                     .show(ui, |ui| {
                         ui.set_min_height(body_h - 16.0);
                         ui.strong(
                             egui::RichText::new(i18n.t("ed_anim_preview_heading"))
-                                .color(theme::ACCENT_AMBER),
+                                .color(theme::ACCENT_AMBER()),
                         );
                         ui.separator();
 
@@ -2520,7 +2583,7 @@ fn draw_editor_anim_browser(
                             ui.label(
                                 egui::RichText::new(&short)
                                     .strong()
-                                    .color(theme::ACCENT_BLUE),
+                                    .color(theme::ACCENT_BLUE()),
                             );
                             ui.monospace(format!(
                                 "{:.2}s / {:.2}s  ({}/{}f)",
@@ -2569,7 +2632,7 @@ fn draw_editor_anim_browser(
                             ui.label(
                                 egui::RichText::new(i18n.t("ed_anim_preview_hint"))
                                     .small()
-                                    .color(theme::TEXT_MUTED),
+                                    .color(theme::TEXT_MUTED()),
                             );
                         }
                     });
@@ -2670,7 +2733,7 @@ pub fn draw_editor_timeline(
         // --- Quick Channel Strip + Clip Editing Toolbar (zero reload on channel switch) ---
         ui.add_space(2.0);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(i18n.t("ed_channel")).small().strong().color(theme::TEXT_MUTED));
+            ui.label(egui::RichText::new(i18n.t("ed_channel")).small().strong().color(theme::TEXT_MUTED()));
             for i in 0..ed.channels.len() {
                 let active = i == ed.active_channel;
                 let color = EditorState::channel_color(i);
@@ -2680,14 +2743,14 @@ pub fn draw_editor_timeline(
                         .small()
                         .color(if active { Color32::WHITE } else { color }),
                 )
-                .fill(if active { color } else { theme::BG_WIDGET })
+                .fill(if active { color } else { theme::BG_WIDGET() })
                 .stroke(Stroke::new(1.0_f32, color));
                 if ui.add(btn).clicked() && !active {
                     action = EditorAction::SwitchChannel(i);
                 }
             }
             let ctx = ui.ctx().clone();
-            if ui.add(icons::icon_button(&ctx, Icon::Add, 13.0, theme::TEXT_PRIMARY)).on_hover_text(i18n.t("ed_channel_add")).clicked() {
+            if ui.add(icons::icon_button(&ctx, Icon::Add, 13.0, theme::TEXT_PRIMARY())).on_hover_text(i18n.t("ed_channel_add")).clicked() {
                 action = EditorAction::AddChannel;
             }
             ui.separator();
@@ -2713,7 +2776,7 @@ pub fn draw_editor_timeline(
                         egui::RichText::new(short)
                             .strong()
                             .small()
-                            .color(theme::ACCENT_BLUE),
+                            .color(theme::ACCENT_BLUE()),
                     );
 
                     // Move clip left/right quickly (1 frame with Shift, 5 frames normally).
@@ -2777,7 +2840,7 @@ pub fn draw_editor_timeline(
                 ui.label(
                     egui::RichText::new(i18n.t("ed_timeline_clip_hint"))
                         .small()
-                        .color(theme::TEXT_MUTED),
+                        .color(theme::TEXT_MUTED()),
                 );
             });
         });
@@ -2786,14 +2849,14 @@ pub fn draw_editor_timeline(
         if ed.show_timeline_settings {
             ui.add_space(4.0);
             egui::Frame::none()
-                .fill(theme::BG_WIDGET)
-                .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE))
+                .fill(theme::BG_WIDGET())
+                .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
                 .rounding(Rounding::same(6.0))
                 .inner_margin(egui::Margin::same(8.0))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.strong(egui::RichText::new(i18n.t("ed_ts_heading")).color(theme::ACCENT_AMBER));
-                        ui.label(egui::RichText::new(i18n.t("ed_ts_hint")).small().color(theme::TEXT_MUTED));
+                        ui.strong(egui::RichText::new(i18n.t("ed_ts_heading")).color(theme::ACCENT_AMBER()));
+                        ui.label(egui::RichText::new(i18n.t("ed_ts_hint")).small().color(theme::TEXT_MUTED()));
                     });
                     ui.horizontal_wrapped(|ui| {
                         ui.label(i18n.t("ed_ts_preset"));
@@ -2823,15 +2886,30 @@ pub fn draw_editor_timeline(
                         ui.label(i18n.t("ed_ts_height"));
                         ui.add(egui::DragValue::new(&mut ed.res_h).range(16..=4320).speed(2.0));
                         let aspect = ed.res_w as f32 / ed.res_h.max(1) as f32;
-                        ui.label(egui::RichText::new(format!("{:.3}:1", aspect)).color(theme::TEXT_MUTED));
+                        ui.label(egui::RichText::new(format!("{:.3}:1", aspect)).color(theme::TEXT_MUTED()));
                     });
                 });
         }
 
         ui.add_space(4.0);
 
-        // 4 Tracks: Animation Clips + Bone Keyframes + Camera Keyframes + Particles
-        let desired_h = 164.0;
+        // Per-channel animation-clip rows (one row per model so each character's
+        // own clips and bone edits are visible at once) + shared Camera and
+        // Particle tracks below. Only the ACTIVE channel's row is editable
+        // (drag/trim/split); inactive rows are read-only and clicking one
+        // switches to that channel.
+        let n_ch = ed.channels.len().max(1);
+        let ruler_h = 20.0_f32;
+        // Rows shrink a little as more models are added so the timeline stays
+        // within a sensible height instead of growing without bound.
+        let track_h = if n_ch <= 3 {
+            29.0_f32
+        } else {
+            (29.0_f32 - (n_ch - 3) as f32 * 2.0).max(18.0)
+        };
+        let gap = 5.0_f32;
+        // Height grows with the channel count (channel rows + camera + particles).
+        let desired_h = ruler_h + 4.0 + (n_ch as f32 + 2.0) * (track_h + gap) + 2.0;
         let avail_w = ui.available_width().max(320.0);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(avail_w, desired_h), Sense::click_and_drag());
 
@@ -2840,13 +2918,14 @@ pub fn draw_editor_timeline(
             Pos2::new(rect.left() + label_w, rect.top()),
             rect.right_bottom(),
         );
-        let ruler_h = 20.0_f32;
-        let track_h = 29.0_f32;
-        let gap = 5.0_f32;
-        let track1_y = rect.top() + ruler_h + 4.0;
-        let track2_y = track1_y + track_h + gap;
-        let track3_y = track2_y + track_h + gap;
-        let track4_y = track3_y + track_h + gap;
+        let row_top = rect.top() + ruler_h + 4.0;
+        // Y of channel `ci`'s clip row.
+        let channel_row_y = |ci: usize| -> f32 { row_top + ci as f32 * (track_h + gap) };
+        // The active channel's editable clip row (hit-testing/drag anchor).
+        let track1_y = channel_row_y(ed.active_channel.min(n_ch - 1));
+        // Shared tracks sit below all channel rows.
+        let camera_y = row_top + n_ch as f32 * (track_h + gap);
+        let particle_y = camera_y + track_h + gap;
 
         let total_f = ed.total_frames.max(30) as f32;
         let px_per_frame = (track_rect.width() / (total_f - 1.0)).max(0.05);
@@ -3030,15 +3109,33 @@ pub fn draw_editor_timeline(
         // Single click: select clip if hit AND place playhead so user can press S / Split right there.
         if response.clicked_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
             if let Some(pos) = response.interact_pointer_pos() {
-                for &(idx, c_rect) in clip_rects.iter().rev() {
-                    if c_rect.contains(pos) {
-                        ed.selected_clip_idx = Some(idx);
-                        break;
+                // Clicking an INACTIVE channel's row switches to that channel so
+                // its clips become editable (multi-model workflow).
+                let mut switched = false;
+                if n_ch > 1 && pos.x >= rect.left() {
+                    for ci in 0..n_ch {
+                        if ci == ed.active_channel {
+                            continue;
+                        }
+                        let ry = channel_row_y(ci);
+                        if pos.y >= ry && pos.y <= ry + track_h {
+                            action = EditorAction::SwitchChannel(ci);
+                            switched = true;
+                            break;
+                        }
                     }
                 }
-                if pos.x >= track_rect.left() {
-                    ed.current_frame = x_to_frame(pos.x).round();
-                    ed.playing = false;
+                if !switched {
+                    for &(idx, c_rect) in clip_rects.iter().rev() {
+                        if c_rect.contains(pos) {
+                            ed.selected_clip_idx = Some(idx);
+                            break;
+                        }
+                    }
+                    if pos.x >= track_rect.left() {
+                        ed.current_frame = x_to_frame(pos.x).round();
+                        ed.playing = false;
+                    }
                 }
             }
         }
@@ -3119,11 +3216,11 @@ pub fn draw_editor_timeline(
         }
 
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, Rounding::same(6.0), theme::BG_DARK);
+        painter.rect_filled(rect, Rounding::same(6.0), theme::BG_DARK());
         painter.rect_filled(
             Rect::from_min_max(rect.left_top(), Pos2::new(track_rect.left(), rect.bottom())),
             Rounding::same(4.0),
-            theme::BG_PANEL,
+            theme::BG_PANEL(),
         );
 
         let step = if ed.total_frames > 600 { 60 } else { 30 };
@@ -3140,23 +3237,155 @@ pub fn draw_editor_timeline(
                 egui::Align2::LEFT_TOP,
                 format!("{}", tick),
                 egui::FontId::monospace(10.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
             tick += step;
         }
 
+        // ── Per-channel clip rows: label + row background for every model ──
+        for ci in 0..n_ch {
+            let y = channel_row_y(ci);
+            let color = EditorState::channel_color(ci);
+            let is_active = ci == ed.active_channel;
+            // Row background (active row slightly brighter + accent-tinted).
+            let row_bg = if is_active {
+                Color32::from_rgb(30, 35, 46)
+            } else {
+                Color32::from_rgb(22, 25, 33)
+            };
+            painter.rect_filled(
+                Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + track_h)),
+                Rounding::same(4.0),
+                row_bg,
+            );
+            if is_active {
+                painter.rect_stroke(
+                    Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + track_h)),
+                    Rounding::same(4.0),
+                    Stroke::new(1.0_f32, color.linear_multiply(0.7)),
+                );
+            }
+            // Left label area: colour chip + model name.
+            painter.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(rect.left() + 6.0, y + track_h * 0.5 - 5.0),
+                    Pos2::new(rect.left() + 14.0, y + track_h * 0.5 + 5.0),
+                ),
+                Rounding::same(2.0),
+                color,
+            );
+            let name = ed.channel_name(ci);
+            let name_col = if is_active { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
+            painter.text(
+                Pos2::new(rect.left() + 20.0, y + track_h * 0.5),
+                egui::Align2::LEFT_CENTER,
+                name,
+                egui::FontId::proportional(11.0),
+                name_col,
+            );
+
+            // Clips for this channel. The active channel draws its editable clip
+            // rects (with selection/hover); inactive channels draw read-only.
+            if is_active {
+                for &(idx, c_rect) in &clip_rects {
+                    let clip = &ed.clips[idx];
+                    let is_sel = ed.selected_clip_idx == Some(idx);
+                    let is_hov = hovered_clip == Some(idx);
+                    let fill = if is_sel {
+                        theme::ACCENT_BLUE()
+                    } else if is_hov {
+                        color.linear_multiply(0.95)
+                    } else {
+                        color.linear_multiply(0.8)
+                    };
+                    painter.rect_filled(c_rect, Rounding::same(4.0), fill);
+                    let border_col = if is_sel {
+                        Color32::WHITE.linear_multiply(0.85)
+                    } else {
+                        Color32::WHITE.linear_multiply(0.35)
+                    };
+                    painter.rect_stroke(c_rect, Rounding::same(4.0), Stroke::new(1.0_f32, border_col));
+
+                    // Trim handle grips on selected or hovered clips.
+                    if (is_sel || is_hov) && c_rect.width() >= 18.0 {
+                        let grip_col = Color32::WHITE.linear_multiply(0.75);
+                        let gy0 = c_rect.top() + 4.0;
+                        let gy1 = c_rect.bottom() - 4.0;
+                        painter.line_segment(
+                            [Pos2::new(c_rect.left() + 3.5, gy0), Pos2::new(c_rect.left() + 3.5, gy1)],
+                            Stroke::new(2.0_f32, grip_col),
+                        );
+                        painter.line_segment(
+                            [Pos2::new(c_rect.right() - 3.5, gy0), Pos2::new(c_rect.right() - 3.5, gy1)],
+                            Stroke::new(2.0_f32, grip_col),
+                        );
+                    }
+
+                    let short = clip.anim.rsplit('/').next().unwrap_or(&clip.anim);
+                    let label = if clip.source_offset_frames >= 0.5 {
+                        format!("{} (+{:.0}f)", short, clip.source_offset_frames)
+                    } else {
+                        short.to_string()
+                    };
+                    let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(4.0, 0.0)));
+                    clip_painter.text(
+                        Pos2::new(c_rect.left() + 7.0, c_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        egui::FontId::proportional(11.0),
+                        Color32::WHITE,
+                    );
+                }
+            } else {
+                // Read-only clips for inactive channels.
+                for clip in ed.channel_clips(ci) {
+                    let x0 = frame_to_x(clip.start_frame as f32);
+                    let x1 = frame_to_x(clip.end_frame as f32).max(x0 + 8.0);
+                    let c_rect = Rect::from_min_max(
+                        Pos2::new(x0, y + 2.0),
+                        Pos2::new(x1, y + track_h - 2.0),
+                    );
+                    painter.rect_filled(c_rect, Rounding::same(4.0), color.linear_multiply(0.42));
+                    painter.rect_stroke(
+                        c_rect,
+                        Rounding::same(4.0),
+                        Stroke::new(1.0_f32, color.linear_multiply(0.6)),
+                    );
+                    let short = clip.anim.rsplit('/').next().unwrap_or(&clip.anim);
+                    let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(4.0, 0.0)));
+                    clip_painter.text(
+                        Pos2::new(c_rect.left() + 7.0, c_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        short,
+                        egui::FontId::proportional(10.5),
+                        Color32::WHITE.linear_multiply(0.85),
+                    );
+                }
+            }
+
+            // Bone keyframes for THIS channel, overlaid along the row's top edge.
+            let key_y = y + 5.0;
+            for f in ed.channel_bone_frames(ci) {
+                let x = frame_to_x(f as f32);
+                if is_active {
+                    draw_diamond(&painter, x, key_y, color);
+                } else {
+                    painter.circle_filled(Pos2::new(x, key_y), 2.5, color.linear_multiply(0.75));
+                }
+            }
+        }
+
+        // ── Shared Camera + Particle tracks below the channel rows ──
         for (y, title) in [
-            (track1_y, i18n.t("ed_track_clips")),
-            (track2_y, i18n.t("ed_track_keys")),
-            (track3_y, i18n.t("ed_track_camera")),
-            (track4_y, i18n.t("ed_track_particles")),
+            (camera_y, i18n.t("ed_track_camera")),
+            (particle_y, i18n.t("ed_track_particles")),
         ] {
             painter.text(
                 Pos2::new(rect.left() + 8.0, y + track_h * 0.5),
                 egui::Align2::LEFT_CENTER,
                 title,
                 egui::FontId::proportional(11.5),
-                theme::TEXT_PRIMARY,
+                theme::TEXT_PRIMARY(),
             );
             painter.rect_filled(
                 Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + track_h)),
@@ -3165,99 +3394,27 @@ pub fn draw_editor_timeline(
             );
         }
 
-        for &(idx, c_rect) in &clip_rects {
-            let clip = &ed.clips[idx];
-            let is_sel = ed.selected_clip_idx == Some(idx);
-            let is_hov = hovered_clip == Some(idx);
-            let fill = if is_sel {
-                theme::ACCENT_BLUE
-            } else if is_hov {
-                Color32::from_rgb(62, 112, 192)
-            } else {
-                Color32::from_rgb(47, 89, 158)
-            };
-            painter.rect_filled(c_rect, Rounding::same(4.0), fill);
-            let border_col = if is_sel {
-                Color32::WHITE.linear_multiply(0.85)
-            } else {
-                Color32::WHITE.linear_multiply(0.35)
-            };
-            painter.rect_stroke(c_rect, Rounding::same(4.0), Stroke::new(1.0_f32, border_col));
-
-            // Draw left/right trim handle grips on selected or hovered clips.
-            if (is_sel || is_hov) && c_rect.width() >= 18.0 {
-                let grip_col = Color32::WHITE.linear_multiply(0.75);
-                let gy0 = c_rect.top() + 4.0;
-                let gy1 = c_rect.bottom() - 4.0;
-                painter.line_segment(
-                    [Pos2::new(c_rect.left() + 3.5, gy0), Pos2::new(c_rect.left() + 3.5, gy1)],
-                    Stroke::new(2.0_f32, grip_col),
-                );
-                painter.line_segment(
-                    [Pos2::new(c_rect.right() - 3.5, gy0), Pos2::new(c_rect.right() - 3.5, gy1)],
-                    Stroke::new(2.0_f32, grip_col),
-                );
-            }
-
-            let short = clip.anim.rsplit('/').next().unwrap_or(&clip.anim);
-            let label = if clip.source_offset_frames >= 0.5 {
-                format!("{} (+{:.0}f)", short, clip.source_offset_frames)
-            } else {
-                short.to_string()
-            };
-            let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(4.0, 0.0)));
-            clip_painter.text(
-                Pos2::new(c_rect.left() + 7.0, c_rect.center().y),
-                egui::Align2::LEFT_CENTER,
-                label,
-                egui::FontId::proportional(11.0),
-                Color32::WHITE,
-            );
-        }
-
-        // Track 2: Bone Keyframes of ALL model channels, each in its own color.
-        // Only the active channel is editable; others are read-only indicators.
-        {
-            let n = ed.channels.len().max(1);
-            // Vertical band per channel inside the track so markers don't overlap.
-            let band = (track_h - 8.0) / n as f32;
-            for ci in 0..n {
-                let color = EditorState::channel_color(ci);
-                let active = ci == ed.active_channel;
-                let cy = track2_y + 4.0 + band * (ci as f32 + 0.5);
-                for f in ed.channel_bone_frames(ci) {
-                    let x = frame_to_x(f as f32);
-                    if active {
-                        draw_diamond(&painter, x, cy, color);
-                    } else {
-                        // Read-only: smaller, dimmer dot.
-                        painter.circle_filled(Pos2::new(x, cy), 2.5, color.linear_multiply(0.7));
-                    }
-                }
-            }
-        }
-
-        // Track 3: Camera Keyframe Diamonds (shared, Cyan/Green)
+        // Camera Keyframe Diamonds (shared, green)
         for &f in ed.camera_keyframes.keys() {
-            draw_diamond(&painter, frame_to_x(f as f32), track3_y + track_h * 0.5, theme::ACCENT_GREEN);
+            draw_diamond(&painter, frame_to_x(f as f32), camera_y + track_h * 0.5, theme::ACCENT_GREEN());
         }
-        // Light keyframes share track 3, drawn as amber dots slightly offset.
+        // Light keyframes share the camera track, drawn as amber dots slightly offset.
         for &f in ed.light_keyframes.keys() {
             painter.circle_filled(
-                Pos2::new(frame_to_x(f as f32), track3_y + track_h * 0.5 + 8.0),
+                Pos2::new(frame_to_x(f as f32), camera_y + track_h * 0.5 + 8.0),
                 3.0,
-                theme::ACCENT_AMBER,
+                theme::ACCENT_AMBER(),
             );
         }
 
-        // Track 4: Particle Emitters
+        // Particle Emitters (shared)
         for pt in particles {
             if !pt.enabled {
                 continue;
             }
             let x0 = frame_to_x(pt.start_frame as f32);
             let x1 = frame_to_x(pt.end_frame as f32).max(x0 + 8.0);
-            let p_rect = Rect::from_min_max(Pos2::new(x0, track4_y + 4.0), Pos2::new(x1, track4_y + track_h - 4.0));
+            let p_rect = Rect::from_min_max(Pos2::new(x0, particle_y + 4.0), Pos2::new(x1, particle_y + track_h - 4.0));
             let col = if pt.vpk_path.is_some() {
                 Color32::from_rgb(138, 72, 194)
             } else {
@@ -3304,6 +3461,35 @@ fn draw_diamond(painter: &egui::Painter, x: f32, cy: f32, color: Color32) {
 mod channel_tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn lobby_preset_lands_on_ingame_spot_at_each_scale() {
+        // At env scale 0.77 the preset must reproduce the in-game world spot the
+        // user gave; at scale 1.0 it must be the native 1:1 coordinate.
+        let native = EditorState::LOBBY_NATIVE;
+
+        // scale 0.77, pos 0 -> (48, 94.2, -313.5)
+        let s = 0.77_f32;
+        let p077 = [native[0] * s, native[1] * s, native[2] * s];
+        assert!((p077[0] - 48.0).abs() < 0.05, "x@0.77 = {}", p077[0]);
+        assert!((p077[1] - 94.2).abs() < 0.05, "y@0.77 = {}", p077[1]);
+        assert!((p077[2] - (-313.5)).abs() < 0.05, "z@0.77 = {}", p077[2]);
+
+        // scale 1.0 -> native coordinate itself (1:1).
+        let p1 = [native[0], native[1], native[2]];
+        assert!((p1[0] - 62.337_666).abs() < 0.01);
+        assert!((p1[2] - (-407.142_86)).abs() < 0.01);
+
+        // env_pos offset is additive.
+        let pos = [10.0_f32, -2.0, 5.0];
+        let got = [
+            native[0] * s + pos[0],
+            native[1] * s + pos[1],
+            native[2] * s + pos[2],
+        ];
+        assert!((got[0] - (48.0 + 10.0)).abs() < 0.05);
+        assert!((got[2] - (-313.5 + 5.0)).abs() < 0.05);
+    }
 
     #[test]
     fn channels_preserve_per_model_state() {
@@ -3360,6 +3546,46 @@ mod channel_tests {
         assert_eq!(ed.channels.len(), 1);
         assert_eq!(ed.active_channel, 0);
         assert_eq!(ed.channel_model_specs().len(), 1);
+    }
+
+    #[test]
+    fn timeline_reads_each_channels_own_clips_and_bones() {
+        use crate::viewport3d::BonePoseDelta;
+        let mut ed = EditorState::default();
+        // Channel 0: one clip + a bone key at frame 10.
+        ed.clips.push(TimelineClip { anim: "walk".into(), start_frame: 1, end_frame: 30, source_offset_frames: 0.0 });
+        ed.bone_keyframes
+            .entry("spine".into())
+            .or_default()
+            .insert(10, BonePoseDelta::default());
+
+        // Channel 1: two clips + a bone key at frame 20.
+        ed.add_channel();
+        ed.clips.push(TimelineClip { anim: "run".into(), start_frame: 5, end_frame: 40, source_offset_frames: 0.0 });
+        ed.clips.push(TimelineClip { anim: "jump".into(), start_frame: 41, end_frame: 60, source_offset_frames: 0.0 });
+        ed.bone_keyframes
+            .entry("arm".into())
+            .or_default()
+            .insert(20, BonePoseDelta::default());
+
+        // Active channel (1) reports live data; the stored channel (0) reports its own.
+        assert_eq!(ed.active_channel, 1);
+        assert_eq!(ed.channel_clips(1).len(), 2);
+        assert_eq!(ed.channel_clips(1)[0].anim, "run");
+        assert_eq!(ed.channel_clips(0).len(), 1);
+        assert_eq!(ed.channel_clips(0)[0].anim, "walk");
+        assert!(ed.channel_bone_frames(0).contains(&10));
+        assert!(ed.channel_bone_frames(1).contains(&20));
+        assert!(!ed.channel_bone_frames(1).contains(&10));
+
+        // Out-of-range index is empty, never panics.
+        assert!(ed.channel_clips(99).is_empty());
+
+        // After switching, channel 0's clips are the live ones and 1 reads stored.
+        ed.switch_channel(0);
+        assert_eq!(ed.channel_clips(0)[0].anim, "walk");
+        assert_eq!(ed.channel_clips(1).len(), 2);
+        assert_eq!(ed.channel_clips(1)[1].anim, "jump");
     }
 
     #[test]

@@ -1939,12 +1939,37 @@ impl ViewportRenderer {
                 Self::free_gpu_scene(gl, &mut self.env_scene);
                 match res.and_then(|cpu| upload_cpu_scene(gl, cpu)) {
                     Ok(env) => {
+                        let env_center = env.bounds_center;
+                        let env_radius = env.bounds_radius.max(0.5);
                         self.env_scene = Some(env);
                         let mut g = self.settings.lock().unwrap();
                         g.bg_kind = BackgroundKind::Env3D;
                         g.bg_path = Some(path);
                         g.loading_env = None;
                         g.load_error = None;
+                        // Reframe the orbit camera onto the freshly loaded map so
+                        // large environments (dl_hideout, dl_midtown, radius in the
+                        // hundreds of units) are fully visible instead of the camera
+                        // sitting buried inside a tiny corner. Mirrors the character
+                        // load reframing, applied through the env transform so a
+                        // user-set env_pos/scale is respected.
+                        let scl = g.env_scale.max(0.005);
+                        let yaw = g.env_rot_y.to_radians();
+                        let (sy, cy) = yaw.sin_cos();
+                        // Rotate+scale+translate the env center like the render does.
+                        let cx = env_center.x * cy + env_center.z * sy;
+                        let cz = -env_center.x * sy + env_center.z * cy;
+                        let world_center = Vec3::new(
+                            cx * scl + g.env_pos[0],
+                            env_center.y * scl + g.env_pos[1],
+                            cz * scl + g.env_pos[2],
+                        );
+                        g.pan_x = world_center.x;
+                        g.pan_y = world_center.y;
+                        g.pan_z = world_center.z;
+                        // Pull back far enough to see the whole map; clamp so very
+                        // large maps stay navigable.
+                        g.distance = (env_radius * scl * 1.6).clamp(6.0, 4000.0);
                     }
                     Err(e) => {
                         let mut g = self.settings.lock().unwrap();
@@ -7652,5 +7677,79 @@ mod face_calibration_tests {
         assert!(cpu.primitives.len() < 4000, "should be batched down from 30,173 prims, got {}", cpu.primitives.len());
         assert!(baked_count > 100, "static map prims should be batched with is_baked_world=true");
         assert!(cpu.anim_source.is_none(), "giant 2.46GB .bin buffers should be dropped");
+    }
+
+    #[test]
+    #[ignore]
+    fn diagnose_load_dl_hideout_glb() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let map_path = root.join("assets/maps/dl_hideout/dl_hideout.glb");
+        if !map_path.is_file() {
+            println!("dl_hideout.glb not present, skipping");
+            return;
+        }
+        let cpu = load_cpu_scene(&map_path, 512, false).expect("load dl_hideout.glb");
+        let total_verts: usize = cpu.primitives.iter().map(|p| match &p.vertices {
+            CpuVerts::Skinned(v) => v.len(),
+            CpuVerts::Static(v) => v.len(),
+        }).sum();
+        let with_tex = cpu.primitives.iter().filter(|p| p.img_idx.is_some()).count();
+        let without_tex = cpu.primitives.len() - with_tex;
+        println!(
+            "dl_hideout: {} prims ({} with albedo tex, {} without), {} verts, {} decoded textures, bounds_center={:?}, bounds_radius={:.1}",
+            cpu.primitives.len(),
+            with_tex,
+            without_tex,
+            total_verts,
+            cpu.textures.len(),
+            cpu.bounds_center,
+            cpu.bounds_radius,
+        );
+        // Report img_idx values that failed to resolve to a decoded texture slot.
+        let decoded: std::collections::BTreeSet<usize> = cpu.textures.iter().map(|t| t.img_idx).collect();
+        let mut missing = std::collections::BTreeSet::new();
+        for p in &cpu.primitives {
+            if let Some(i) = p.img_idx {
+                if !decoded.contains(&i) {
+                    missing.insert(i);
+                }
+            }
+        }
+        println!("albedo img_idx referenced-but-not-decoded: {}", missing.len());
+        assert!(!cpu.primitives.is_empty());
+    }
+
+    #[test]
+    fn env_reframe_target_matches_env_transform() {
+        // The camera-reframe math used when an Env3D map loads must place the
+        // orbit target at the same world point the renderer puts the map's
+        // bounds center, for any env scale / rotation / position the user set.
+        let env_center = Vec3::new(-134.0, 59.0, -94.0);
+        for &(scl, rot_deg, pos) in &[
+            (1.0_f32, 0.0_f32, [0.0_f32, 0.0, 0.0]),
+            (0.5, 90.0, [10.0, -2.0, 5.0]),
+            (2.0, -45.0, [-3.0, 1.0, -7.0]),
+        ] {
+            // Reference: exactly what the render applies.
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scl.max(0.005)),
+                Quat::from_rotation_y(rot_deg.to_radians()),
+                Vec3::from(pos),
+            );
+            let expected = m.transform_point3(env_center);
+
+            // Reproduce the reframe formula from the Env3D load handler.
+            let s = scl.max(0.005);
+            let yaw = rot_deg.to_radians();
+            let (sy, cy) = yaw.sin_cos();
+            let cx = env_center.x * cy + env_center.z * sy;
+            let cz = -env_center.x * sy + env_center.z * cy;
+            let got = Vec3::new(cx * s + pos[0], env_center.y * s + pos[1], cz * s + pos[2]);
+
+            assert!(
+                (got - expected).length() < 1e-3,
+                "scl={scl} rot={rot_deg} pos={pos:?}: got {got:?} expected {expected:?}"
+            );
+        }
     }
 }
