@@ -6096,11 +6096,30 @@ mod tool_check_tests {
 
     #[test]
     fn check_tool_status_handles_missing_and_path_bins() {
-        let root = Path::new("/tmp");
+        let root = Path::new(if cfg!(target_os = "windows") { r"C:\" } else { "/tmp" });
+
+        // Empty and clearly-absent paths are never ready on any platform.
         assert!(!check_tool_status("", root).is_ready());
-        assert!(!check_tool_status("/nonexistent/sourceopenfilm_missing_bin", root).is_ready());
-        assert!(check_tool_status("sh", root).is_ready());
-        assert!(check_tool_status("/bin/sh", root).is_ready());
+        let missing = if cfg!(target_os = "windows") {
+            r"C:\nonexistent\sourceopenfilm_missing_bin.exe"
+        } else {
+            "/nonexistent/sourceopenfilm_missing_bin"
+        };
+        assert!(!check_tool_status(missing, root).is_ready());
+
+        // A bare name on PATH and an explicit absolute path, both resolved per-OS.
+        #[cfg(windows)]
+        {
+            assert!(check_tool_status("cmd", root).is_ready());
+            let comspec = std::env::var("ComSpec")
+                .unwrap_or_else(|_| r"C:\Windows\System32\cmd.exe".to_string());
+            assert!(check_tool_status(&comspec, root).is_ready());
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(check_tool_status("sh", root).is_ready());
+            assert!(check_tool_status("/bin/sh", root).is_ready());
+        }
     }
 
     #[test]
