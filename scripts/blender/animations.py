@@ -592,6 +592,24 @@ def cmd_apply_editor(spec_path: str, armature_name: str | None) -> int:
             max_frame = max(max_frame, ef)
             scene.frame_end = max(scene.frame_end, max_frame)
 
+    # Deadlock-style look on the WHOLE baked scene (hero + imported environment)
+    # so the render matches the in-game look instead of flat/clay materials.
+    # Mirrors the import-time look; honours the spec's `deadlock_look` flag.
+    if spec.get("deadlock_look", True):
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import deadlock_shader as _dl
+            n_look = _dl.apply_deadlock_look(specular=bool(spec.get("specular", True)))
+            # Only add the shadow-casting sun / dark world when the scene has no
+            # user-authored custom lights, so we never fight explicit lighting.
+            if not spec.get("use_custom_lights", False):
+                _dl.setup_deadlock_scene(sun_strength=float(spec.get("sun_strength", 5.0)))
+            else:
+                _dl.configure_point_lights()
+            print(f"DEADLOCK_LOOK:{n_look}")
+        except Exception as e:  # noqa: BLE001 - never fail the bake over styling
+            print(f"DEADLOCK_LOOK_SKIPPED:{e}")
+
     bpy.ops.wm.save_mainfile()
     print(f"EDITOR_APPLIED:{arm.name}:{max_frame}")
     return 0

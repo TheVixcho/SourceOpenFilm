@@ -10,6 +10,10 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
+# Allow running as `blender --python import_glb.py` from any CWD.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import deadlock_shader  # noqa: E402
+
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "paths.json"
 
 
@@ -22,6 +26,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--engine", default=None, help="Render engine (BLENDER_EEVEE or CYCLES)")
     parser.add_argument("--anim", default=None, help="Optional default action name to activate")
     parser.add_argument("--append-only", action="store_true", help="Keep existing scene objects")
+    parser.add_argument(
+        "--no-deadlock-look",
+        action="store_true",
+        help="Skip the Deadlock-style shader + lighting (plain imported PBR)",
+    )
+    parser.add_argument(
+        "--no-specular",
+        action="store_true",
+        help="Disable the specular highlight on all materials",
+    )
+    parser.add_argument(
+        "--sun-strength",
+        type=float,
+        default=5.0,
+        help="Sun (key shadow light) strength, recommended 2-8 (default 5)",
+    )
     return parser.parse_args(argv)
 
 
@@ -99,8 +119,10 @@ def compute_bounds(objects: list[bpy.types.Object]) -> tuple[Vector, float]:
 def add_three_point_lighting(center: Vector, radius: float) -> None:
     if any(obj.type == "LIGHT" for obj in bpy.data.objects):
         return
+    # Fill + rim area lights shape the form; the shadow-casting key is the Sun
+    # added by the Deadlock scene setup, so these are soft and shadowless to
+    # avoid the noisy multi-shadow look the tutorial warns against.
     lights = [
-        ("Key_Light", "AREA", (radius * 1.8, -radius * 1.8, radius * 2.2), 180.0 * radius, (1.0, 0.94, 0.88)),
         ("Fill_Light", "AREA", (-radius * 2.0, -radius * 1.2, radius * 1.1), 70.0 * radius, (0.76, 0.86, 1.0)),
         ("Rim_Light", "AREA", (0.0, radius * 2.0, radius * 1.8), 140.0 * radius, (0.88, 0.92, 1.0)),
     ]
@@ -108,6 +130,7 @@ def add_three_point_lighting(center: Vector, radius: float) -> None:
         data = bpy.data.lights.new(name=name, type=ltype)
         data.energy = energy
         data.color = color
+        data.use_shadow = False
         if ltype == "AREA":
             data.size = radius * 1.2
         obj = bpy.data.objects.new(name, data)
@@ -192,6 +215,13 @@ def main() -> int:
     center, radius = compute_bounds(imported)
     add_three_point_lighting(center, radius)
     add_cinematic_camera(scene, center, radius)
+
+    # Deadlock-style shader + lighting (default on). Applied after materials and
+    # base lights exist so it can tune them in place.
+    if not args.no_deadlock_look:
+        n_mats = deadlock_shader.apply_deadlock_look(specular=not args.no_specular)
+        deadlock_shader.setup_deadlock_scene(sun_strength=args.sun_strength)
+        print(f"DEADLOCK_LOOK:{n_mats}")
 
     armatures = [obj for obj in imported if obj.type == "ARMATURE"]
     default_action = pick_default_action(args.anim)

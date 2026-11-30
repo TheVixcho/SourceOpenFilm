@@ -49,6 +49,8 @@ pub enum Icon {
     Key,
     Help,
     Favorite,
+    Update,
+    Article,
 }
 
 impl Icon {
@@ -93,6 +95,8 @@ impl Icon {
         Icon::Key,
         Icon::Help,
         Icon::Favorite,
+        Icon::Update,
+        Icon::Article,
     ];
 
     fn png_bytes(self) -> &'static [u8] {
@@ -136,6 +140,8 @@ impl Icon {
             Icon::Key => include_bytes!("../icons/material/key.png"),
             Icon::Help => include_bytes!("../icons/material/help.png"),
             Icon::Favorite => include_bytes!("../icons/material/favorite.png"),
+            Icon::Update => include_bytes!("../icons/material/update.png"),
+            Icon::Article => include_bytes!("../icons/material/article.png"),
         }
     }
 
@@ -180,6 +186,8 @@ impl Icon {
             Icon::Key => "mat_key",
             Icon::Help => "mat_help",
             Icon::Favorite => "mat_favorite",
+            Icon::Update => "mat_update",
+            Icon::Article => "mat_article",
         }
     }
 }
@@ -212,16 +220,16 @@ pub fn image(ctx: &egui::Context, icon: Icon, size: f32, tint: Color32) -> egui:
 
 pub fn button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
     egui::Button::image_and_text(
-        image(ctx, icon, 15.0, theme::TEXT_PRIMARY),
-        egui::RichText::new(label.to_string()).color(theme::TEXT_PRIMARY),
+        image(ctx, icon, 15.0, theme::TEXT_PRIMARY()),
+        egui::RichText::new(label.to_string()).color(theme::TEXT_PRIMARY()),
     )
     .rounding(Rounding::same(6.0))
 }
 
 pub fn small_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
     egui::Button::image_and_text(
-        image(ctx, icon, 13.0, theme::TEXT_PRIMARY),
-        egui::RichText::new(label.to_string()).small().color(theme::TEXT_PRIMARY),
+        image(ctx, icon, 13.0, theme::TEXT_PRIMARY()),
+        egui::RichText::new(label.to_string()).small().color(theme::TEXT_PRIMARY()),
     )
     .small()
     .rounding(Rounding::same(5.0))
@@ -232,7 +240,7 @@ pub fn primary_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::But
         image(ctx, icon, 15.0, Color32::WHITE),
         egui::RichText::new(label.to_string()).color(Color32::WHITE).strong(),
     )
-    .fill(theme::ACCENT_BLUE)
+    .fill(theme::ACCENT_BLUE())
     .rounding(Rounding::same(6.0))
 }
 
@@ -242,7 +250,7 @@ pub fn accent_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Butt
         image(ctx, icon, 15.0, ink),
         egui::RichText::new(label.to_string()).color(ink).strong(),
     )
-    .fill(theme::ACCENT_AMBER)
+    .fill(theme::ACCENT_AMBER())
     .rounding(Rounding::same(6.0))
 }
 
@@ -261,7 +269,7 @@ pub fn small_toggle_button(ctx: &egui::Context, active: bool, icon: Icon, label:
             egui::RichText::new(label.to_string()).small().color(Color32::WHITE).strong(),
         )
         .small()
-        .fill(theme::ACCENT_BLUE)
+        .fill(theme::ACCENT_BLUE())
         .rounding(Rounding::same(5.0))
     } else {
         small_button(ctx, icon, label)
