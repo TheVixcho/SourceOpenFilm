@@ -344,7 +344,7 @@
   "ed_bg_env_pos": "Pos. Entorno",
   "ed_bg_env_scale": "Escala / RotY",
   "ed_bg_place_lobby": "Colocar en Lobby",
-  "ed_bg_place_lobby_hint": "Mueve el personaje activo al punto de aparición del lobby de dl_hideout (coincide con el sitio del juego a cualquier escala del entorno).",
+  "ed_bg_place_lobby_hint": "Posiciona el entorno de dl_hideout para que el mapa parta desde la coordenada del lobby, y encuadra la cámara allí.",
   "ed_char_transform": "Posición y Tamaño del Personaje",
   "ed_char_pos": "Posición (X, Y-Altura, Z)",
   "ed_char_rot": "Rotación (grados)",

@@ -610,10 +610,9 @@ impl EditorState {
     }
 
     /// Distinct timeline color for each model channel.
-    /// dl_hideout lobby spawn as the NATIVE (env scale 1.0) map coordinate.
-    /// The "Place in Lobby" button multiplies this by the active env scale, so
-    /// at scale 1.0 the character lands exactly here and at other scales it
-    /// tracks the same world spot.
+    /// dl_hideout lobby position in the viewport (Y-up) space. The "Place in
+    /// Lobby" button sets the ENVIRONMENT origin (`env_pos`) to this coordinate
+    /// so the whole map starts from the lobby spot, and frames the camera there.
     pub const LOBBY_NATIVE: [f32; 3] = [210.0, 129.0, -691.7];
 
     pub fn channel_color(idx: usize) -> egui::Color32 {
@@ -1945,8 +1944,10 @@ pub fn draw_editor_left_panel(
                         // "Place in lobby" preset: anchor the active character at the
                         // dl_hideout lobby spot. The spawn is stored as the scale-
                         // independent native map coordinate and multiplied by the
-                        // current env scale, so it lands on the same world spot at any
-                        // env scale (0.77 -> (48, 94.2, -313.5); 1.0 -> 1:1 native).
+                        // "Place in lobby" preset: position the ENVIRONMENT so the
+                        // map starts from the dl_hideout lobby coordinate (this is
+                        // an env origin, not the character). The camera then frames
+                        // the placed map so the lobby is centered in view.
                         let is_hideout = ed
                             .bg_path
                             .as_ref()
@@ -1961,14 +1962,10 @@ pub fn draw_editor_left_panel(
                                 .on_hover_text(i18n.t("ed_bg_place_lobby_hint"))
                                 .clicked()
                             {
-                                let s = ed.env_scale.max(0.005);
-                                let world = [
-                                    EditorState::LOBBY_NATIVE[0] * s + ed.env_pos[0],
-                                    EditorState::LOBBY_NATIVE[1] * s + ed.env_pos[1],
-                                    EditorState::LOBBY_NATIVE[2] * s + ed.env_pos[2],
-                                ];
-                                ed.char_pos = world;
-                                action = EditorAction::PlaceInLobby(world);
+                                // Move the whole environment so it starts from the
+                                // lobby coordinate (viewport Y-up space).
+                                ed.env_pos = EditorState::LOBBY_NATIVE;
+                                action = EditorAction::PlaceInLobby(EditorState::LOBBY_NATIVE);
                             }
                         }
                     }
@@ -3463,27 +3460,11 @@ mod channel_tests {
     use std::path::PathBuf;
 
     #[test]
-    fn lobby_preset_scales_with_env() {
-        // LOBBY_NATIVE is the env-scale-1.0 spawn. The preset multiplies it by
-        // the active env scale and adds env_pos, tracking the same world spot.
+    fn lobby_preset_is_env_origin() {
+        // The lobby preset positions the ENVIRONMENT origin at this coordinate
+        // (viewport Y-up space); it is applied to env_pos directly, not scaled.
         let native = EditorState::LOBBY_NATIVE;
         assert_eq!(native, [210.0, 129.0, -691.7]);
-
-        // scale 1.0, pos 0 -> native itself.
-        let s = 1.0_f32;
-        let p1 = [native[0] * s, native[1] * s, native[2] * s];
-        assert_eq!(p1, [210.0, 129.0, -691.7]);
-
-        // scale 0.77 -> native * 0.77.
-        let s = 0.77_f32;
-        let p = [native[0] * s, native[1] * s, native[2] * s];
-        assert!((p[0] - 161.7).abs() < 0.1, "x@0.77 = {}", p[0]);
-        assert!((p[2] - (-532.609)).abs() < 0.1, "z@0.77 = {}", p[2]);
-
-        // env_pos is additive.
-        let pos = [10.0_f32, -2.0, 5.0];
-        let got = [native[0] + pos[0], native[1] + pos[1], native[2] + pos[2]];
-        assert_eq!(got, [220.0, 127.0, -686.7]);
     }
 
     #[test]

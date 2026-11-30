@@ -344,7 +344,7 @@
   "ed_bg_env_pos": "Env Pos",
   "ed_bg_env_scale": "Env Scale / RotY",
   "ed_bg_place_lobby": "Place in Lobby",
-  "ed_bg_place_lobby_hint": "Move the active character to the dl_hideout lobby spawn (matches the in-game spot at any env scale).",
+  "ed_bg_place_lobby_hint": "Position the dl_hideout environment so the map starts from the lobby coordinate, and frame the camera there.",
   "ed_char_transform": "Character Transform (Pos / Size / Rot)",
   "ed_char_pos": "Position (X, Y-Height, Z)",
   "ed_char_rot": "Rotation (deg)",

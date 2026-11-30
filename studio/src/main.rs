@@ -5684,18 +5684,19 @@ impl eframe::App for StudioApp {
                                 self.editor.remove_channel(idx);
                                 self.sync_editor_channel_pool();
                             }
-                            EditorAction::PlaceInLobby(world) => {
-                                // Move the active character to the lobby spot and
-                                // frame the camera on it so the move is visible.
-                                // In editor-channel mode the orbit target is
-                                // (0,1,0) + pan, so set pan to the world point
-                                // (matching focus_camera_on_channel's convention).
-                                self.editor.char_pos = world;
+                            EditorAction::PlaceInLobby(env_origin) => {
+                                // Position the environment at the lobby coordinate
+                                // (the map starts from here) and frame the camera on
+                                // that spot. In editor-channel mode the orbit target
+                                // is (0,1,0) + pan, so pan ~= the world point.
+                                self.editor.env_pos = env_origin;
                                 let mut vp = self.viewport_settings.lock().unwrap();
-                                vp.pan_x = world[0];
-                                vp.pan_y = world[1] - 1.0;
-                                vp.pan_z = world[2];
-                                vp.distance = vp.distance.clamp(3.0, 14.0);
+                                vp.env_pos = env_origin;
+                                vp.pan_x = env_origin[0];
+                                vp.pan_y = env_origin[1] - 1.0;
+                                vp.pan_z = env_origin[2];
+                                // Pull back enough to see the lobby surroundings.
+                                vp.distance = vp.distance.clamp(8.0, 60.0);
                             }
                         }
                     }
