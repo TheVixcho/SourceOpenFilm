@@ -14,9 +14,18 @@ eframe = "0.29"
 glam = "0.29"
 gltf = "1.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "webp"] }
-rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# File dialogs. On Linux the default `xdg-portal` backend silently returns
+# `None` (so "Browse" buttons do nothing) when no XDG Desktop Portal service is
+# running. Use the GTK3 backend there instead, which talks to the toolkit
+# directly and works without a portal. Windows/macOS keep the native default.
+[target.'cfg(target_os = "linux")'.dependencies]
+rfd = { version = "0.15", default-features = false, features = ["gtk3"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.15"
 
 # Keep our own crate unoptimized in dev builds for fast incremental rebuilds
 # and full gdb debugging, while optimizing heavy dependencies (image, gltf, glam).
