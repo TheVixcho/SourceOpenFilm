@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "cargo build (linux)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build"],
+      "options": {
+        "cwd": "${workspaceFolder}/studio"
+      },
+      "problemMatcher": ["$rustc"],
+      "group": "build"
+    },
+    {
+      "label": "cargo build (windows gnu)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--target", "x86_64-pc-windows-gnu"],
+      "options": {
+        "cwd": "${workspaceFolder}/studio"
+      },
+      "problemMatcher": ["$rustc"],
+      "group": "build"
+    },
+    {
+      "label": "cargo build (windows msvc)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--target", "x86_64-pc-windows-msvc"],
+      "options": {
+        "cwd": "${workspaceFolder}/studio"
+      },
+      "problemMatcher": ["$rustc"],
+      "group": "build"
+    }
+  ]
+}

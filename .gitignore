@@ -1,0 +1,54 @@
+# Extracted game assets (do not redistribute Valve assets)
+assets/*
+!assets/*/
+assets/*/*
+!assets/*/.gitkeep
+
+# Keep bundled open-source default Deadlock practice dances & animations
+!assets/default_animations/
+!assets/default_animations/*.sofanim.json
+
+# User Blender & Editor projects + backups
+scenes/projects/*
+!scenes/projects/.gitkeep
+scenes/editor_projects/*
+!scenes/editor_projects/.gitkeep
+*.blend1
+*.blend2
+
+# Rendered frames, images & videos
+renders/*
+!renders/*/
+renders/*/*
+!renders/*/.gitkeep
+
+# Runtime logs, crash dumps & temporary editor bake specs
+logs/**
+!logs/.gitkeep
+exceptions.txt
+
+# Prevent accidental Valve/stray asset commits at repo root
+/*.png
+/*.glb
+/*.gltf
+/*.bin
+/*.vpk
+
+# Local machine paths (use config/paths.example.json as template)
+config/paths.json
+
+# Downloaded Source2Viewer-CLI binaries (Linux & Windows)
+tools/source2viewer/*
+!tools/source2viewer/.gitkeep
+
+# Local cloned Deadlock VPK mirror
+vpk_mirror/
+
+# Rust build artifacts
+studio/target/
+
+# Python bytecode & OS metadata
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

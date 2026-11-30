@@ -1,0 +1,396 @@
+{
+  "format": "sourceopenfilm_anim",
+  "version": 1,
+  "name": "Default: Dialogue & Facial Practice",
+  "author": "SourceOpenFilm Default Pack",
+  "description": "Expressive Face Editor showcase cycling through surprise, talking visemes, eyebrow accents, and natural head nods.",
+  "category": "Facial",
+  "target_hero": "Deadlock Standard Rig",
+  "tags": [
+    "default",
+    "facial",
+    "dialogue",
+    "lip_sync",
+    "deadlock",
+    "practice"
+  ],
+  "fps": 30,
+  "total_frames": 90,
+  "looping": true,
+  "easing": "Smooth",
+  "base_anim": null,
+  "bone_keyframes": {
+    "neck_0": {
+      "1": {
+        "rot_deg": [
+          -0.0,
+          0.0,
+          -0.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "16": {
+        "rot_deg": [
+          3.4,
+          -2.8,
+          -4.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "32": {
+        "rot_deg": [
+          -2.8,
+          2.3,
+          4.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "48": {
+        "rot_deg": [
+          5.3,
+          -4.1,
+          -2.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "64": {
+        "rot_deg": [
+          0.1,
+          2.0,
+          5.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "78": {
+        "rot_deg": [
+          -4.1,
+          -0.2,
+          -2.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "90": {
+        "rot_deg": [
+          -0.0,
+          0.0,
+          -0.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    },
+    "head": {
+      "1": {
+        "rot_deg": [
+          -0.0,
+          0.0,
+          -0.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "16": {
+        "rot_deg": [
+          8.4,
+          -8.1,
+          -7.9
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "32": {
+        "rot_deg": [
+          -8.2,
+          4.6,
+          8.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "48": {
+        "rot_deg": [
+          10.6,
+          -9.8,
+          -3.9
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "64": {
+        "rot_deg": [
+          -4.5,
+          5.6,
+          10.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "78": {
+        "rot_deg": [
+          -6.4,
+          -2.1,
+          -3.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "90": {
+        "rot_deg": [
+          -0.0,
+          0.0,
+          -0.0
+        ],
+        "pos_offset": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    }
+  },
+  "facial_keyframes": {
+    "1": {
+      "smile": 0.15,
+      "mouth_open": 0.0,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.0,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "14": {
+      "smile": 0.0,
+      "mouth_open": 0.55,
+      "mouth_pucker": 0.2,
+      "brow_up": 0.9,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.25,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "24": {
+      "smile": 0.45,
+      "mouth_open": 0.45,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.35,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.3,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.25,
+      "lower_lip_dn": 0.0
+    },
+    "34": {
+      "smile": 0.15,
+      "mouth_open": 0.25,
+      "mouth_pucker": 0.75,
+      "brow_up": 0.0,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.45,
+      "brow_r": -0.1,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "44": {
+      "smile": 0.7,
+      "mouth_open": 0.5,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.45,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.25,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": -0.25,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "52": {
+      "smile": 0.4,
+      "mouth_open": 0.12,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.0,
+      "brow_furrow": 0.0,
+      "blink_l": 1.0,
+      "blink_r": 1.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "58": {
+      "smile": 0.65,
+      "mouth_open": 0.38,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.35,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.3
+    },
+    "70": {
+      "smile": 0.85,
+      "mouth_open": 0.15,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.25,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.35,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    },
+    "90": {
+      "smile": 0.15,
+      "mouth_open": 0.0,
+      "mouth_pucker": 0.0,
+      "brow_up": 0.0,
+      "brow_furrow": 0.0,
+      "blink_l": 0.0,
+      "blink_r": 0.0,
+      "squint": 0.0,
+      "cheek_puff": 0.0,
+      "sneer": 0.0,
+      "eye_gaze_x": 0.0,
+      "eye_gaze_y": 0.0,
+      "smile_l": 0.0,
+      "smile_r": 0.0,
+      "brow_l": 0.0,
+      "brow_r": 0.0,
+      "jaw_shift": 0.0,
+      "mouth_shift": 0.0,
+      "upper_lip_up": 0.0,
+      "lower_lip_dn": 0.0
+    }
+  }
+}

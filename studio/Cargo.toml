@@ -1,0 +1,24 @@
+[package]
+name = "sourceopenfilm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Open-source Rust cinematics tool for Deadlock using Source2Viewer-CLI, Blender, and ffmpeg"
+
+[[bin]]
+name = "sourceopenfilm"
+path = "src/main.rs"
+
+[dependencies]
+eframe = "0.29"
+glam = "0.29"
+gltf = "1.4"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "webp"] }
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Keep our own crate unoptimized in dev builds for fast incremental rebuilds
+# and full gdb debugging, while optimizing heavy dependencies (image, gltf, glam).
+[profile.dev.package."*"]
+opt-level = 2

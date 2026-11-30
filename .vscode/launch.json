@@ -1,0 +1,47 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Linux native (debug)",
+      "type": "cppdbg",
+      "request": "launch",
+      "preLaunchTask": "cargo build (linux)",
+      "program": "${workspaceFolder}/studio/target/debug/sourceopenfilm",
+      "args": [],
+      "stopAtEntry": false,
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "RUST_BACKTRACE",
+          "value": "1"
+        }
+      ],
+      "externalConsole": false,
+      "MIMode": "gdb",
+      "miDebuggerPath": "/usr/bin/gdb",
+      "setupCommands": [
+        {
+          "description": "Enable pretty-printing for gdb",
+          "text": "-enable-pretty-printing",
+          "ignoreFailures": true
+        }
+      ]
+    },
+    {
+      "name": "Windows native (debug)",
+      "type": "cppvsdbg",
+      "request": "launch",
+      "preLaunchTask": "cargo build (windows msvc)",
+      "program": "${workspaceFolder}/studio/target/x86_64-pc-windows-msvc/debug/sourceopenfilm.exe",
+      "args": [],
+      "cwd": "${workspaceFolder}",
+      "environment": [
+        {
+          "name": "RUST_BACKTRACE",
+          "value": "1"
+        }
+      ],
+      "console": "integratedTerminal"
+    }
+  ]
+}

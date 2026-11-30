@@ -1,93 +1,174 @@
 # SourceOpenFilm
 
-Open-source Linux cinematics workspace and editor for **Deadlock**, built with **Rust (`eframe`/`egui` + OpenGL)**, **Source2Viewer-CLI**, **Blender**, and **ffmpeg** — without running Valve binaries or modifying your official Steam installation.
+Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**, built with **Rust (`eframe`/`egui` + OpenGL)**, **Source2Viewer-CLI**, **Blender**, and **ffmpeg** — with **zero** unofficial Valve SDKs and **zero** modification of your Steam installation.
+
+---
 
 ## Features
 
-- **style Workspace Switcher (`Viewer` / `Editor`):**
-  - **Viewer:** browse Deadlock VPK models & maps, extract to `.glb` (with `--gltf_compose_additive`), manage `.blend` scenes, preview 444+ hero animations in a real-time 3D OpenGL viewport (`No Shaders`, `Shaded`, `Clay`, `RT Look` + `Cycles RT Frame`), and export `.mp4`/`.webm`/`.mov` videos.
-  - **Editor:** multi-track timeline (**Animation Clips**, **Bone Keyframes**, **Camera Keyframes**), intuitive bone-group posing, **Sun & Point lights**, custom animation import (`.glb`, `.gltf`, `.fbx`, `.blend`), image or 3D environment backgrounds (such as `dl_hideout.glb`), and character placement/scaling — baked directly into Blender.
-- **Settings & VPK Mirror:** configure your Deadlock folder or clone VPKs locally into `vpk_mirror/` so original Steam files are never touched.
-- **i18n Support:** English by default (`config/i18n/en.json`) with live switching to Spanish (`config/i18n/es.json`) or custom language files.
+- **Viewer (Asset Library, Cloned VPK Explorer & Sources)**
+  - One-time read-only **VPK + Maps Clone** into `vpk_mirror/` so your official Steam `Deadlock` directory is never touched.
+  - Browse and extract Deadlock heroes, props, and playable maps (including massive `.gltf` maps like `dl_midtown.vpk` with real-time progress bar and compacted static batching).
+  - Independent real-time 3D OpenGL preview viewport with 444+ animations.
+- **Editor (Video-Editor Style Multi-Channel 3D Workspace)**
+  - **Persistent Multi-Model Channels:** add multiple heroes, props, or maps; switching channels or clicking a 3D model in the viewport never reloads GPU assets or resets the camera.
+  - **Direct 3D Manipulation:** toggle **Move Model** (or hold `Alt + Drag` anytime) to drag models directly in the 3D viewport (`Shift + Drag` for vertical height), plus **Place at Camera** to drop the active model dead-center into your current camera view inside huge maps.
+  - **Deadlock Illustrated Visual Mode:** authentic Valve-inspired NPR shading (Half-Lambert² + soft color ramp, cool/warm shadow tint, directional Fresnel rim light, stylized specular cutoff, subtle dark-albedo outline, AgX tone mapping & bloom, plus global presets and sliders).
+  - **Multi-Track Timeline:** Animation Clips (split, trim, drag, duplicate), Bone & Facial Keyframes, Camera Keyframes, Light Keyframes, 3D Particles (`.vpcf_c` + presets), Image / 3D Map Backgrounds, Post-FX, and self-contained `.sofedit.json` project save/load.
+- **Animator & Face Editor**
+  - Dedicated **Face Editor** with 13 interactive 3D facial control pins, automatic hero landmark calibration, mirror/asymmetric posing, and lip-sync visemes.
+  - Body Pose editor with Character-Space sliders, clickable 3D joint handles, Dope-Sheet timeline, and portable `.sofanim.json` sharing.
+  - **6 Built-in Default Deadlock Practice Animations & Dances** (`assets/default_animations/`) with full editable bone + facial keyframes (Funky Groove Dance, Robot Pop Dance, Victory Fist Pump Dance, Friendly Wave & Smile, Hero Breathing Idle, Dialogue & Facial Practice).
+- **Composition & Export**
+  - Real-time 3D texture painting with undo/reset and non-destructive texture overrides.
+  - Direct OpenGL frame/video capture (`PNG`, `JPG`, `MP4`, `WebM`, `MOV` via `ffmpeg`) or headless **Blender** baking & **Cycles RT** snapshots.
+- **UI & i18n**
+  - Clean dark Studio theme using **Google Material Symbols** (Apache License 2.0).
+  - English (`config/i18n/en.json`) and Spanish (`config/i18n/es.json`) built-in with live language switching.
 
-## Requirements
+---
 
-Install the following tools on Linux before building and running **SourceOpenFilm**:
+## Requirements (Linux & Windows)
 
-- **Rust** (`cargo` and `rustc` via [rustup](https://rustup.rs/))
-- **Python 3** (standard library only; runs `scripts/extract/`, `scripts/blender/`, and `scripts/render/`)
-- **Blender** (`5.0+`, e.g. `/usr/bin/blender`)
-- **ffmpeg** (e.g. `/usr/bin/ffmpeg`)
-- **Source2Viewer-CLI** (Linux x64 release placed in `tools/source2viewer/`)
-- **Deadlock** installed via Steam (used **only** for the one-time VPK clone into `vpk_mirror/`)
-- **Optional (IDE debugging):** `gdb` and the `ms-vscode.cpptools` extension (configured in `.vscode/launch.json`)
+| Tool | Purpose | Linux | Windows (10/11) |
+| :--- | :--- | :--- | :--- |
+| **Rust (`cargo`)** | Build `studio/` | [rustup.rs](https://rustup.rs/) | [rustup.rs](https://rustup.rs/) + MSVC C++ Build Tools |
+| **Python 3** | VPK extraction, Blender & render scripts (stdlib only) | `python3` | Python 3.10+ (`python` / `py -3` in PATH) |
+| **Source2Viewer-CLI** | Read-only `.vpk` → `.glb`/`.gltf` decompiler | Linux x64 release in `tools/source2viewer/` | Windows x64 release in `tools\source2viewer\` |
+| **Blender (4.x / 5.x)** | Optional `.blend` baking & Cycles RT | `/usr/bin/blender` or in `PATH` | `blender.exe` (auto-detected or in `PATH`) |
+| **ffmpeg** | MP4 / WebM / MOV / JPG export | `/usr/bin/ffmpeg` or in `PATH` | `ffmpeg.exe` in `PATH` |
+| **Deadlock (Steam)** | One-time read-only VPK clone into `vpk_mirror/` | Steam Native or Flatpak | Steam (`C:\Program Files (x86)\Steam\...`) |
 
-## Installation & Setup
+---
 
-### 1. Clone the repository & prepare config
+## Setup & Build on Linux
+
+### 1. Install system dependencies
+
+- **Ubuntu / Debian:**
+  ```bash
+  sudo apt update
+  sudo apt install -y build-essential pkg-config python3 blender ffmpeg \
+    libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+    libxkbcommon-dev libgl1-mesa-dev
+  ```
+- **Arch / CachyOS / Manjaro:**
+  ```bash
+  sudo pacman -S --needed base-devel pkgconf python blender ffmpeg gtk3 mesa
+  ```
+- **Fedora:**
+  ```bash
+  sudo dnf install -y gcc pkg-config python3 blender ffmpeg gtk3-devel mesa-libGL-devel
+  ```
+
+### 2. Clone & install Source2Viewer-CLI
 
 ```bash
-git clone <your-repo-url> SourceOpenFilm
+git clone https://github.com/<your-username>/SourceOpenFilm.git
 cd SourceOpenFilm
-
-# Copy example config (auto-generated on first run if omitted)
-cp config/paths.example.json config/paths.json
 ```
-
-If your `blender` or `ffmpeg` binaries are in non-standard locations, update them in `config/paths.json` (never commit `config/paths.json`).
-
-### 2. Install Source2Viewer-CLI
 
 1. Download the **Linux x64** `Source2Viewer-CLI` release from:
    <https://github.com/ValveResourceFormat/ValveResourceFormat/releases>
-2. Extract **all** files from the archive (including `Source2Viewer-CLI`, `libSkiaSharp.so`, `libspirv-cross.so`, etc.) into `tools/source2viewer/`.
-3. Make the binary executable and verify it works:
+2. Extract **all** files (`Source2Viewer-CLI`, `libSkiaSharp.so`, `libspirv-cross.so`, etc.) into `tools/source2viewer/`.
+3. Make it executable and test:
+   ```bash
+   chmod +x tools/source2viewer/Source2Viewer-CLI
+   ./tools/source2viewer/Source2Viewer-CLI --version
+   ```
+
+### 3. Build & Run
 
 ```bash
-chmod +x tools/source2viewer/Source2Viewer-CLI
-./tools/source2viewer/Source2Viewer-CLI --version
-```
-
-### 3. Build & Run SourceOpenFilm
-
-```bash
-cd studio && cargo build --release && cd ..
+cd studio
+cargo build --release
+cd ..
 ./studio/target/release/sourceopenfilm
 ```
 
-On first launch, **SourceOpenFilm** displays a **VPK Clone Gate**. Point it to your Deadlock folder (e.g. `~/.local/share/Steam/steamapps/common/Deadlock`) and click **Clone VPKs**. This copies the VPK files into `vpk_mirror/` (~36 GB) inside the project so original Steam files are never modified or read during extraction.
+---
 
-## Using Source2Viewer-CLI Manually
+## Setup & Build on Windows (10 / 11)
 
-> **Safety rule:** Always point `Source2Viewer-CLI` at `vpk_mirror/game/citadel/pak01_dir.vpk` — **never** at your Steam `steamapps/` directory.
+### 1. Install prerequisites
 
-- **List resources inside the cloned VPK** (e.g. models `vmdl_c`, maps `vmap_c`, particles `vpcf_c`):
-  ```bash
-  ./tools/source2viewer/Source2Viewer-CLI \
-    -i vpk_mirror/game/citadel/pak01_dir.vpk \
-    -l -e vmdl_c
-  ```
+1. Install **Rust** from <https://rustup.rs/> (select the default **Visual Studio C++ Build Tools / MSVC** toolchain when prompted).
+2. Install **Python 3** from <https://www.python.org/downloads/> (check **"Add python.exe to PATH"**).
+3. Install **Blender** (<https://www.blender.org/download/>) and **ffmpeg**:
+   ```powershell
+   winget install Gyan.FFmpeg
+   ```
 
-- **Extract & decompile a model or map to `.glb`** (with additive animations composed):
-  ```bash
-  ./tools/source2viewer/Source2Viewer-CLI \
-    -i vpk_mirror/game/citadel/pak01_dir.vpk \
-    -f models/heroes_staging/haze/haze.vmdl_c \
-    -o assets/_raw/haze \
-    --gltf_export_format glb \
-    --gltf_compose_additive \
-    -d
-  ```
+### 2. Clone & install Source2Viewer-CLI
 
-- **Or use the project's safety-checked wrapper scripts** (which automatically enforce `vpk_mirror/` and block `steamapps/`):
-  ```bash
-  python3 scripts/extract/extract_vpk.py list --ext vmdl_c,vmap_c
-  python3 scripts/extract/extract_vpk.py extract models/heroes_staging/haze/haze.vmdl_c --category heroes
-  ```
+```powershell
+git clone https://github.com/<your-username>/SourceOpenFilm.git
+cd SourceOpenFilm
+```
 
-## Legal & Safety
+1. Download the **Windows x64** `Source2Viewer-CLI` release from:
+   <https://github.com/ValveResourceFormat/ValveResourceFormat/releases>
+2. Extract **all** files (`Source2Viewer-CLI.exe` and its companion `.dll` files) into `tools\source2viewer\`.
+3. Verify it runs:
+   ```powershell
+   .\tools\source2viewer\Source2Viewer-CLI.exe --version
+   ```
 
-- **No Valve assets are included in this repository.** Users extract assets locally from their own Steam installation.
-- Read [PARAMETROS_A_RESPETAR_SIEMPRE.md](./PARAMETROS_A_RESPETAR_SIEMPRE.md) before modifying extraction paths.
-- Licensed under the [MIT License](./LICENSE).
-# SourceOpenFilm
+### 3. Build & Run
+
+```powershell
+cd studio
+cargo build --release
+cd ..
+.\studio\target\release\sourceopenfilm.exe
+```
+
+> **Note:** On first launch, `config/paths.json` is auto-generated for your operating system (and is git-ignored). You can verify or edit tool paths anytime in **Settings**.
+
+---
+
+## First Launch & Default Animations
+
+1. On first launch, the **VPK Clone Gate** asks for your Steam `Deadlock` directory and copies the VPK files into `vpk_mirror/` inside the project. Your Steam installation is never modified.
+2. Open **Viewer → Browse VPK** to extract any hero (e.g. `haze`, `necro`, `chessmaster`) or playable map (e.g. `maps/dl_midtown.vpk`, `maps/dl_hideout.vpk`).
+3. Open **Animator → Library** (or **Editor → Animations → Custom**) to try the **6 built-in Default Deadlock Animations & Dances** right away — click **Edit** to inspect and customize every bone/facial keyframe, or **Add to Editor** to drop them onto any hero!
+
+---
+
+## Repository Structure
+
+```text
+SourceOpenFilm/
+├── studio/                       # Native Rust (eframe/egui + OpenGL) application
+│   ├── src/                      # main.rs, viewport3d.rs, editor.rs, animator.rs, composition.rs, icons.rs, theme.rs, i18n.rs
+│   └── icons/                    # App icon (sof_icon.png / sof.ico) & Google Material Symbols (Apache 2.0)
+├── assets/
+│   ├── default_animations/       # Tracked built-in Deadlock practice dances & animations (.sofanim.json)
+│   ├── heroes/                   # Git-ignored — locally extracted hero .glb models
+│   ├── maps/                     # Git-ignored — locally extracted map .glb/.gltf worlds
+│   ├── props/                    # Git-ignored — locally extracted props
+│   └── animations/               # Git-ignored — user-created custom .sofanim.json animations
+├── scripts/                      # Cross-platform Python 3 helpers (extract/, blender/, render/)
+├── addon/sourceopenfilm/         # Optional Blender N-panel addon & preview helper
+├── config/
+│   ├── paths.example.json        # Portable config template (tracked)
+│   ├── paths.json                # Local machine paths (git-ignored, auto-generated)
+│   └── i18n/{en,es}.json         # English & Spanish UI translations
+├── scenes/
+│   ├── templates/                # Optional base Blender templates
+│   ├── projects/                 # Git-ignored — user .blend projects
+│   └── editor_projects/          # Git-ignored — user .sofedit.json projects
+├── renders/                      # Git-ignored — exported frames, images & videos
+├── tools/source2viewer/          # Git-ignored — user-downloaded Source2Viewer-CLI binaries
+└── vpk_mirror/                   # Git-ignored — local cloned Deadlock VPKs
+```
+
+---
+
+## Legal, Safety & Credits
+
+- **100% Clean-Room & Zero Valve Assets:** No Valve / Deadlock models, textures, maps, audio, VPKs, proprietary shaders, or SDK files are included or redistributed in this repository. Users supply and extract assets locally from their own legally owned Steam installation via `vpk_mirror/`.
+- **Strict Safety Boundaries:** See [PARAMETROS_A_RESPETAR_SIEMPRE.md](./PARAMETROS_A_RESPETAR_SIEMPRE.md) and [CONTRIBUTING.md](./CONTRIBUTING.md).
+- **UI Icons:** [Google Material Symbols](https://fonts.google.com/icons) (`studio/icons/material/`), copyright Google LLC, licensed under the **Apache License 2.0** (full license text in [studio/icons/material/LICENSE](./studio/icons/material/LICENSE) and attribution in [studio/icons/material/NOTICE.md](./studio/icons/material/NOTICE.md)).
+- **Default Practice Animations:** All `.sofanim.json` files in `assets/default_animations/` are original procedural keyframe animations authored from scratch for SourceOpenFilm and licensed under the repository's MIT License.
+- **License & Trademarks:** **SourceOpenFilm** is licensed under the [MIT License](./LICENSE). *Valve*, *Steam*, *Source*, *Source 2*, *Source Filmmaker*, and *Deadlock* are trademarks or registered trademarks of Valve Corporation. SourceOpenFilm is an independent, unofficial open-source community project and is not affiliated with, sponsored by, or endorsed by Valve Corporation.

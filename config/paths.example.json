@@ -1,0 +1,13 @@
+{
+  "project_root": ".",
+  "deadlock_dir": "~/.local/share/Steam/steamapps/common/Deadlock",
+  "deadlock_vpk": "./vpk_mirror/game/citadel/pak01_dir.vpk",
+  "deadlock_vpk_readonly": true,
+  "vpk_mode": "cloned_mirror",
+  "source2viewer_cli": "./tools/source2viewer/Source2Viewer-CLI",
+  "blender": "blender",
+  "ffmpeg": "ffmpeg",
+  "default_fps": 30,
+  "default_render_engine": "BLENDER_EEVEE",
+  "language": "en"
+}
