@@ -22,10 +22,14 @@ renders/*
 renders/*/*
 !renders/*/.gitkeep
 
-# Runtime logs, crash dumps & temporary editor bake specs
+# Runtime logs, crash dumps, auto-updater temp & bake specs
 logs/**
 !logs/.gitkeep
 exceptions.txt
+_update_tmp/
+version.json
+*.old
+*.new
 
 # Prevent accidental Valve/stray asset commits at repo root
 /*.png

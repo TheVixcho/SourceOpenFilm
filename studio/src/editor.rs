@@ -609,11 +609,10 @@ impl EditorState {
         set
     }
 
-    /// Distinct timeline color for each model channel.
-    /// dl_hideout lobby position in the viewport (Y-up) space. The "Place in
-    /// Lobby" button sets the ENVIRONMENT origin (`env_pos`) to this coordinate
-    /// so the whole map starts from the lobby spot, and frames the camera there.
-    pub const LOBBY_NATIVE: [f32; 3] = [210.0, 129.0, -691.7];
+    /// `env_pos` origin (Y-up meters) that translates `dl_hideout`'s main Lobby
+    /// (Fortune Teller table `[-154.64, -8.89, 284.30]` + spawn `[-156.06, -8.89, 294.59]`)
+    /// directly onto world `[0, 0, 0]` so characters stand inside the Lobby.
+    pub const LOBBY_NATIVE: [f32; 3] = [155.5, 8.89, -289.5];
 
     pub fn channel_color(idx: usize) -> egui::Color32 {
         // A small, readable palette; wraps around for many channels.
@@ -1940,20 +1939,15 @@ pub fn draw_editor_left_panel(
                                 ed.env_scale = 1.0;
                             }
                         });
+                        ui.checkbox(&mut vp_settings.use_map_lights, i18n.t("ed_bg_map_fx"));
 
-                        // "Place in lobby" preset: anchor the active character at the
-                        // dl_hideout lobby spot. The spawn is stored as the scale-
-                        // independent native map coordinate and multiplied by the
-                        // "Place in lobby" preset: position the ENVIRONMENT so the
-                        // map starts from the dl_hideout lobby coordinate (this is
-                        // an env origin, not the character). The camera then frames
-                        // the placed map so the lobby is centered in view.
+                        // "Place in lobby" preset: translate the dl_hideout environment so its
+                        // real Lobby floor (by the Fortune Teller crystal-ball table) lands at
+                        // world [0, 0, 0], and frame the camera right inside the Lobby.
                         let is_hideout = ed
                             .bg_path
                             .as_ref()
-                            .and_then(|p| p.file_stem())
-                            .and_then(|s| s.to_str())
-                            .map(|s| s.to_lowercase().contains("dl_hideout"))
+                            .map(|p| crate::viewport3d::is_hideout_map(p))
                             .unwrap_or(false);
                         if is_hideout {
                             ui.add_space(2.0);
@@ -1962,10 +1956,9 @@ pub fn draw_editor_left_panel(
                                 .on_hover_text(i18n.t("ed_bg_place_lobby_hint"))
                                 .clicked()
                             {
-                                // Move the whole environment so it starts from the
-                                // lobby coordinate (viewport Y-up space).
-                                ed.env_pos = EditorState::LOBBY_NATIVE;
-                                action = EditorAction::PlaceInLobby(EditorState::LOBBY_NATIVE);
+                                let origin = crate::viewport3d::hideout_lobby_env_origin(ed.env_scale, ed.env_rot_y);
+                                ed.env_pos = origin;
+                                action = EditorAction::PlaceInLobby(origin);
                             }
                         }
                     }
@@ -3461,10 +3454,13 @@ mod channel_tests {
 
     #[test]
     fn lobby_preset_is_env_origin() {
-        // The lobby preset positions the ENVIRONMENT origin at this coordinate
-        // (viewport Y-up space); it is applied to env_pos directly, not scaled.
+        // Applying LOBBY_NATIVE to HIDEOUT_LOBBY_LOCAL must place the Hideout
+        // Lobby floor right at world origin [0, 0, 0].
         let native = EditorState::LOBBY_NATIVE;
-        assert_eq!(native, [210.0, 129.0, -691.7]);
+        let local = crate::viewport3d::HIDEOUT_LOBBY_LOCAL;
+        assert!((native[0] + local[0]).abs() < 1e-4);
+        assert!((native[1] + local[1]).abs() < 1e-4);
+        assert!((native[2] + local[2]).abs() < 1e-4);
     }
 
     #[test]

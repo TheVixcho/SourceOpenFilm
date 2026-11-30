@@ -8,6 +8,65 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 pub const MAX_SCENE_LIGHTS: usize = 16;
+pub const MAX_SHADER_LIGHTS: usize = 40;
+
+/// Canonical Y-up glTF coordinate of the main `dl_hideout` Lobby floor center
+/// right in front of the Fortune Teller table (`[-154.64, -8.89, 284.30]`) and
+/// `player_spawn_ent` (`[-156.06, -8.89, 294.59]`).
+pub const HIDEOUT_LOBBY_LOCAL: [f32; 3] = [-155.5, -8.89, 289.5];
+
+/// Frames the orbit camera cleanly inside the `dl_hideout` Lobby facing the
+/// Fortune Teller crystal-ball table and main hall (assuming Lobby sits at `[0, 0, 0]`).
+pub fn frame_camera_on_lobby_origin(vp: &mut ViewportSettings) {
+    vp.pan_x = 0.0;
+    vp.pan_y = 0.4;
+    vp.pan_z = -2.2;
+    vp.yaw = 0.25;
+    vp.pitch = 0.16;
+    vp.distance = 9.5;
+}
+
+/// Computes the world-space Lobby target when `dl_hideout` is placed with a model matrix.
+fn frame_camera_on_hideout_matrix(vp: &mut ViewportSettings, model_mat: Mat4, use_editor_channels: bool) {
+    let lobby_target = model_mat.transform_point3(Vec3::from(HIDEOUT_LOBBY_LOCAL))
+        + Vec3::new(0.0, 1.4, -2.2);
+    let base_center = if use_editor_channels {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::ZERO
+    };
+    let pan = lobby_target - base_center;
+    vp.pan_x = pan.x;
+    vp.pan_y = pan.y;
+    vp.pan_z = pan.z;
+    vp.yaw = 0.25;
+    vp.pitch = 0.16;
+    vp.distance = 9.5;
+}
+/// Returns `true` when `path` points to a `dl_hideout` map GLB/GLTF.
+pub fn is_hideout_map(path: &Path) -> bool {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    let parent = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_lowercase())
+        .unwrap_or_default();
+    fname.contains("dl_hideout") || parent == "dl_hideout"
+}
+
+/// Computes the `env_pos` translation (world Y-up) that places `dl_hideout`'s
+/// Lobby floor directly at world `[0, 0, 0]` for a given scale & Y-rotation.
+pub fn hideout_lobby_env_origin(scale: f32, rot_y_deg: f32) -> [f32; 3] {
+    let s = scale.max(0.005);
+    let q = Quat::from_rotation_y(rot_y_deg.to_radians());
+    let shifted = q * (Vec3::from(HIDEOUT_LOBBY_LOCAL) * s);
+    (-shifted).to_array()
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum RenderMode {
@@ -777,13 +836,14 @@ struct Vertex {
     weights: [f32; 4],
 }
 
-/// Compact 32-byte vertex layout for static/unskinned meshes (cuts map RAM & VRAM in half!).
+/// Compact 48-byte vertex layout for static/unskinned meshes with full `COLOR_0` support.
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct StaticVertex {
     pos: [f32; 3],
     normal: [f32; 3],
     uv: [f32; 2],
+    color: [f32; 4],
 }
 
 enum CpuVerts {
@@ -888,6 +948,8 @@ struct CpuScene {
     rest_world_rot: Vec<Quat>,
     rest_parent_rot: Vec<Quat>,
     face_cal: FaceCalibration,
+    map_lights: Vec<SceneLight>,
+    map_particles: Vec<ParticleEmitter>,
 }
 
 #[derive(Clone)]
@@ -963,6 +1025,8 @@ struct GpuScene {
     rest_world_rot: Vec<Quat>,
     rest_parent_rot: Vec<Quat>,
     face_cal: FaceCalibration,
+    map_lights: Vec<SceneLight>,
+    map_particles: Vec<ParticleEmitter>,
 }
 
 impl GpuScene {
@@ -1065,6 +1129,7 @@ pub struct ViewportSettings {
     pub env_scale: f32,
     // Custom Lights
     pub use_custom_lights: bool,
+    pub use_map_lights: bool,
     pub lights: Vec<SceneLight>,
     pub ambient_strength: f32,
     pub show_light_gizmos: bool,
@@ -1172,6 +1237,7 @@ impl Default for ViewportSettings {
             env_rot_y: 0.0,
             env_scale: 1.0,
             use_custom_lights: false,
+            use_map_lights: true,
             lights: vec![SceneLight::default_sun(), SceneLight::default_point(1)],
             ambient_strength: 0.25,
             show_light_gizmos: true,
@@ -1806,16 +1872,42 @@ impl ViewportRenderer {
                         inject_custom_animations(&mut scene, &self.custom_anims);
                         let mut guard = self.settings.lock().unwrap();
                         guard.loading_glb = None;
+                        let is_hideout = is_hideout_map(&path);
                         guard.loaded_glb = Some(path);
                         guard.load_error = None;
-                        guard.distance = if scene.bounds_radius > 20.0 {
-                            (scene.bounds_radius * 0.65).clamp(8.0, 120.0)
+                        if is_hideout {
+                            let ch_scl = guard.char_scale.max(0.02);
+                            let ch_q = Quat::from_euler(
+                                EulerRot::XYZ,
+                                guard.char_rot_deg[0].to_radians(),
+                                guard.char_rot_deg[1].to_radians(),
+                                guard.char_rot_deg[2].to_radians(),
+                            );
+                            let ch_mat = Mat4::from_scale_rotation_translation(
+                                Vec3::splat(ch_scl),
+                                ch_q,
+                                Vec3::from(guard.char_pos),
+                            );
+                            let base_center = Vec3::from(guard.char_pos) + scene.bounds_center * ch_scl;
+                            let target = ch_mat.transform_point3(Vec3::from(HIDEOUT_LOBBY_LOCAL))
+                                + Vec3::new(0.0, 1.4, -2.2);
+                            let pan = target - base_center;
+                            guard.pan_x = pan.x;
+                            guard.pan_y = pan.y;
+                            guard.pan_z = pan.z;
+                            guard.yaw = 0.25;
+                            guard.pitch = 0.16;
+                            guard.distance = 9.5;
                         } else {
-                            (scene.bounds_radius * 2.5).max(1.2)
-                        };
-                        guard.pan_x = 0.0;
-                        guard.pan_y = 0.0;
-                        guard.pan_z = 0.0;
+                            guard.distance = if scene.bounds_radius > 20.0 {
+                                (scene.bounds_radius * 0.65).clamp(8.0, 120.0)
+                            } else {
+                                (scene.bounds_radius * 2.5).max(1.2)
+                            };
+                            guard.pan_x = 0.0;
+                            guard.pan_y = 0.0;
+                            guard.pan_z = 0.0;
+                        }
                         guard.current_time = 0.0;
                         if let Some(ref wanted) = guard.active_anim_name {
                             if let Some(&idx) = scene.anim_by_name.get(wanted) {
@@ -1913,7 +2005,7 @@ impl ViewportRenderer {
                     }
                     let slot = Arc::clone(&self.async_bg_result);
                     std::thread::spawn(move || {
-                        let res = load_cpu_scene(&p, 512, false);
+                        let res = load_cpu_scene(&p, 768, false);
                         if let Ok(mut g) = slot.lock() {
                             *g = Some((gen, p, res));
                         }
@@ -1943,33 +2035,29 @@ impl ViewportRenderer {
                         let env_radius = env.bounds_radius.max(0.5);
                         self.env_scene = Some(env);
                         let mut g = self.settings.lock().unwrap();
+                        let is_hideout = is_hideout_map(&path);
                         g.bg_kind = BackgroundKind::Env3D;
                         g.bg_path = Some(path);
                         g.loading_env = None;
                         g.load_error = None;
-                        // Reframe the orbit camera onto the freshly loaded map so
-                        // large environments (dl_hideout, dl_midtown, radius in the
-                        // hundreds of units) are fully visible instead of the camera
-                        // sitting buried inside a tiny corner. Mirrors the character
-                        // load reframing, applied through the env transform so a
-                        // user-set env_pos/scale is respected.
                         let scl = g.env_scale.max(0.005);
-                        let yaw = g.env_rot_y.to_radians();
-                        let (sy, cy) = yaw.sin_cos();
-                        // Rotate+scale+translate the env center like the render does.
-                        let cx = env_center.x * cy + env_center.z * sy;
-                        let cz = -env_center.x * sy + env_center.z * cy;
-                        let world_center = Vec3::new(
-                            cx * scl + g.env_pos[0],
-                            env_center.y * scl + g.env_pos[1],
-                            cz * scl + g.env_pos[2],
+                        let env_mat = Mat4::from_scale_rotation_translation(
+                            Vec3::splat(scl),
+                            Quat::from_rotation_y(g.env_rot_y.to_radians()),
+                            Vec3::from(g.env_pos),
                         );
-                        g.pan_x = world_center.x;
-                        g.pan_y = world_center.y;
-                        g.pan_z = world_center.z;
-                        // Pull back far enough to see the whole map; clamp so very
-                        // large maps stay navigable.
-                        g.distance = (env_radius * scl * 1.6).clamp(6.0, 4000.0);
+                        if is_hideout {
+                            // Never dump the user 1,300m in the sky over Manhattan: frame straight
+                            // inside the Hideout Lobby facing the Fortune Teller & central statues!
+                            let use_ed_ch = g.use_editor_channels;
+                            frame_camera_on_hideout_matrix(&mut g, env_mat, use_ed_ch);
+                        } else {
+                            let world_center = env_mat.transform_point3(env_center);
+                            g.pan_x = world_center.x;
+                            g.pan_y = world_center.y;
+                            g.pan_z = world_center.z;
+                            g.distance = (env_radius * scl * 1.6).clamp(6.0, 4000.0);
+                        }
                     }
                     Err(e) => {
                         let mut g = self.settings.lock().unwrap();
@@ -2045,7 +2133,7 @@ impl ViewportRenderer {
             .ok()
             .map(|mut q| std::mem::take(&mut *q))
             .unwrap_or_default();
-        for (id, gen, _path, res) in ch_ready {
+        for (id, gen, ch_path, res) in ch_ready {
             let matches_current = self
                 .editor_channel_scenes
                 .get(&id)
@@ -2058,18 +2146,41 @@ impl ViewportRenderer {
             match uploaded {
                 Ok(mut sc) => {
                     inject_custom_animations(&mut sc, &self.custom_anims);
-                    if !self.editor_camera_initialized {
+                    let is_hideout = is_hideout_map(&ch_path);
+                    if !self.editor_camera_initialized || is_hideout {
                         self.editor_camera_initialized = true;
                         let mut guard = self.settings.lock().unwrap();
-                        guard.distance = if sc.bounds_radius > 20.0 {
-                            (sc.bounds_radius * 0.65).clamp(8.0, 120.0)
+                        if is_hideout {
+                            let ch_mat = guard
+                                .editor_channels
+                                .iter()
+                                .find(|c| c.id == id)
+                                .map(|c| {
+                                    let q = Quat::from_euler(
+                                        EulerRot::XYZ,
+                                        c.rot_deg[0].to_radians(),
+                                        c.rot_deg[1].to_radians(),
+                                        c.rot_deg[2].to_radians(),
+                                    );
+                                    Mat4::from_scale_rotation_translation(
+                                        Vec3::splat(c.scale.max(0.02)),
+                                        q,
+                                        Vec3::from(c.pos),
+                                    )
+                                })
+                                .unwrap_or(Mat4::IDENTITY);
+                            frame_camera_on_hideout_matrix(&mut guard, ch_mat, true);
                         } else {
-                            (sc.bounds_radius * 2.5).max(1.8)
-                        };
-                        if sc.bounds_radius > 20.0 {
-                            guard.pan_x = sc.bounds_center.x;
-                            guard.pan_y = sc.bounds_center.y - 1.0;
-                            guard.pan_z = sc.bounds_center.z;
+                            guard.distance = if sc.bounds_radius > 20.0 {
+                                (sc.bounds_radius * 0.65).clamp(8.0, 120.0)
+                            } else {
+                                (sc.bounds_radius * 2.5).max(1.8)
+                            };
+                            if sc.bounds_radius > 20.0 {
+                                guard.pan_x = sc.bounds_center.x;
+                                guard.pan_y = sc.bounds_center.y - 1.0;
+                                guard.pan_z = sc.bounds_center.z;
+                            }
                         }
                     }
                     if let Some(entry) = self.editor_channel_scenes.get_mut(&id) {
@@ -2410,7 +2521,7 @@ impl ViewportRenderer {
         program: glow::NativeProgram,
         prim: &GpuPrimitive,
         default_orm_tex: glow::NativeTexture,
-        black_tex: glow::NativeTexture,
+        white_tex: glow::NativeTexture,
     ) {
         gl.active_texture(glow::TEXTURE2);
         gl.bind_texture(glow::TEXTURE_2D, Some(prim.orm_tex.unwrap_or(default_orm_tex)));
@@ -2418,7 +2529,7 @@ impl ViewportRenderer {
             gl.uniform_1_i32(Some(&loc), 2);
         }
         gl.active_texture(glow::TEXTURE3);
-        gl.bind_texture(glow::TEXTURE_2D, Some(prim.emissive_tex.unwrap_or(black_tex)));
+        gl.bind_texture(glow::TEXTURE_2D, Some(prim.emissive_tex.unwrap_or(white_tex)));
         if let Some(loc) = gl.get_uniform_location(program, "u_emissive_tex") {
             gl.uniform_1_i32(Some(&loc), 3);
         }
@@ -2441,29 +2552,58 @@ impl ViewportRenderer {
         }
     }
 
+    fn transform_map_light(l: &SceneLight, mat: Mat4, scale: f32) -> SceneLight {
+        let mut out = l.clone();
+        match l.kind {
+            LightKind::Point => {
+                let wp = mat.transform_point3(Vec3::from(l.pos));
+                out.pos = wp.to_array();
+                out.range = (l.range * scale.max(0.05)).max(0.5);
+            }
+            LightKind::Sun => {
+                let d = mat.transform_vector3(l.sun_direction()).normalize_or_zero();
+                if d.length_squared() > 1e-6 {
+                    out.elevation_deg = d.y.clamp(-1.0, 1.0).asin().to_degrees();
+                    out.azimuth_deg = d.x.atan2(d.z).to_degrees();
+                }
+            }
+        }
+        out
+    }
+
     unsafe fn upload_lights_uniforms(
         &self,
         gl: &glow::Context,
         use_custom: bool,
         lights: &[SceneLight],
         ambient: f32,
+        map_lights: &[SceneLight],
     ) {
+        let active = use_custom || !map_lights.is_empty();
         if let Some(loc) = gl.get_uniform_location(self.program, "u_use_custom_lights") {
-            gl.uniform_1_i32(Some(&loc), if use_custom { 1 } else { 0 });
+            gl.uniform_1_i32(Some(&loc), if active { 1 } else { 0 });
         }
         if let Some(loc) = gl.get_uniform_location(self.program, "u_ambient") {
-            gl.uniform_1_f32(Some(&loc), ambient.clamp(0.0, 1.5));
+            let eff_amb = if !use_custom && !map_lights.is_empty() {
+                ambient.max(0.48)
+            } else {
+                ambient
+            };
+            gl.uniform_1_f32(Some(&loc), eff_amb.clamp(0.0, 1.5));
         }
-        if !use_custom {
+        if !active {
             return;
         }
 
-        let mut pos_dir = [0.0_f32; MAX_SCENE_LIGHTS * 4];
-        let mut col_int = [0.0_f32; MAX_SCENE_LIGHTS * 4];
+        let mut pos_dir = [0.0_f32; MAX_SHADER_LIGHTS * 4];
+        let mut col_int = [0.0_f32; MAX_SHADER_LIGHTS * 4];
         let mut count: i32 = 0;
 
-        for l in lights.iter().filter(|l| l.enabled).take(MAX_SCENE_LIGHTS) {
+        let mut push_light = |l: &SceneLight| {
             let i = count as usize;
+            if i >= MAX_SHADER_LIGHTS {
+                return;
+            }
             match l.kind {
                 LightKind::Sun => {
                     let d = l.sun_direction();
@@ -2484,6 +2624,28 @@ impl ViewportRenderer {
             col_int[i * 4 + 2] = l.color[2];
             col_int[i * 4 + 3] = l.intensity.max(0.0);
             count += 1;
+        };
+
+        if use_custom {
+            for l in lights.iter().filter(|l| l.enabled).take(MAX_SCENE_LIGHTS) {
+                push_light(l);
+            }
+        } else {
+            let fill_key = SceneLight {
+                name: "Key Fill".to_string(),
+                kind: LightKind::Sun,
+                enabled: true,
+                color: [1.0, 0.94, 0.86],
+                intensity: 0.85,
+                pos: [0.0, 5.0, 0.0],
+                azimuth_deg: 35.0,
+                elevation_deg: 52.0,
+                range: 20.0,
+            };
+            push_light(&fill_key);
+        }
+        for l in map_lights.iter().filter(|l| l.enabled) {
+            push_light(l);
         }
 
         if let Some(loc) = gl.get_uniform_location(self.program, "u_light_count") {
@@ -2561,6 +2723,7 @@ impl ViewportRenderer {
                 env_rot_y,
                 env_scale,
                 use_custom_lights,
+                use_map_lights,
                 lights_snap,
                 ambient_strength,
                 show_light_gizmos,
@@ -2623,6 +2786,7 @@ impl ViewportRenderer {
                     g.env_rot_y,
                     g.env_scale,
                     g.use_custom_lights,
+                    g.use_map_lights,
                     g.lights.clone(),
                     g.ambient_strength,
                     g.show_light_gizmos,
@@ -2742,6 +2906,65 @@ impl ViewportRenderer {
                 RenderMode::Deadlock => 4,
             };
 
+            // Collect world-transformed lights & atmospheric particle emitters from the active 3D map.
+            let mut active_map_lights: Vec<SceneLight> = Vec::new();
+            let mut active_map_particles: Vec<(Mat4, f32, ParticleEmitter)> = Vec::new();
+            if use_map_lights {
+                if bg_kind == BackgroundKind::Env3D {
+                    if let Some(ref env) = self.env_scene {
+                        let scl = env_scale.max(0.005);
+                        let env_mat = Mat4::from_scale_rotation_translation(
+                            Vec3::splat(scl),
+                            Quat::from_rotation_y(env_rot_y.to_radians()),
+                            Vec3::from(env_pos),
+                        );
+                        for l in &env.map_lights {
+                            active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
+                        }
+                        for em in &env.map_particles {
+                            active_map_particles.push((env_mat, scl, em.clone()));
+                        }
+                    }
+                }
+                if use_editor_channels {
+                    for ch in &editor_channels {
+                        if !ch.visible {
+                            continue;
+                        }
+                        if let Some(sc) = self.editor_channel_scenes.get(&ch.id).and_then(|e| e.scene.as_ref()) {
+                            if sc.map_lights.is_empty() && sc.map_particles.is_empty() {
+                                continue;
+                            }
+                            let ch_scl = ch.scale.max(0.02);
+                            let ch_q = Quat::from_euler(
+                                EulerRot::XYZ,
+                                ch.rot_deg[0].to_radians(),
+                                ch.rot_deg[1].to_radians(),
+                                ch.rot_deg[2].to_radians(),
+                            );
+                            let ch_mat = Mat4::from_scale_rotation_translation(
+                                Vec3::splat(ch_scl),
+                                ch_q,
+                                Vec3::from(ch.pos),
+                            );
+                            for l in &sc.map_lights {
+                                active_map_lights.push(Self::transform_map_light(l, ch_mat, ch_scl));
+                            }
+                            for em in &sc.map_particles {
+                                active_map_particles.push((ch_mat, ch_scl, em.clone()));
+                            }
+                        }
+                    }
+                } else if let Some(ref sc) = self.scene {
+                    for l in &sc.map_lights {
+                        active_map_lights.push(Self::transform_map_light(l, char_matrix, char_scl));
+                    }
+                    for em in &sc.map_particles {
+                        active_map_particles.push((char_matrix, char_scl, em.clone()));
+                    }
+                }
+            }
+
             if bg_kind == BackgroundKind::Env3D {
                 if let Some(ref env) = self.env_scene {
                     let env_mat = Mat4::from_scale_rotation_translation(
@@ -2752,7 +2975,7 @@ impl ViewportRenderer {
                     gl.use_program(Some(self.program));
                     Self::upload_facial_uniforms_prog(gl, self.program, None, None);
                     Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
-                    self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength);
+                    self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                     if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                         gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                     }
@@ -2804,7 +3027,7 @@ impl ViewportRenderer {
                                 self.program,
                                 prim,
                                 self.default_orm_tex,
-                                self.black_tex,
+                                self.white_tex,
                             );
                             gl.bind_vertex_array(Some(prim.vao));
                             gl.draw_elements(glow::TRIANGLES, prim.index_count, glow::UNSIGNED_INT, 0);
@@ -2906,7 +3129,7 @@ impl ViewportRenderer {
                 // Shared shader program setup across all persistent Editor channels.
                 gl.use_program(Some(self.program));
                 Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
-                self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength);
+                self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }
@@ -3058,7 +3281,7 @@ impl ViewportRenderer {
                                 self.program,
                                 prim,
                                 self.default_orm_tex,
-                                self.black_tex,
+                                self.white_tex,
                             );
                             gl.bind_vertex_array(Some(prim.vao));
                             gl.draw_elements(glow::TRIANGLES, prim.index_count, glow::UNSIGNED_INT, 0);
@@ -3585,7 +3808,7 @@ impl ViewportRenderer {
                 let active_face_cal = scene.face_cal.with_offset(face_cal_offset);
                 Self::upload_facial_uniforms_prog(gl, self.program, Some(&active_face_cal), active_facial);
                 Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
-                self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength);
+                self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }
@@ -3747,8 +3970,8 @@ impl ViewportRenderer {
             }
             }
 
-            // Render 3D Particle Emitters (VPK & Built-in Presets)
-            if !particles_snap.is_empty() {
+            // Render 3D Particle Emitters (User Emitters + Active Map Atmospheric FX)
+            if !particles_snap.is_empty() || !active_map_particles.is_empty() {
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_mask(false);
                 gl.enable(glow::PROGRAM_POINT_SIZE);
@@ -3763,12 +3986,12 @@ impl ViewportRenderer {
                 }
 
                 let t_sec = (editor_frame - 1.0).max(0.0) / editor_fps.max(1.0);
+                let f_i = editor_frame.round() as i32;
 
                 for (idx, em) in particles_snap.iter().enumerate() {
                     if !em.enabled {
                         continue;
                     }
-                    let f_i = editor_frame.round() as i32;
                     if f_i < em.start_frame || f_i > em.end_frame {
                         continue;
                     }
@@ -3791,6 +4014,45 @@ impl ViewportRenderer {
                     }
                     if let Some(loc) = gl.get_uniform_location(self.particle_program, "u_has_tex") {
                         gl.uniform_1_i32(Some(&loc), if tex_opt.is_some() { 1 } else { 0 });
+                    }
+
+                    gl.bind_vertex_array(Some(self.part_vao));
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.part_vbo));
+                    let bytes = std::slice::from_raw_parts(
+                        verts.as_ptr() as *const u8,
+                        std::mem::size_of_val(verts.as_slice()),
+                    );
+                    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+                    gl.draw_arrays(glow::POINTS, 0, verts.len() as i32);
+                }
+
+                for (midx, (m_mat, m_scl, em)) in active_map_particles.iter().enumerate() {
+                    if !em.enabled {
+                        continue;
+                    }
+                    let mut verts = simulate_emitter_particles(em, t_sec, 10_000 + midx as u32);
+                    if verts.is_empty() {
+                        continue;
+                    }
+                    for v in &mut verts {
+                        let wp = m_mat.transform_point3(Vec3::from(v.pos));
+                        v.pos = wp.to_array();
+                        v.size *= (*m_scl).max(0.05);
+                    }
+
+                    if em.additive {
+                        gl.blend_func(glow::SRC_ALPHA, glow::ONE);
+                    } else {
+                        gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                    }
+
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(self.white_tex));
+                    if let Some(loc) = gl.get_uniform_location(self.particle_program, "u_sprite") {
+                        gl.uniform_1_i32(Some(&loc), 0);
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.particle_program, "u_has_tex") {
+                        gl.uniform_1_i32(Some(&loc), 0);
                     }
 
                     gl.bind_vertex_array(Some(self.part_vao));
@@ -4753,6 +5015,23 @@ fn open_gltf_lenient(path: &Path) -> Result<Gltf, String> {
     Gltf::from_reader_without_validation(reader).map_err(|e| format!("Failed reading GLB/GLTF: {}", e))
 }
 
+fn is_blend_or_layer_material(mat_name: &str) -> bool {
+    let lower = mat_name.to_ascii_lowercase();
+    lower.contains("_blend") || lower.contains("_layer") || lower.contains("_tintable")
+}
+
+/// Source 2 multi-layer/blend/tintable meshes encode blend weight 0 (unpainted Layer 0 default)
+/// as `COLOR_0 = (0, 0, 0, 0)` (or `(0, 0, 0, a)` on blend/layer materials) rather than black
+/// albedo. Normalize those sentinel values to neutral white `[1, 1, 1, 1]`.
+fn normalize_vertex_color0(col: [f32; 4], is_blend_or_layer: bool) -> [f32; 4] {
+    let is_black_rgb = col[0] < 0.01 && col[1] < 0.01 && col[2] < 0.01;
+    if is_black_rgb && (col[3] < 0.01 || is_blend_or_layer) {
+        [1.0, 1.0, 1.0, 1.0]
+    } else {
+        col
+    }
+}
+
 fn merge_animations_from_gltf(scene: &mut GpuScene, path: &Path) -> Result<Option<String>, String> {
     let doc = open_gltf_lenient(path)?;
     let buffers = read_gltf_buffers(&doc, path)?;
@@ -4916,6 +5195,38 @@ impl<'a> AccView<'a> {
                 if self.normalized { [u0 / 255.0, u1 / 255.0] } else { [u0, u1] }
             }
             _ => [0.0, 0.0],
+        }
+    }
+
+    #[inline]
+    fn read_color4(&self, i: usize, elem_comps: usize) -> [f32; 4] {
+        if i >= self.count {
+            return [1.0, 1.0, 1.0, 1.0];
+        }
+        let base = self.offset + i * self.stride;
+        match self.ctype {
+            gltf::accessor::DataType::F32 => [
+                self.f32_at(base),
+                self.f32_at(base + 4),
+                self.f32_at(base + 8),
+                if elem_comps >= 4 { self.f32_at(base + 12) } else { 1.0 },
+            ],
+            gltf::accessor::DataType::U8 => {
+                let d = 255.0_f32;
+                let g = |off: usize| self.data.get(base + off).copied().unwrap_or(255) as f32 / d;
+                [g(0), g(1), g(2), if elem_comps >= 4 { g(3) } else { 1.0 }]
+            }
+            gltf::accessor::DataType::U16 => {
+                let d = 65535.0_f32;
+                let g = |off: usize| {
+                    self.data
+                        .get(base + off..base + off + 2)
+                        .map(|b| u16::from_le_bytes([b[0], b[1]]) as f32 / d)
+                        .unwrap_or(1.0)
+                };
+                [g(0), g(2), g(4), if elem_comps >= 4 { g(6) } else { 1.0 }]
+            }
+            _ => [1.0, 1.0, 1.0, 1.0],
         }
     }
 
@@ -5198,6 +5509,17 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
             let uv_view = prim
                 .get(&gltf::Semantic::TexCoords(0))
                 .and_then(|a| AccView::from_accessor(a, &anim_source, 2));
+            let (col_view, col_comps) = match prim.get(&gltf::Semantic::Colors(0)) {
+                Some(a) => {
+                    let comps = match a.dimensions() {
+                        gltf::accessor::Dimensions::Vec3 => 3,
+                        gltf::accessor::Dimensions::Vec4 => 4,
+                        _ => 4,
+                    };
+                    (AccView::from_accessor(a, &anim_source, comps), comps)
+                }
+                None => (None, 4),
+            };
 
             let reader = prim.reader(|b| anim_source.buffer_slice(b.index()));
             let raw_indices: Vec<u32> = reader
@@ -5235,6 +5557,7 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
                 gltf::material::AlphaMode::Blend => (2, 0.0),
             };
             let tex_name = img_idx.and_then(|i| tex_name_by_idx.get(&i).cloned().flatten());
+            let is_blend_or_layer = is_blend_or_layer_material(&mat_name);
 
             remap.clear();
             if skin_idx.is_some() {
@@ -5395,11 +5718,16 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
                         };
                         let n_arr = if n_w.length_squared() > 1e-6 { n_w.to_array() } else { [0.0, 1.0, 0.0] };
                         let uv_arr = uv_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]);
+                        let col_arr = normalize_vertex_color0(
+                            col_view.as_ref().map(|v| v.read_color4(oi, col_comps)).unwrap_or([1.0, 1.0, 1.0, 1.0]),
+                            is_blend_or_layer,
+                        );
                         let ni = base_v + (batch.verts.len() as u32 - base_v);
                         batch.verts.push(StaticVertex {
                             pos: p_w.to_array(),
                             normal: n_arr,
                             uv: uv_arr,
+                            color: col_arr,
                         });
                         remap.insert(old_i, ni);
                         ni
@@ -5407,7 +5735,7 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
                     batch.indices.push(new_i);
                 }
             } else {
-                // Small static mesh (prop/weapon/small map): compact 32B StaticVertex per part
+                // Small static mesh (prop/weapon/small map): compact StaticVertex per part
                 let mut verts: Vec<StaticVertex> = Vec::with_capacity(raw_indices.len().min(pos_view.count));
                 let mut indices: Vec<u32> = Vec::with_capacity(raw_indices.len());
                 for old_i in raw_indices {
@@ -5424,11 +5752,16 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
                         }
                         let n_arr = nrm_view.as_ref().map(|v| v.read_vec3(oi, [0.0, 1.0, 0.0])).unwrap_or([0.0, 1.0, 0.0]);
                         let uv_arr = uv_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]);
+                        let col_arr = normalize_vertex_color0(
+                            col_view.as_ref().map(|v| v.read_color4(oi, col_comps)).unwrap_or([1.0, 1.0, 1.0, 1.0]),
+                            is_blend_or_layer,
+                        );
                         let ni = verts.len() as u32;
                         verts.push(StaticVertex {
                             pos: p_arr,
                             normal: n_arr,
                             uv: uv_arr,
+                            color: col_arr,
                         });
                         remap.insert(old_i, ni);
                         ni
@@ -5563,9 +5896,9 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
     //    and adaptive VRAM resolution cap for huge multi-hundred-texture city maps.
     let tex_count = raw_tex_jobs.len();
     let (albedo_cap, aux_cap) = if tex_count > 300 {
-        (max_tex_dim.min(384), max_tex_dim.min(192))
+        (max_tex_dim.min(768), max_tex_dim.min(256))
     } else if tex_count > 80 {
-        (max_tex_dim.min(512), max_tex_dim.min(256))
+        (max_tex_dim.min(768), max_tex_dim.min(256))
     } else {
         (max_tex_dim, max_tex_dim.min(512))
     };
@@ -6053,6 +6386,9 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
         }
     }
 
+    let (map_lights, map_particles) =
+        extract_map_lights_and_particles(path, &anim_source.doc, &static_world_mats);
+
     Ok(CpuScene {
         textures: decoded_textures,
         primitives,
@@ -6075,7 +6411,310 @@ fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: bool) -> Resul
         rest_world_rot,
         rest_parent_rot,
         face_cal,
+        map_lights,
+        map_particles,
     })
+}
+
+fn make_map_point_light(name: &str, pos: [f32; 3], color: [f32; 3], intensity: f32, range: f32) -> SceneLight {
+    SceneLight {
+        name: name.to_string(),
+        kind: LightKind::Point,
+        enabled: true,
+        color,
+        intensity,
+        pos,
+        azimuth_deg: 0.0,
+        elevation_deg: 45.0,
+        range,
+    }
+}
+
+fn make_map_emitter(
+    name: &str,
+    pos: [f32; 3],
+    color: [f32; 3],
+    scale: f32,
+    count: u32,
+    speed: f32,
+    gravity: f32,
+    lifetime: f32,
+    spread: f32,
+    additive: bool,
+) -> ParticleEmitter {
+    ParticleEmitter {
+        name: name.to_string(),
+        vpk_path: None,
+        sprite_png: None,
+        enabled: true,
+        pos,
+        color,
+        scale,
+        count,
+        speed,
+        gravity,
+        lifetime,
+        spread,
+        additive,
+        start_frame: 1,
+        end_frame: 100_000,
+    }
+}
+
+/// Curated programmatic lighting & atmospheric particles for the `dl_hideout` Lobby
+/// (matched to the Fortune Teller table, fireplace, ritual candles, and atrium skylight
+/// coordinates in Y-up glTF meters). Pure numeric descriptors with zero Valve assets.
+fn build_hideout_lobby_fx() -> (Vec<SceneLight>, Vec<ParticleEmitter>) {
+    let lights = vec![
+        // Cool blue skylight / moon fill from the atrium glass ceiling
+        SceneLight {
+            name: "Hideout Skylight".to_string(),
+            kind: LightKind::Sun,
+            enabled: true,
+            color: [0.64, 0.80, 0.98],
+            intensity: 0.88,
+            pos: [-155.0, 5.0, 296.0],
+            azimuth_deg: 24.0,
+            elevation_deg: 58.0,
+            range: 40.0,
+        },
+        make_map_point_light("Fortune Crystal Ball", [-154.64, -7.25, 285.15], [0.22, 0.95, 0.58], 1.85, 8.0),
+        make_map_point_light("Fortune Orb Overhead", [-154.62, -4.50, 285.10], [0.22, 0.86, 0.76], 1.25, 12.0),
+        make_map_point_light("Fireplace Fire", [-135.40, -6.40, 285.75], [1.0, 0.55, 0.18], 2.25, 11.5),
+        make_map_point_light("Fireplace Hearth Candles", [-135.60, -5.94, 298.50], [1.0, 0.64, 0.24], 1.35, 8.5),
+        make_map_point_light("Atrium Warm Chandelier", [-154.59, -1.80, 298.59], [0.98, 0.76, 0.48], 1.85, 17.0),
+        make_map_point_light("Atrium Moon Fill", [-154.94, 4.20, 305.00], [0.52, 0.80, 1.0], 1.45, 24.0),
+        make_map_point_light("News Sconce", [-161.29, -6.50, 298.14], [1.0, 0.74, 0.48], 1.35, 11.5),
+        make_map_point_light("Archway Ritual Candle L", [-162.26, -6.10, 279.81], [0.24, 0.95, 0.72], 1.05, 6.5),
+        make_map_point_light("Archway Warm Candle R", [-146.81, -6.10, 279.76], [1.0, 0.68, 0.34], 1.05, 6.5),
+        make_map_point_light("Sofa Warm Lamp", [-141.00, -3.50, 293.00], [0.96, 0.78, 0.56], 1.55, 14.0),
+        make_map_point_light("West Corridor Lantern", [-176.30, -5.30, 291.00], [0.95, 0.72, 0.48], 1.45, 14.0),
+        make_map_point_light("Watch Wing Warm Key", [-142.85, -6.20, 310.99], [0.98, 0.88, 0.76], 1.50, 14.0),
+    ];
+
+    let mut particles = vec![
+        // Fortune Teller Crystal Ball emerald aura + wispy mist
+        make_map_emitter("Fortune Crystal Aura", [-154.66, -7.65, 285.15], [0.22, 0.98, 0.62], 0.22, 34, 0.45, 0.25, 1.4, 0.9, true),
+        make_map_emitter("Fortune Wispy Smoke", [-154.60, -8.70, 284.70], [0.45, 0.82, 0.74], 0.36, 22, 0.35, 0.45, 2.2, 0.55, false),
+        // Fireplace flames & rising embers
+        make_map_emitter("Fireplace Flames", [-135.08, -8.12, 285.76], [1.0, 0.52, 0.14], 0.30, 42, 0.85, 1.35, 1.2, 0.55, true),
+        make_map_emitter("Fireplace Sparks", [-135.15, -7.85, 285.76], [1.0, 0.78, 0.32], 0.10, 28, 1.10, 0.90, 1.6, 0.65, true),
+        // Atrium floating dust motes in skylight shafts
+        make_map_emitter("Atrium Dust Motes", [-155.50, -7.20, 290.00], [0.85, 0.88, 0.96], 0.08, 36, 0.32, 0.08, 3.2, 1.35, true),
+    ];
+
+    // Candle flames around Fortune Teller ritual circle & Lobby sconces
+    let candle_spots: [[f32; 3]; 13] = [
+        [-151.08, -8.08, 285.14],
+        [-152.15, -8.08, 287.66],
+        [-157.23, -8.08, 287.63],
+        [-158.25, -8.08, 285.14],
+        [-157.17, -8.08, 282.61],
+        [-152.16, -8.08, 282.61],
+        [-135.23, -4.22, 283.18],
+        [-135.32, -4.22, 288.22],
+        [-135.56, -6.36, 298.57],
+        [-135.55, -6.36, 303.40],
+        [-143.61, -6.70, 282.40],
+        [-146.82, -6.12, 279.98],
+        [-162.26, -6.12, 279.98],
+    ];
+    for (ci, pos) in candle_spots.iter().enumerate() {
+        particles.push(make_map_emitter(
+            &format!("Candle {}", ci + 1),
+            *pos,
+            [1.0, 0.68, 0.25],
+            0.13,
+            10,
+            0.22,
+            0.55,
+            0.65,
+            0.22,
+            true,
+        ));
+    }
+
+    (lights, particles)
+}
+
+fn extract_map_lights_and_particles(
+    path: &Path,
+    doc: &Gltf,
+    world_mats: &[Mat4],
+) -> (Vec<SceneLight>, Vec<ParticleEmitter>) {
+    let mut lights = Vec::new();
+    let mut particles = Vec::new();
+
+    // 1. Check companion `<stem>.map_fx.json` or `<dir>/map_fx.json` exported by extract_vpk.py.
+    let mut fx_candidates = Vec::new();
+    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+        fx_candidates.push(path.with_file_name(format!("{}.map_fx.json", stem)));
+    }
+    fx_candidates.push(path.with_file_name("map_fx.json"));
+
+    let mut has_companion_lights = false;
+    for fx_path in fx_candidates {
+        if let Ok(txt) = std::fs::read_to_string(&fx_path) {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&txt) {
+                if let Some(arr) = val.get("lights").and_then(|v| v.as_array()) {
+                    for (idx, item) in arr.iter().enumerate() {
+                        let name = item
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Map Light")
+                            .to_string();
+                        let kind = match item.get("kind").and_then(|v| v.as_str()).unwrap_or("point") {
+                            "sun" | "directional" => LightKind::Sun,
+                            _ => LightKind::Point,
+                        };
+                        let arr3 = |key: &str, def: [f32; 3]| -> [f32; 3] {
+                            item.get(key)
+                                .and_then(|v| v.as_array())
+                                .filter(|a| a.len() >= 3)
+                                .map(|a| [
+                                    a[0].as_f64().unwrap_or(def[0] as f64) as f32,
+                                    a[1].as_f64().unwrap_or(def[1] as f64) as f32,
+                                    a[2].as_f64().unwrap_or(def[2] as f64) as f32,
+                                ])
+                                .unwrap_or(def)
+                        };
+                        let pos = arr3("pos", [0.0, 2.0, 0.0]);
+                        let dir = Vec3::from(arr3("dir", [0.4, 0.8, 0.4])).normalize_or_zero();
+                        let color = arr3("color", [1.0, 0.9, 0.78]);
+                        let intensity = item.get("intensity").and_then(|v| v.as_f64()).unwrap_or(1.2) as f32;
+                        let range = item.get("range").and_then(|v| v.as_f64()).unwrap_or(8.0) as f32;
+                        let (azimuth_deg, elevation_deg) = if dir.length_squared() > 1e-6 {
+                            (dir.x.atan2(dir.z).to_degrees(), dir.y.clamp(-1.0, 1.0).asin().to_degrees())
+                        } else {
+                            (35.0, 50.0)
+                        };
+                        lights.push(SceneLight {
+                            name: format!("{} {}", name, idx + 1),
+                            kind,
+                            enabled: true,
+                            color,
+                            intensity: intensity.clamp(0.05, 5.0),
+                            pos,
+                            azimuth_deg,
+                            elevation_deg,
+                            range: range.clamp(1.0, 60.0),
+                        });
+                    }
+                    has_companion_lights = !lights.is_empty();
+                }
+                if let Some(arr) = val.get("particles").and_then(|v| v.as_array()) {
+                    for (idx, item) in arr.iter().enumerate() {
+                        let name = item
+                            .get("name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Map FX")
+                            .to_string();
+                        let arr3 = |key: &str, def: [f32; 3]| -> [f32; 3] {
+                            item.get(key)
+                                .and_then(|v| v.as_array())
+                                .filter(|a| a.len() >= 3)
+                                .map(|a| [
+                                    a[0].as_f64().unwrap_or(def[0] as f64) as f32,
+                                    a[1].as_f64().unwrap_or(def[1] as f64) as f32,
+                                    a[2].as_f64().unwrap_or(def[2] as f64) as f32,
+                                ])
+                                .unwrap_or(def)
+                        };
+                        let pos = arr3("pos", [0.0, 0.0, 0.0]);
+                        let color = arr3("color", [1.0, 0.68, 0.25]);
+                        let scale = item.get("scale").and_then(|v| v.as_f64()).unwrap_or(0.16) as f32;
+                        let count = item.get("count").and_then(|v| v.as_u64()).unwrap_or(18) as u32;
+                        let speed = item.get("speed").and_then(|v| v.as_f64()).unwrap_or(0.45) as f32;
+                        let gravity = item.get("gravity").and_then(|v| v.as_f64()).unwrap_or(0.55) as f32;
+                        let lifetime = item.get("lifetime").and_then(|v| v.as_f64()).unwrap_or(1.4) as f32;
+                        let spread = item.get("spread").and_then(|v| v.as_f64()).unwrap_or(0.45) as f32;
+                        let additive = item.get("additive").and_then(|v| v.as_bool()).unwrap_or(true);
+                        particles.push(make_map_emitter(
+                            &format!("{} {}", name, idx + 1),
+                            pos,
+                            color,
+                            scale,
+                            count,
+                            speed,
+                            gravity,
+                            lifetime,
+                            spread,
+                            additive,
+                        ));
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    // 2. For `dl_hideout` without a companion `.map_fx.json`, supply our curated Lobby lighting & FX.
+    if is_hideout_map(path) && !has_companion_lights {
+        let (hi_lights, hi_parts) = build_hideout_lobby_fx();
+        lights.extend(hi_lights);
+        particles.extend(hi_parts);
+    }
+
+    // 3. Also read any embedded `KHR_lights_punctual` nodes in the glTF when not already populated.
+    if lights.is_empty() {
+        if let Ok(root_val) = serde_json::to_value(doc.as_json()) {
+            let khr_lights = root_val
+                .get("extensions")
+                .and_then(|e| e.get("KHR_lights_punctual"))
+                .and_then(|k| k.get("lights"))
+                .and_then(|l| l.as_array());
+            if let (Some(khr_lights), Some(nodes_arr)) = (khr_lights, root_val.get("nodes").and_then(|v| v.as_array())) {
+                for (node_idx, nval) in nodes_arr.iter().enumerate() {
+                    let Some(l_idx) = nval
+                        .get("extensions")
+                        .and_then(|e| e.get("KHR_lights_punctual"))
+                        .and_then(|k| k.get("light"))
+                        .and_then(|v| v.as_u64())
+                        .map(|v| v as usize)
+                    else {
+                        continue;
+                    };
+                    let Some(ldef) = khr_lights.get(l_idx) else { continue; };
+                    let ltype = ldef.get("type").and_then(|v| v.as_str()).unwrap_or("point");
+                    let col = ldef
+                        .get("color")
+                        .and_then(|v| v.as_array())
+                        .filter(|a| a.len() >= 3)
+                        .map(|a| [
+                            a[0].as_f64().unwrap_or(1.0) as f32,
+                            a[1].as_f64().unwrap_or(1.0) as f32,
+                            a[2].as_f64().unwrap_or(1.0) as f32,
+                        ])
+                        .unwrap_or([1.0, 0.95, 0.88]);
+                    let raw_int = ldef.get("intensity").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32;
+                    let intensity = (raw_int / (raw_int + 80.0) * 1.4).max(0.45);
+                    let range = ldef.get("range").and_then(|v| v.as_f64()).unwrap_or(12.0) as f32;
+                    let wm = world_mats.get(node_idx).copied().unwrap_or(Mat4::IDENTITY);
+                    let pos = wm.transform_point3(Vec3::ZERO).to_array();
+                    let dir = (-wm.transform_vector3(Vec3::Z)).normalize_or_zero();
+                    let kind = if ltype == "directional" {
+                        LightKind::Sun
+                    } else {
+                        LightKind::Point
+                    };
+                    let lname = nval.get("name").and_then(|v| v.as_str()).unwrap_or("glTF Light");
+                    lights.push(SceneLight {
+                        name: lname.to_string(),
+                        kind,
+                        enabled: true,
+                        color: col,
+                        intensity,
+                        pos,
+                        azimuth_deg: dir.x.atan2(dir.z).to_degrees(),
+                        elevation_deg: dir.y.clamp(-1.0, 1.0).asin().to_degrees(),
+                        range: range.clamp(1.0, 80.0),
+                    });
+                }
+            }
+        }
+    }
+
+    (lights, particles)
 }
 
 fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuScene, String> {
@@ -6139,6 +6778,8 @@ fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuScene, Strin
         rest_world_rot: cpu.rest_world_rot,
         rest_parent_rot: cpu.rest_parent_rot,
         face_cal: cpu.face_cal,
+        map_lights: cpu.map_lights,
+        map_particles: cpu.map_particles,
     })
 }
 
@@ -6171,6 +6812,7 @@ unsafe fn upload_primitive(
             gl.vertex_attrib_pointer_f32(3, 4, glow::FLOAT, false, stride, 32);
             gl.enable_vertex_attrib_array(4);
             gl.vertex_attrib_pointer_f32(4, 4, glow::FLOAT, false, stride, 48);
+            gl.vertex_attrib_4_f32(5, 1.0, 1.0, 1.0, 1.0);
         }
         CpuVerts::Static(verts) => {
             let v_bytes = std::slice::from_raw_parts(
@@ -6188,6 +6830,8 @@ unsafe fn upload_primitive(
             // Locations 3 & 4 stay disabled (unused when u_is_skinned == 0)
             gl.vertex_attrib_4_f32(3, 0.0, 0.0, 0.0, 0.0);
             gl.vertex_attrib_4_f32(4, 1.0, 0.0, 0.0, 0.0);
+            gl.enable_vertex_attrib_array(5);
+            gl.vertex_attrib_pointer_f32(5, 4, glow::FLOAT, false, stride, 32);
         }
     }
 
@@ -6303,6 +6947,7 @@ layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec4 a_joints;
 layout(location = 4) in vec4 a_weights;
+layout(location = 5) in vec4 a_color;
 
 uniform mat4 u_vp;
 uniform mat4 u_model;
@@ -6329,6 +6974,7 @@ uniform vec4 u_face_e;         // jaw_shift, mouth_shift, upper_lip_up, lower_li
 out vec3 v_world_pos;
 out vec3 v_normal;
 out vec2 v_uv;
+out vec4 v_color;
 
 mat4 get_joint(int idx) {
     return mat4(
@@ -6637,6 +7283,7 @@ void main() {
     v_world_pos = world_pos.xyz;
     v_normal = normalize(mat3(skin_mat) * local_nrm);
     v_uv = a_uv;
+    v_color = a_color;
     gl_Position = u_vp * world_pos;
 }
 "#;
@@ -6645,6 +7292,7 @@ const MESH_FS: &str = r#"#version 330 core
 in vec3 v_world_pos;
 in vec3 v_normal;
 in vec2 v_uv;
+in vec4 v_color;
 
 uniform sampler2D u_albedo;
 uniform sampler2D u_orm_tex;      // R = Baked AO, G = Roughness, B = Metallic
@@ -6658,8 +7306,8 @@ uniform int u_mode;
 uniform int u_use_custom_lights;
 uniform float u_ambient;
 uniform int u_light_count;
-uniform vec4 u_light_pos_dir[16];
-uniform vec4 u_light_col_int[16];
+uniform vec4 u_light_pos_dir[40];
+uniform vec4 u_light_col_int[40];
 
 // Valve / Deadlock stylized NPR global parameters (u_mode == 4)
 uniform vec4 u_dl_shadow_tint;    // rgb = cool shadow tint, a = ramp_softness
@@ -6694,13 +7342,17 @@ vec3 agx_tonemap(vec3 x) {
 }
 
 void main() {
-    vec4 tex_rgba = texture(u_albedo, v_uv) * u_base_color;
+    vec4 albedo_tex = texture(u_albedo, v_uv);
+    float tex_alpha = albedo_tex.a * u_base_color.a;
     // Alpha mask discard (e.g. Haze headsmoke, hair cards) & alpha blend (glasses, lace, jars)
-    if (u_mat_pbr.z > 0.5 && u_mat_pbr.z < 1.5 && tex_rgba.a < u_mat_pbr.w) {
+    if (u_mat_pbr.z > 0.5 && u_mat_pbr.z < 1.5 && tex_alpha < u_mat_pbr.w) {
         discard;
     }
-    float out_alpha = (u_mat_pbr.z > 1.5) ? tex_rgba.a : 1.0;
-    vec3 albedo = tex_rgba.rgb;
+    float out_alpha = (u_mat_pbr.z > 1.5) ? tex_alpha : 1.0;
+    // glTF 2.0: baseColorTexture is sRGB while baseColorFactor & COLOR_0 are linear
+    vec3 lin_factor = max(u_base_color.rgb * v_color.rgb, vec3(0.0));
+    vec3 srgb_factor = pow(lin_factor, vec3(1.0 / 2.2));
+    vec3 albedo = albedo_tex.rgb * srgb_factor;
 
     if (u_mode == 0) {
         frag_color = vec4(albedo, out_alpha);
@@ -6714,7 +7366,7 @@ void main() {
     // (Half-Lambert^2 + Soft Cel Ramp + Cool/Warm Shadow Tint + Directional Fresnel Rim
     //  + Stylized Specular Cutoff + Baked ORM AO + Emissive + Tinted Outline + AgX)
     if (u_mode == 4) {
-        vec3 lin_albedo = pow(max(albedo, vec3(0.0)), vec3(2.2));
+        vec3 lin_albedo = pow(max(albedo_tex.rgb, vec3(0.0)), vec3(2.2)) * lin_factor;
         vec3 orm = texture(u_orm_tex, v_uv).rgb;
         float ao = mix(1.0, orm.r, 0.85);
         float metallic = clamp(orm.b * u_mat_pbr.y, 0.0, 1.0);
@@ -6742,7 +7394,8 @@ void main() {
 
         if (u_use_custom_lights == 1) {
             bool set_rim = false;
-            for (int i = 0; i < 16; ++i) {
+            diffuse_tint += shadow_col * max(u_ambient * 0.85, 0.22);
+            for (int i = 0; i < 40; ++i) {
                 if (i >= u_light_count) break;
                 vec4 pd = u_light_pos_dir[i];
                 vec4 ci = u_light_col_int[i];
@@ -6764,17 +7417,16 @@ void main() {
                 }
                 float hl = pow(dot(n, ldir) * 0.5 + 0.5, 2.0);
                 float ramp = smoothstep(ramp_lo, ramp_hi, hl);
-                if (i == 0) {
-                    diffuse_tint += mix(shadow_col, lcol, ramp) * atten;
+                if (pd.w <= 0.0) {
+                    diffuse_tint += mix(shadow_col * 0.45, lcol, ramp);
                 } else {
-                    diffuse_tint += lcol * ramp * atten * 0.75;
+                    diffuse_tint += lcol * ramp * atten * 0.72;
                 }
                 vec3 h = normalize(ldir + v);
                 float raw_sp = pow(max(dot(n, h), 0.0), spec_pow);
                 float sp_band = smoothstep(spec_cut, min(spec_cut + 0.22, 1.0), raw_sp);
                 spec_acc += lcol * spec_col * sp_band * spec_energy * ao * ramp * atten;
             }
-            diffuse_tint += shadow_col * u_ambient * 0.85;
         } else {
             vec3 key_dir = normalize(vec3(0.55, 0.80, 0.68));
             vec3 key_col = vec3(1.22, 1.10, 0.94); // Warm illustrated key
@@ -6832,7 +7484,7 @@ void main() {
 
     if (u_use_custom_lights == 1) {
         diff_acc += vec3(u_ambient);
-        for (int i = 0; i < 16; ++i) {
+        for (int i = 0; i < 40; ++i) {
             if (i >= u_light_count) break;
             vec4 pd = u_light_pos_dir[i];
             vec4 ci = u_light_col_int[i];
@@ -6872,7 +7524,10 @@ void main() {
         }
     }
 
-    vec3 col = base * diff_acc + spec_acc;
+    vec3 emissive_std = (u_mode != 2)
+        ? pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.35
+        : vec3(0.0);
+    vec3 col = base * diff_acc + spec_acc + emissive_std;
     if (u_mode == 3) {
         vec3 hemi = mix(vec3(0.05, 0.05, 0.05), vec3(0.14, 0.18, 0.24), n.y * 0.5 + 0.5);
         col += base * hemi;
@@ -7751,5 +8406,67 @@ mod face_calibration_tests {
                 "scl={scl} rot={rot_deg} pos={pos:?}: got {got:?} expected {expected:?}"
             );
         }
+    }
+
+    #[test]
+    fn hideout_lobby_origin_maps_fortune_teller_area_to_zero() {
+        for &(scl, rot_deg) in &[(1.0_f32, 0.0_f32), (0.5, 90.0), (1.5, -35.0)] {
+            let origin = hideout_lobby_env_origin(scl, rot_deg);
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scl),
+                Quat::from_rotation_y(rot_deg.to_radians()),
+                Vec3::from(origin),
+            );
+            let mapped = m.transform_point3(Vec3::from(HIDEOUT_LOBBY_LOCAL));
+            assert!(
+                mapped.length() < 1e-3,
+                "lobby local must land at origin (got {mapped:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn hideout_lobby_fx_provides_lights_and_particles() {
+        let (lights, particles) = build_hideout_lobby_fx();
+        assert!(lights.len() >= 10 && lights.len() <= MAX_SHADER_LIGHTS);
+        assert!(particles.len() >= 10);
+        // Crystal ball light sits near fortune_teller_table [-154.64, -7.25, 285.15]
+        assert!(lights.iter().any(|l| (Vec3::from(l.pos) - Vec3::from(HIDEOUT_LOBBY_LOCAL)).length() < 8.0));
+    }
+
+    #[test]
+    fn acc_view_reads_normalized_u8_color0() {
+        let bytes = [171u8, 154, 128, 255, 255, 0, 128, 0];
+        let view = AccView {
+            data: &bytes,
+            offset: 0,
+            stride: 4,
+            count: 2,
+            ctype: gltf::accessor::DataType::U8,
+            normalized: true,
+        };
+        let c0 = view.read_color4(0, 4);
+        assert!((c0[0] - 171.0 / 255.0).abs() < 1e-4);
+        assert!((c0[1] - 154.0 / 255.0).abs() < 1e-4);
+        assert!((c0[2] - 128.0 / 255.0).abs() < 1e-4);
+        let c1 = view.read_color4(1, 3);
+        assert!((c1[0] - 1.0).abs() < 1e-4);
+        assert!((c1[3] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn normalize_vertex_color0_handles_source2_unpainted_and_blend_zero() {
+        assert!(is_blend_or_layer_material("concrete_indus_01_blend"));
+        assert!(is_blend_or_layer_material("wood_rough_01_layer"));
+        assert!(is_blend_or_layer_material("stone_block_01_tintable"));
+        assert!(!is_blend_or_layer_material("hideout_vertex_color"));
+
+        // Unpainted (0, 0, 0, 0) sentinel must normalize to white regardless of blend flag.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 0.0], false), [1.0, 1.0, 1.0, 1.0]);
+        // Blend/layer/tintable materials use (0, 0, 0, a) as blend weight 0 -> normalize to white.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 1.0], true), [1.0, 1.0, 1.0, 1.0]);
+        // Non-blend materials with intentional dark tint and alpha=1 keep their painted color.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 1.0], false), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(normalize_vertex_color0([0.25, 0.5, 0.75, 1.0], true), [0.25, 0.5, 0.75, 1.0]);
     }
 }

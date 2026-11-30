@@ -400,10 +400,99 @@ def extract_asset(
         print(f"No .glb/.gltf generated in {raw_dir}. Check {log_path}", file=sys.stderr)
         return 1
 
+    if is_map_vpk:
+        export_map_fx_json(cli, input_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+
     emit_progress(1.0, "Done")
     print(f"GLB_OK:{primary_glb}", flush=True)
     print(f"LOG:{log_path}", flush=True)
     return 0
+
+
+def _parse_vec3(raw: str | None) -> list[float] | None:
+    if not raw:
+        return None
+    m = re.search(r"\[\s*([-\d.e+]+)\s*,\s*([-\d.e+]+)\s*,\s*([-\d.e+]+)\s*\]", raw)
+    if not m:
+        return None
+    return [float(m.group(1)), float(m.group(2)), float(m.group(3))]
+
+
+def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) -> None:
+    """Extract numeric light and particle descriptors from a map's default_ents lump."""
+    vents_dir = raw_dir / "_vents_tmp"
+    if vents_dir.exists():
+        shutil.rmtree(vents_dir)
+    vents_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        proc = subprocess.run(
+            [str(cli), "-i", str(map_vpk), "-f", "default_ents.vents_c", "-o", str(vents_dir), "-d"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        if proc.returncode != 0:
+            return
+        vents_files = list(vents_dir.rglob("*.vents"))
+        if not vents_files:
+            return
+        txt = vents_files[0].read_text(encoding="utf-8", errors="replace")
+        lights: list[dict] = []
+        particles: list[dict] = []
+        for blk in re.split(r"^====\d+====\s*$", txt, flags=re.M):
+            blk = blk.strip()
+            if not blk:
+                continue
+            kv: dict[str, str] = {}
+            for line in blk.splitlines():
+                m = re.match(r"^(\S+)\s+(.*)$", line.strip())
+                if m:
+                    kv[m.group(1)] = m.group(2).strip()
+            cls = kv.get("classname", "").strip('"')
+            org = _parse_vec3(kv.get("origin"))
+            if not org:
+                continue
+            pos = [round(org[1] * 0.0254, 3), round(org[2] * 0.0254, 3), round(org[0] * 0.0254, 3)]
+            if cls in ("light_omni2", "light_barn", "light_rect", "light_environment"):
+                col_v = _parse_vec3(kv.get("color")) or [255.0, 235.0, 200.0]
+                col = [round(max(0.0, min(1.0, c / 255.0)), 3) for c in col_v]
+                try:
+                    bright = float((kv.get("brightness") or "0").strip('"'))
+                except ValueError:
+                    bright = 0.0
+                intensity = round(max(0.35, min(2.4, (2.0 ** max(-4.0, min(2.0, bright))) * 0.85)), 3)
+                try:
+                    rng_in = float((kv.get("range") or "256").strip('"'))
+                except ValueError:
+                    rng_in = 256.0
+                rng_m = round(max(2.5, min(36.0, rng_in * 0.0254)), 2)
+                lights.append({
+                    "name": cls,
+                    "kind": "sun" if cls == "light_environment" else "point",
+                    "pos": pos,
+                    "color": col,
+                    "intensity": intensity,
+                    "range": rng_m,
+                })
+            elif cls == "info_particle_system":
+                if kv.get("start_active", "true").lower() == "false":
+                    continue
+                fx = kv.get("effect_name", "").lower()
+                if "candle" in fx:
+                    particles.append({"name": "Candle", "pos": pos, "color": [1.0, 0.68, 0.25], "scale": 0.13, "count": 10, "speed": 0.22, "gravity": 0.55, "lifetime": 0.65, "spread": 0.22, "additive": True})
+                elif "fire" in fx:
+                    particles.append({"name": "Fire", "pos": pos, "color": [1.0, 0.52, 0.14], "scale": 0.28, "count": 36, "speed": 0.85, "gravity": 1.3, "lifetime": 1.2, "spread": 0.55, "additive": True})
+                elif "smoke" in fx:
+                    particles.append({"name": "Smoke", "pos": pos, "color": [0.60, 0.72, 0.74], "scale": 0.34, "count": 20, "speed": 0.35, "gravity": 0.45, "lifetime": 2.0, "spread": 0.55, "additive": False})
+                elif "fortune" in fx or "findingmatch" in fx or "magic" in fx:
+                    particles.append({"name": "Mystic", "pos": pos, "color": [0.22, 0.96, 0.62], "scale": 0.22, "count": 30, "speed": 0.45, "gravity": 0.25, "lifetime": 1.4, "spread": 0.85, "additive": True})
+        if lights or particles:
+            out_json.write_text(json.dumps({"lights": lights[:36], "particles": particles[:48]}, indent=2), encoding="utf-8")
+    finally:
+        if vents_dir.exists():
+            shutil.rmtree(vents_dir, ignore_errors=True)
 
 
 def main() -> int:

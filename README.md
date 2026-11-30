@@ -1,8 +1,9 @@
-# SourceOpenFilm (v0.1.0)
+# SourceOpenFilm (v0.1.1)
 
 Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**, built with **Rust (`eframe`/`egui` + OpenGL)**, **Source2Viewer-CLI**, **Blender**, and **ffmpeg** — with **zero** unofficial Valve SDKs and **zero** modification of your Steam installation.
 
 - **Community & Support:** Join our Discord server **The Cursed Apple** — <https://discord.gg/AxJJRSh23z>
+- **Built-in Auto-Updater & Patch Notes:** Update directly inside the app via **Auto-Update** (`Settings -> Updates`), choosing between **Main Only (`Release`)** or **Beta + Main (`Pre-Release & Release`)**. View full changelogs under **Settings -> Patch Notes** (or click the `v0.1.1` pill).
 
 ---
 
