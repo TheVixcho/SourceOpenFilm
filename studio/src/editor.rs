@@ -610,11 +610,11 @@ impl EditorState {
     }
 
     /// Distinct timeline color for each model channel.
-    /// dl_hideout lobby spawn as a scale-independent NATIVE map coordinate.
-    /// Derived from the in-game lobby spot observed at env scale 0.77 and world
-    /// position (48, 94.2, -313.5): native = world / 0.77. Multiply by the active
-    /// env scale to place the character on the same spot at any scale.
-    pub const LOBBY_NATIVE: [f32; 3] = [62.337_666, 122.337_67, -407.142_86];
+    /// dl_hideout lobby spawn as the NATIVE (env scale 1.0) map coordinate.
+    /// The "Place in Lobby" button multiplies this by the active env scale, so
+    /// at scale 1.0 the character lands exactly here and at other scales it
+    /// tracks the same world spot.
+    pub const LOBBY_NATIVE: [f32; 3] = [210.0, 129.0, -691.7];
 
     pub fn channel_color(idx: usize) -> egui::Color32 {
         // A small, readable palette; wraps around for many channels.
@@ -3463,32 +3463,27 @@ mod channel_tests {
     use std::path::PathBuf;
 
     #[test]
-    fn lobby_preset_lands_on_ingame_spot_at_each_scale() {
-        // At env scale 0.77 the preset must reproduce the in-game world spot the
-        // user gave; at scale 1.0 it must be the native 1:1 coordinate.
+    fn lobby_preset_scales_with_env() {
+        // LOBBY_NATIVE is the env-scale-1.0 spawn. The preset multiplies it by
+        // the active env scale and adds env_pos, tracking the same world spot.
         let native = EditorState::LOBBY_NATIVE;
+        assert_eq!(native, [210.0, 129.0, -691.7]);
 
-        // scale 0.77, pos 0 -> (48, 94.2, -313.5)
+        // scale 1.0, pos 0 -> native itself.
+        let s = 1.0_f32;
+        let p1 = [native[0] * s, native[1] * s, native[2] * s];
+        assert_eq!(p1, [210.0, 129.0, -691.7]);
+
+        // scale 0.77 -> native * 0.77.
         let s = 0.77_f32;
-        let p077 = [native[0] * s, native[1] * s, native[2] * s];
-        assert!((p077[0] - 48.0).abs() < 0.05, "x@0.77 = {}", p077[0]);
-        assert!((p077[1] - 94.2).abs() < 0.05, "y@0.77 = {}", p077[1]);
-        assert!((p077[2] - (-313.5)).abs() < 0.05, "z@0.77 = {}", p077[2]);
+        let p = [native[0] * s, native[1] * s, native[2] * s];
+        assert!((p[0] - 161.7).abs() < 0.1, "x@0.77 = {}", p[0]);
+        assert!((p[2] - (-532.609)).abs() < 0.1, "z@0.77 = {}", p[2]);
 
-        // scale 1.0 -> native coordinate itself (1:1).
-        let p1 = [native[0], native[1], native[2]];
-        assert!((p1[0] - 62.337_666).abs() < 0.01);
-        assert!((p1[2] - (-407.142_86)).abs() < 0.01);
-
-        // env_pos offset is additive.
+        // env_pos is additive.
         let pos = [10.0_f32, -2.0, 5.0];
-        let got = [
-            native[0] * s + pos[0],
-            native[1] * s + pos[1],
-            native[2] * s + pos[2],
-        ];
-        assert!((got[0] - (48.0 + 10.0)).abs() < 0.05);
-        assert!((got[2] - (-313.5 + 5.0)).abs() < 0.05);
+        let got = [native[0] + pos[0], native[1] + pos[1], native[2] + pos[2]];
+        assert_eq!(got, [220.0, 127.0, -686.7]);
     }
 
     #[test]

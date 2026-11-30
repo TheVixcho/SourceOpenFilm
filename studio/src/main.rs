@@ -299,6 +299,8 @@ struct StudioApp {
     animator: AnimatorState,
     saved_custom_anims: Vec<SavedAnimEntry>,
     last_page: WorkspacePage,
+    /// Last time the Editor was autosaved (throttle).
+    last_editor_autosave: std::time::Instant,
     composition: CompositionState,
     export: ExportSettings,
     /// Active frame-capture export job (runs on the GL thread), if any.
@@ -410,6 +412,7 @@ impl StudioApp {
             animator: AnimatorState::default(),
             saved_custom_anims: Vec::new(),
             last_page: WorkspacePage::Viewer,
+            last_editor_autosave: std::time::Instant::now(),
             composition: CompositionState::default(),
             export: ExportSettings::default(),
             export_job: None,
@@ -432,6 +435,11 @@ impl StudioApp {
         let first_glb = app.state.lock().unwrap().local_glbs.first().cloned();
         app.selected_scene = first_scene;
         app.import_source_glb = first_glb;
+        // Restore the last autosaved Editor session so work survives restarts.
+        let autosave = app.autosave_path();
+        if autosave.is_file() {
+            app.load_editor_project_from_path(&autosave);
+        }
         // Start with the Editor completely empty so launching and entering
         // the Editor is instantaneous; the user picks the first model on demand.
         app
@@ -4771,8 +4779,10 @@ impl StudioApp {
     }
 
     /// Save the current Editor scene as a self-contained `.sofedit.json`
-    /// project (no Blender involved). Lives in `scenes/editor_projects/`.
-    fn save_editor_project(&self) {
+    /// Build the current Editor + viewport state into a serializable project
+    /// with all model paths normalized relative to the project root. Shared by
+    /// the explicit "Save Project" dialog and the silent autosave.
+    fn build_editor_project(&self) -> EditorProject {
         let (use_custom_lights, lights, ambient, particles, post_fx, use_post_fx, render_mode, deadlock_style) = {
             let vp = self.viewport_settings.lock().unwrap();
             (
@@ -4787,12 +4797,8 @@ impl StudioApp {
             )
         };
         let root = self.root();
-        // Store the model path relative to the project root when possible.
         let model_glb = self.preview_glb.as_ref().map(|p| {
-            p.strip_prefix(&root)
-                .unwrap_or(p)
-                .display()
-                .to_string()
+            p.strip_prefix(&root).unwrap_or(p).display().to_string()
         });
         let mut project = self.editor.to_project(
             self.render_fps,
@@ -4804,7 +4810,6 @@ impl StudioApp {
             post_fx,
             use_post_fx,
         );
-        // Normalize all saved channel paths relative to project root for portability.
         for ch in &mut project.channels {
             if let Some(ref p_str) = ch.glb {
                 let pb = PathBuf::from(p_str);
@@ -4813,7 +4818,34 @@ impl StudioApp {
         }
         project.render_mode = render_mode;
         project.deadlock_style = deadlock_style;
+        project
+    }
 
+    /// Fixed autosave file so Editor work survives tab/page switches and app
+    /// restarts without the user ever clicking "Save Project".
+    fn autosave_path(&self) -> PathBuf {
+        self.root()
+            .join("scenes/editor_projects")
+            .join("_autosave.sofedit.json")
+    }
+
+    /// Silently persist the Editor to the autosave file. Cheap enough to call on
+    /// edits / page switches; never prompts and never logs on success.
+    fn autosave_editor_project(&self) {
+        let project = self.build_editor_project();
+        let path = self.autosave_path();
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        if let Ok(txt) = serde_json::to_string(&project) {
+            let _ = fs::write(&path, txt);
+        }
+    }
+
+    /// project (no Blender involved). Lives in `scenes/editor_projects/`.
+    fn save_editor_project(&self) {
+        let root = self.root();
+        let project = self.build_editor_project();
         let dir = root.join("scenes/editor_projects");
         let _ = fs::create_dir_all(&dir);
         let default_name = format!("{}_scene.sofedit.json", chrono_like_date());
@@ -4967,6 +4999,11 @@ impl eframe::App for StudioApp {
         // Sync model when switching workspaces so Editor uses its persistent
         // multi-channel GPU pool without ever reloading or colliding with Animator/Composition.
         if self.page != self.last_page {
+            // Autosave Editor work whenever we leave the Editor page so nothing
+            // is lost switching to Viewer/Animator/Composition or on restart.
+            if self.last_page == WorkspacePage::Editor {
+                self.autosave_editor_project();
+            }
             match self.page {
                 WorkspacePage::Animator => {
                     self.viewport_settings.lock().unwrap().use_editor_channels = false;
@@ -5072,6 +5109,12 @@ impl eframe::App for StudioApp {
             }
             drop(vp);
             self.sync_editor_channel_pool();
+            // Throttled autosave so a crash or window close never loses recent
+            // Editor work (clips, bones, channels, transforms, env, camera).
+            if self.last_editor_autosave.elapsed().as_secs() >= 5 {
+                self.autosave_editor_project();
+                self.last_editor_autosave = std::time::Instant::now();
+            }
         } else if self.export_job.is_some() {
             // An Export capture is driving the viewport state per frame via
             // `process_export_job`; don't overwrite bone overrides / camera here.
