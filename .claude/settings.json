@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./vpk_mirror/**)",
+      "Read(./studio/target/**)",
+      "Edit(./vpk_mirror/**)",
+      "Write(./vpk_mirror/**)"
+    ]
+  }
+}
