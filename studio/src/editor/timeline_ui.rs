@@ -1,6 +1,7 @@
 //! Editor bottom multi-track timeline (per-channel clips, selectable/draggable Bone,
 //! Camera, and Light keyframes, particle bars) and live Animation Browser.
 
+use super::effects::{FxClip, FxDrag, FxDragMode, FxKind, FxSel, FxTarget};
 use super::*;
 
 pub(super) fn draw_bottom_tab_switcher(
@@ -381,11 +382,17 @@ pub fn draw_editor_timeline(
             if split_pressed {
                 ed.split_clip_at_playhead();
             }
+            // K = keyframe the active model's position/rotation/scale at the playhead.
+            if ui.input(|i| !i.modifiers.command && i.key_pressed(egui::Key::K)) {
+                ed.key_active_transform();
+            }
             let del_pressed = ui.input(|i| {
                 i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace)
             });
             if del_pressed {
-                if ed.selected_key.is_some() {
+                if ed.selected_fx.is_some() {
+                    ed.delete_selected_fx();
+                } else if ed.selected_key.is_some() {
                     ed.delete_selected_key();
                 } else if let Some(sel) = ed.selected_clip_idx {
                     ed.delete_clip(sel);
@@ -571,8 +578,12 @@ pub fn draw_editor_timeline(
             (29.0_f32 - (n_ch - 3) as f32 * 2.0).max(18.0)
         };
         let gap = 5.0_f32;
-        // Height grows with the channel count (channel rows + camera + particles).
-        let desired_h = ruler_h + 4.0 + (n_ch as f32 + 2.0) * (track_h + gap) + 2.0;
+        // Every model (and the environment) gets a clip row + a thin FX lane.
+        let fx_h = 15.0_f32;
+        let gap2 = 2.0_f32;
+        let lane_h = track_h + gap2 + fx_h + gap;
+        // Height grows with the channel count (model lanes + environment + camera + particles).
+        let desired_h = ruler_h + 4.0 + (n_ch as f32 + 1.0) * lane_h + 2.0 * (track_h + gap) + 2.0;
         let avail_w = ui.available_width().max(320.0);
         let (rect, response) = ui.allocate_exact_size(Vec2::new(avail_w, desired_h), Sense::click_and_drag());
 
@@ -583,11 +594,14 @@ pub fn draw_editor_timeline(
         );
         let row_top = rect.top() + ruler_h + 4.0;
         // Y of channel `ci`'s clip row.
-        let channel_row_y = |ci: usize| -> f32 { row_top + ci as f32 * (track_h + gap) };
+        let channel_row_y = |ci: usize| -> f32 { row_top + ci as f32 * lane_h };
+        let fx_row_y = |ci: usize| -> f32 { channel_row_y(ci) + track_h + gap2 };
         // The active channel's editable clip row (hit-testing/drag anchor).
         let track1_y = channel_row_y(ed.active_channel.min(n_ch - 1));
-        // Shared tracks sit below all channel rows.
-        let camera_y = row_top + n_ch as f32 * (track_h + gap);
+        // Environment lane, then the shared tracks, sit below all channel lanes.
+        let env_y = row_top + n_ch as f32 * lane_h;
+        let env_fx_y = env_y + track_h + gap2;
+        let camera_y = env_y + lane_h;
         let particle_y = camera_y + track_h + gap;
 
         let total_f = ed.total_frames.max(30) as f32;
@@ -620,6 +634,96 @@ pub fn draw_editor_timeline(
         };
         let clip_rects = build_clip_rects(&ed.clips);
 
+        // Effect clips on every FX lane (models + environment).
+        let fx_lanes: Vec<(FxTarget, f32)> = ed
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(ci, c)| (FxTarget::Channel(c.id), fx_row_y(ci)))
+            .chain(std::iter::once((FxTarget::Environment, env_fx_y)))
+            .collect();
+        let build_fx_rects = |ed_ref: &EditorState| -> Vec<(FxSel, Rect)> {
+            let mut out = Vec::new();
+            for &(target, y) in &fx_lanes {
+                for c in ed_ref.fx_clips(target) {
+                    let x0 = frame_to_x(c.start_frame as f32);
+                    let x1 = frame_to_x(c.end_frame as f32).max(x0 + 8.0);
+                    out.push((
+                        FxSel { target, clip_id: c.id },
+                        Rect::from_min_max(Pos2::new(x0, y + 1.0), Pos2::new(x1, y + fx_h - 1.0)),
+                    ));
+                }
+            }
+            out
+        };
+        let fx_rects = build_fx_rects(ed);
+        let fx_hit = |pos: Pos2| -> Option<(FxSel, Rect)> {
+            fx_rects.iter().rev().find(|(_, r)| r.expand(1.5).contains(pos)).copied()
+        };
+
+        // Effect clip drag: grab body to move, edges to trim (takes priority over other tracks).
+        let mut fx_consumed = false;
+        if response.drag_started_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+            let press = ui
+                .input(|i| i.pointer.press_origin())
+                .or_else(|| response.interact_pointer_pos());
+            if let Some((sel, r)) = press.and_then(&fx_hit) {
+                let pos = press.unwrap_or_default();
+                let mode = if r.width() >= 16.0 && pos.x <= r.left() + 5.0 {
+                    FxDragMode::TrimLeft
+                } else if r.width() >= 16.0 && pos.x >= r.right() - 5.0 {
+                    FxDragMode::TrimRight
+                } else {
+                    FxDragMode::Move
+                };
+                if let Some(c) = ed.fx_clips(sel.target).iter().find(|c| c.id == sel.clip_id) {
+                    ed.fx_drag = Some(FxDrag {
+                        sel,
+                        mode,
+                        orig_start: c.start_frame,
+                        orig_end: c.end_frame,
+                        press_x: pos.x,
+                    });
+                }
+                ed.selected_fx = Some(sel);
+                ed.fx_target_env = sel.target == FxTarget::Environment;
+                ed.selected_clip_idx = None;
+                ed.selected_key = None;
+                fx_consumed = true;
+            }
+        }
+        if let Some(d) = ed.fx_drag {
+            if response.dragged_by(egui::PointerButton::Primary) {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    let delta = ((pos.x - d.press_x) / px_per_frame).round() as i32;
+                    let max_total = ed.total_frames;
+                    let mut grow_to = 0;
+                    if let Some(list) = ed.fx_clips_mut(d.sel.target) {
+                        if let Some(c) = list.iter_mut().find(|c| c.id == d.sel.clip_id) {
+                            match d.mode {
+                                FxDragMode::Move => {
+                                    let new_start = (d.orig_start + delta).max(1);
+                                    c.shift(new_start - c.start_frame);
+                                }
+                                FxDragMode::TrimLeft => {
+                                    c.start_frame = (d.orig_start + delta).clamp(1, c.end_frame - 1);
+                                }
+                                FxDragMode::TrimRight => {
+                                    c.end_frame = (d.orig_end + delta).clamp(c.start_frame + 1, 5000);
+                                }
+                            }
+                            grow_to = c.end_frame + 10;
+                        }
+                    }
+                    ed.total_frames = max_total.max(grow_to);
+                }
+            }
+            if response.drag_stopped() || !ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary)) {
+                ed.fx_drag = None;
+            }
+        }
+        let fx_dragging = fx_consumed || ed.fx_drag.is_some();
+
         // Snap a candidate frame to frame 1, playhead, or neighboring clip boundaries (unless Alt is held).
         let alt_held = ui.input(|i| i.modifiers.alt);
         let snap_thresh_f = (6.0 / px_per_frame).round().max(1.0) as i32;
@@ -650,9 +754,19 @@ pub fn draw_editor_timeline(
 
         // Hit-test keyframe diamonds/dots on active channel row, camera row, and light sub-row.
         let active_bone_frames = ed.channel_bone_frames(ed.active_channel.min(n_ch - 1));
+        let active_xform_frames = ed.channel_transform_frames(ed.active_channel.min(n_ch - 1));
         let hit_test_key = |ed_ref: &EditorState, pos: Pos2| -> Option<SelectedEditorKey> {
             if pos.x < track_rect.left() - 6.0 {
                 return None;
+            }
+            // Transform (movement) keys sit along the bottom edge of the active row.
+            if (pos.y - (track1_y + track_h - 5.0)).abs() <= 7.0 {
+                if let Some(&f) = active_xform_frames
+                    .iter()
+                    .find(|&&f| (frame_to_x(f as f32) - pos.x).abs() <= 7.5)
+                {
+                    return Some(SelectedEditorKey::Transform(f));
+                }
             }
             if (pos.y - (track1_y + 5.0)).abs() <= 7.0 {
                 if let Some(&f) = active_bone_frames
@@ -684,7 +798,7 @@ pub fn draw_editor_timeline(
         };
 
         // Begin drag: detect keyframe, clip left-trim, right-trim, move-body, or playhead scrub.
-        if response.drag_started_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+        if !fx_dragging && response.drag_started_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
             let press = ui
                 .input(|i| i.pointer.press_origin())
                 .or_else(|| response.interact_pointer_pos());
@@ -736,7 +850,7 @@ pub fn draw_editor_timeline(
         }
 
         // Update active drag.
-        if response.dragged_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+        if !fx_dragging && response.dragged_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
             if let Some(pos) = response.interact_pointer_pos() {
                 let playhead = ed.current_frame.round() as i32;
                 match ed.timeline_drag {
@@ -821,8 +935,47 @@ pub fn draw_editor_timeline(
             ed.timeline_drag = TimelineDrag::None;
         }
 
-        // Single click: select clip if hit AND place playhead so user can press S / Split right there.
+        // Clicks on effect clips / the environment lane select them for the Effects panel.
+        let mut fx_click = false;
         if response.clicked_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+            if let Some(pos) = response.interact_pointer_pos() {
+                if let Some((sel, _)) = fx_hit(pos) {
+                    ed.selected_fx = Some(sel);
+                    ed.selected_clip_idx = None;
+                    ed.selected_key = None;
+                    ed.fx_target_env = sel.target == FxTarget::Environment;
+                    if let FxTarget::Channel(id) = sel.target {
+                        if let Some(ci) = ed.channels.iter().position(|c| c.id == id) {
+                            if ci != ed.active_channel {
+                                action = EditorAction::SwitchChannel(ci);
+                            }
+                        }
+                    }
+                    if pos.x >= track_rect.left() {
+                        ed.current_frame = x_to_frame(pos.x).round();
+                        ed.playing = false;
+                    }
+                    fx_click = true;
+                } else if pos.y >= env_y && pos.y <= env_fx_y + fx_h {
+                    ed.fx_target_env = true;
+                    ed.selected_fx = None;
+                    if pos.x < track_rect.left() || pos.y < env_y + track_h {
+                        ed.sub_tab = EditorSubTab::Environment;
+                    }
+                    if pos.x >= track_rect.left() {
+                        ed.current_frame = x_to_frame(pos.x).round();
+                        ed.playing = false;
+                    }
+                    fx_click = true;
+                } else if pos.y >= row_top && pos.y < env_y {
+                    ed.fx_target_env = false;
+                    ed.selected_fx = None;
+                }
+            }
+        }
+
+        // Single click: select clip if hit AND place playhead so user can press S / Split right there.
+        if !fx_click && response.clicked_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
             if let Some(pos) = response.interact_pointer_pos() {
                 // Clicking an INACTIVE channel's row switches to that channel so
                 // its clips become editable (multi-model workflow).
@@ -833,7 +986,7 @@ pub fn draw_editor_timeline(
                             continue;
                         }
                         let ry = channel_row_y(ci);
-                        if pos.y >= ry && pos.y <= ry + track_h {
+                        if pos.y >= ry && pos.y <= ry + lane_h - gap {
                             action = EditorAction::SwitchChannel(ci);
                             switched = true;
                             break;
@@ -845,7 +998,8 @@ pub fn draw_editor_timeline(
                         let kf = match k {
                             SelectedEditorKey::Bone(f)
                             | SelectedEditorKey::Camera(f)
-                            | SelectedEditorKey::Light(f) => f,
+                            | SelectedEditorKey::Light(f)
+                            | SelectedEditorKey::Transform(f) => f,
                         };
                         ed.selected_key = Some(k);
                         ed.selected_clip_idx = None;
@@ -881,7 +1035,43 @@ pub fn draw_editor_timeline(
                 }
             }
         }
+        if response.secondary_clicked() {
+            if let Some((sel, _)) = response.interact_pointer_pos().and_then(&fx_hit) {
+                ed.selected_fx = Some(sel);
+                ed.fx_target_env = sel.target == FxTarget::Environment;
+            }
+        }
         response.context_menu(|ui| {
+            if ui.button(i18n.t("ed_xform_key_btn")).clicked() {
+                ed.key_active_transform();
+                ui.close_menu();
+            }
+            if let Some(target) = ed.current_fx_target() {
+                ui.menu_button(i18n.t("mfx_add_menu"), |ui| {
+                    for k in FxKind::ALL {
+                        if ui.button(i18n.t(k.i18n_key())).clicked() {
+                            ed.add_fx_clip(target, k, fps);
+                            ed.sub_tab = EditorSubTab::Effects;
+                            ui.close_menu();
+                        }
+                    }
+                });
+            }
+            if ed.selected_fx.is_some() {
+                let f_now = ed.current_frame.round() as i32;
+                if ui.button(i18n.t("mfx_key_here")).clicked() {
+                    if let Some(c) = ed.selected_fx_clip_mut() {
+                        let v = c.value_at(f_now as f32);
+                        c.keys.insert(f_now, v);
+                    }
+                    ui.close_menu();
+                }
+                if ui.button(i18n.t("mfx_delete")).clicked() {
+                    ed.delete_selected_fx();
+                    ui.close_menu();
+                }
+                ui.separator();
+            }
             let f_int = ed.current_frame.round() as i32;
             let can_split = ed.splittable_clip_at(f_int).is_some();
             if ui
@@ -923,8 +1113,19 @@ pub fn draw_editor_timeline(
             TimelineDrag::MoveClip { .. } | TimelineDrag::MoveKey(_) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             }
+            _ if ed.fx_drag.is_some() => {
+                let resize = ed.fx_drag.map(|d| d.mode != FxDragMode::Move).unwrap_or(false);
+                ui.ctx().set_cursor_icon(if resize { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grabbing });
+            }
             _ => {
-                if let Some(hp) = response.hover_pos() {
+                if let Some((_, r)) = response.hover_pos().and_then(&fx_hit) {
+                    let hp = response.hover_pos().unwrap_or_default();
+                    if r.width() >= 16.0 && (hp.x <= r.left() + 5.0 || hp.x >= r.right() - 5.0) {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    } else {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                } else if let Some(hp) = response.hover_pos() {
                     if hit_test_key(ed, hp).is_some() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                     } else {
@@ -1109,6 +1310,129 @@ pub fn draw_editor_timeline(
                     painter.circle_filled(Pos2::new(x, key_y), 2.5, color.linear_multiply(0.75));
                 }
             }
+
+            // Transform (movement) keys for THIS channel along the row's bottom edge.
+            let xkey_y = y + track_h - 5.0;
+            let xform_frames = ed.channel_transform_frames(ci);
+            if xform_frames.len() >= 2 {
+                let x0 = frame_to_x(*xform_frames.first().unwrap_or(&1) as f32);
+                let x1 = frame_to_x(*xform_frames.last().unwrap_or(&1) as f32);
+                painter.line_segment(
+                    [Pos2::new(x0, xkey_y), Pos2::new(x1, xkey_y)],
+                    Stroke::new(1.0_f32, Color32::from_rgb(90, 200, 230).linear_multiply(if is_active { 0.7 } else { 0.35 })),
+                );
+            }
+            for f in xform_frames {
+                let x = frame_to_x(f as f32);
+                let sq = Rect::from_center_size(Pos2::new(x, xkey_y), Vec2::splat(if is_active { 7.0 } else { 5.0 }));
+                let is_sel_k = is_active && ed.selected_key == Some(SelectedEditorKey::Transform(f));
+                let fill = if is_sel_k {
+                    Color32::WHITE
+                } else if is_active {
+                    Color32::from_rgb(90, 200, 230)
+                } else {
+                    Color32::from_rgb(90, 200, 230).linear_multiply(0.6)
+                };
+                painter.rect_filled(sq, Rounding::same(1.0), fill);
+                if is_active {
+                    painter.rect_stroke(sq, Rounding::same(1.0), Stroke::new(1.0_f32, Color32::BLACK));
+                }
+                if is_sel_k {
+                    painter.circle_stroke(Pos2::new(x, xkey_y), 7.5, Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
+                }
+            }
+
+            // FX lane for this model.
+            if let Some(ch) = ed.channels.get(ci) {
+                draw_fx_lane(
+                    ui,
+                    &painter,
+                    rect,
+                    track_rect,
+                    fx_row_y(ci),
+                    fx_h,
+                    color,
+                    &ch.fx_clips,
+                    FxTarget::Channel(ch.id),
+                    ed.selected_fx,
+                    !ed.fx_target_env && is_active,
+                    &frame_to_x,
+                    i18n,
+                );
+            }
+        }
+
+        // ── Environment lane: the 3D map / image background + its FX lane ──
+        {
+            let env_col = Color32::from_rgb(64, 150, 160);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(rect.left() + 6.0, env_y + track_h * 0.5 - 5.0),
+                    Pos2::new(rect.left() + 14.0, env_y + track_h * 0.5 + 5.0),
+                ),
+                Rounding::same(2.0),
+                env_col,
+            );
+            painter.text(
+                Pos2::new(rect.left() + 20.0, env_y + track_h * 0.5),
+                egui::Align2::LEFT_CENTER,
+                i18n.t("ed_track_environment"),
+                egui::FontId::proportional(11.0),
+                if ed.fx_target_env { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() },
+            );
+            let row = Rect::from_min_max(Pos2::new(track_rect.left(), env_y), Pos2::new(track_rect.right(), env_y + track_h));
+            painter.rect_filled(row, Rounding::same(4.0), Color32::from_rgb(22, 27, 31));
+            let bg_name = ed
+                .bg_path
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .map(|s| s.trim_end_matches(".gltf").to_string());
+            let label = match (ed.bg_kind, bg_name) {
+                (BackgroundKind::Env3D, Some(n)) => Some(format!("{} · {}", i18n.t("ed_env_map"), n)),
+                (BackgroundKind::Image, Some(n)) => Some(format!("{} · {}", i18n.t("ed_env_image"), n)),
+                _ => None,
+            };
+            match label {
+                Some(text) => {
+                    let bar = row.shrink2(Vec2::new(0.0, 2.0));
+                    painter.rect_filled(bar, Rounding::same(4.0), env_col.linear_multiply(if ed.fx_target_env { 0.85 } else { 0.6 }));
+                    if ed.fx_target_env {
+                        painter.rect_stroke(bar, Rounding::same(4.0), Stroke::new(1.0_f32, Color32::WHITE.linear_multiply(0.8)));
+                    }
+                    painter.text(
+                        Pos2::new(bar.left() + 7.0, bar.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        egui::FontId::proportional(11.0),
+                        Color32::WHITE,
+                    );
+                }
+                None => {
+                    painter.text(
+                        Pos2::new(row.left() + 7.0, row.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        i18n.t("ed_env_none"),
+                        egui::FontId::proportional(10.5),
+                        theme::TEXT_MUTED(),
+                    );
+                }
+            }
+            draw_fx_lane(
+                ui,
+                &painter,
+                rect,
+                track_rect,
+                env_fx_y,
+                fx_h,
+                env_col,
+                &ed.env_fx_clips,
+                FxTarget::Environment,
+                ed.selected_fx,
+                ed.fx_target_env,
+                &frame_to_x,
+                i18n,
+            );
         }
 
         // ── Shared Camera + Particle tracks below the channel rows ──
@@ -1204,3 +1528,74 @@ pub(super) fn draw_diamond(painter: &egui::Painter, x: f32, cy: f32, color: Colo
         Stroke::new(1.0_f32, Color32::WHITE),
     ));
 }
+
+/// Draw one FX lane (label + background + effect clips with their keys).
+#[allow(clippy::too_many_arguments)]
+fn draw_fx_lane(
+    ui: &egui::Ui,
+    painter: &egui::Painter,
+    rect: Rect,
+    track_rect: Rect,
+    y: f32,
+    h: f32,
+    owner_col: Color32,
+    clips: &[FxClip],
+    target: FxTarget,
+    selected: Option<FxSel>,
+    lane_active: bool,
+    frame_to_x: &dyn Fn(f32) -> f32,
+    i18n: &I18n,
+) {
+    painter.text(
+        Pos2::new(rect.left() + 20.0, y + h * 0.5),
+        egui::Align2::LEFT_CENTER,
+        "FX",
+        egui::FontId::monospace(9.5),
+        if lane_active { owner_col } else { theme::TEXT_MUTED() },
+    );
+    let lane = Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + h));
+    painter.rect_filled(lane, Rounding::same(3.0), Color32::from_rgb(19, 21, 28));
+    if lane_active {
+        painter.rect_stroke(lane, Rounding::same(3.0), Stroke::new(1.0_f32, owner_col.linear_multiply(0.45)));
+    }
+    for c in clips {
+        let x0 = frame_to_x(c.start_frame as f32);
+        let x1 = frame_to_x(c.end_frame as f32).max(x0 + 8.0);
+        let r = Rect::from_min_max(Pos2::new(x0, y + 1.0), Pos2::new(x1, y + h - 1.0));
+        let [cr, cg, cb] = c.kind.color();
+        let mut fill = Color32::from_rgb(cr, cg, cb);
+        if !c.enabled {
+            fill = fill.linear_multiply(0.3);
+        }
+        let is_sel = selected == Some(FxSel { target, clip_id: c.id });
+        painter.rect_filled(r, Rounding::same(3.0), fill.linear_multiply(0.85));
+        painter.rect_stroke(
+            r,
+            Rounding::same(3.0),
+            Stroke::new(
+                if is_sel { 1.5_f32 } else { 1.0 },
+                if is_sel { theme::ACCENT_AMBER() } else { Color32::WHITE.linear_multiply(0.3) },
+            ),
+        );
+        let label = if c.keys.is_empty() {
+            format!("{} {:+.2}", i18n.t(c.kind.i18n_key()), c.value)
+        } else {
+            format!("{} ◆{}", i18n.t(c.kind.i18n_key()), c.keys.len())
+        };
+        ui.painter_at(r.shrink2(Vec2::new(3.0, 0.0))).text(
+            Pos2::new(r.left() + 5.0, r.center().y),
+            egui::Align2::LEFT_CENTER,
+            label,
+            egui::FontId::proportional(9.5),
+            Color32::BLACK,
+        );
+        for &kf in c.keys.keys() {
+            let kx = frame_to_x(kf as f32);
+            if kx >= r.left() - 1.0 && kx <= r.right() + 1.0 {
+                painter.circle_filled(Pos2::new(kx, r.center().y), 2.6, Color32::WHITE);
+                painter.circle_stroke(Pos2::new(kx, r.center().y), 2.6, Stroke::new(1.0_f32, Color32::BLACK));
+            }
+        }
+    }
+}
+

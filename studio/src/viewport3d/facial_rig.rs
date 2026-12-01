@@ -173,6 +173,8 @@ pub enum FacePrimRole {
     Skin = 1,
     Eyeball = 2,
     BrowsLashes = 3,
+    /// Teeth / tongue / gums / inner mouth: only follows the jaw hinge.
+    MouthInner = 4,
 }
 
 /// Optional fine-tuning offset applied on top of automatic 3D landmark detection
@@ -447,5 +449,7 @@ pub struct ProjectedBone {
     pub norm_x: f32,
     pub norm_y: f32,
     pub depth: f32,
+    /// Bone world rotation (x, y, z, w) — used for screen-space bone posing.
+    pub world_rot: [f32; 4],
 }
 

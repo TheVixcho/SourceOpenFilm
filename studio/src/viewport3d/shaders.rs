@@ -178,13 +178,45 @@ vec3 compute_face_deform(vec3 pos, int role) {
     float nose_y = u_face_brow_nose.y;
     float front_z = u_face_brow_nose.w;
 
+    // Jaw hinge, computed OUTSIDE the front-of-face mask so the whole lower jaw
+    // follows: lips and chin, but also lower teeth, tongue and the inner mouth
+    // cavity modeled behind the lips (they sit deeper than the face skin).
+    vec3 jaw_disp = vec3(0.0);
+    {
+        float mo = u_face_a.z;
+        float js = u_face_e.x;
+        if ((mo > 0.001 || abs(js) > 0.001) && role != 3) {
+            vec3 jaw_piv = vec3(0.0, eye_y - 0.028 * sc, mouth_z - 0.085 * sc);
+            float below_lip = smoothstep(mouth_y + 0.003 * sc, mouth_y - 0.012 * sc, rel.y);
+            float jaw_x = smoothstep(0.095 * sc, 0.048 * sc, abs(rel.x));
+            // Depth: from well inside the mouth cavity (behind the lips) to the front.
+            float in_front = smoothstep(mouth_z - 0.160 * sc, mouth_z - 0.110 * sc, rel.z);
+            float above_neck = smoothstep(chin_y - 0.045 * sc, chin_y - 0.008 * sc, rel.y);
+            float w_jaw = below_lip * jaw_x * in_front * above_neck * smoothstep(0.30, 0.78, head_w);
+            if (w_jaw > 0.0005) {
+                vec3 v = rel - jaw_piv;
+                if (mo > 0.001) {
+                    float ang = mo * 0.36; // ~20.6 deg natural jaw opening arc
+                    float ca = cos(ang), sa = sin(ang);
+                    vec3 v_rot = vec3(v.x, v.y * ca - v.z * sa, v.y * sa + v.z * ca);
+                    jaw_disp += (v_rot - v) * w_jaw;
+                }
+                jaw_disp.x += js * 0.011 * sc * w_jaw;
+            }
+        }
+    }
+    // Teeth / tongue / gums: rigid jaw motion only (never the skin sculpting).
+    if (role == 4) {
+        return jaw_disp;
+    }
+
     float face_mask = smoothstep(0.30, 0.78, head_w)
         * smoothstep(front_z * 0.45, front_z, rel.z)
         * smoothstep(brow_y + 0.068 * sc, brow_y + 0.022 * sc, rel.y)
         * smoothstep(chin_y - 0.032 * sc, chin_y + 0.006 * sc, rel.y)
         * smoothstep(0.118 * sc, 0.078 * sc, abs(rel.x));
     if (face_mask < 0.001) {
-        return vec3(0.0);
+        return role == 1 ? jaw_disp : vec3(0.0);
     }
 
     // Smooth blend across X=0 so asymmetric L/R poses never create a vertical crease down the nose/lip center.
@@ -222,25 +254,14 @@ vec3 compute_face_deform(vec3 pos, int role) {
     vec3 d = eval_brow_eyelid_disp(rel, sc, side_blend);
 
     // 1. Anatomical TMJ Jaw Hinge (rotates lower jaw cleanly around pivot behind the ear/cheek)
-    if (mouth_open > 0.001 || abs(jaw_shift) > 0.001) {
-        float below_lip = smoothstep(mouth_y + 0.003 * sc, mouth_y - 0.012 * sc, rel.y);
-        float jaw_x = smoothstep(0.095 * sc, 0.048 * sc, abs(rel.x));
-        float w_jaw = below_lip * jaw_x;
-        if (mouth_open > 0.001) {
-            vec3 jaw_piv = vec3(0.0, eye_y - 0.028 * sc, mouth_z - 0.085 * sc);
-            float ang = mouth_open * 0.34; // ~19.5 deg natural jaw opening arc
-            float ca = cos(ang), sa = sin(ang);
-            vec3 v = rel - jaw_piv;
-            vec3 v_rot = vec3(v.x, v.y * ca - v.z * sa, v.y * sa + v.z * ca);
-            d += (v_rot - v) * w_jaw;
+    if (mouth_open > 0.001) {
+        {
+            // (The jaw rotation itself is `jaw_disp`, applied outside the face mask.)
             // Subtle cheek thinning for volume conservation + tiny upper-lip clearance
             d.x -= sx * mouth_open * 0.0035 * sc * g2(xy, vec2(sx * (mouth_hw + 0.015 * sc), mouth_y + 0.010 * sc), vec2(0.025 * sc, 0.026 * sc));
             float w_ulip = g2(xy, vec2(0.0, mouth_y + 0.010 * sc), vec2(mouth_hw * 0.85, 0.011 * sc))
                 * smoothstep(mouth_y - 0.002 * sc, mouth_y + 0.005 * sc, rel.y) * nose_prot;
             d.y += mouth_open * 0.0035 * sc * w_ulip;
-        }
-        if (abs(jaw_shift) > 0.001) {
-            d.x += jaw_shift * 0.011 * sc * w_jaw;
         }
     }
 
@@ -302,7 +323,7 @@ vec3 compute_face_deform(vec3 pos, int role) {
         d.y += gaze_y * 0.0052 * sc * w_eye;
     }
 
-    return d * face_mask;
+    return d * face_mask + jaw_disp;
 }
 
 void main() {
@@ -380,6 +401,11 @@ uniform vec3 u_cam_pos;
 uniform int u_mode;
 uniform mat4 u_shadow_vp;
 uniform int u_shadow_active;
+// Key local light shadow (perspective map from one point light, e.g. a lamp in the
+// hideout lobby). u_key_shadow_light = light index + 1 (0 = none).
+uniform sampler2D u_key_shadow_map;
+uniform mat4 u_key_shadow_vp;
+uniform int u_key_shadow_light;
 
 uniform int u_use_custom_lights;
 uniform float u_ambient;
@@ -493,6 +519,25 @@ float world_overlay_detail(vec3 pos) {
     return mix(0.84, 1.14, macro * 0.50 + fine * 0.32 + micro * 0.18);
 }
 
+float sample_key_shadow(vec3 pos, vec3 n, vec3 ldir) {
+    vec4 lp = u_key_shadow_vp * vec4(pos, 1.0);
+    if (lp.w <= 0.0001) return 1.0;
+    vec3 proj = (lp.xyz / lp.w) * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
+        return 1.0;
+    }
+    float bias = max(0.0012 * (1.0 - max(dot(n, ldir), 0.0)), 0.00025);
+    float vis = 0.0;
+    vec2 texel = vec2(1.0 / 1536.0);
+    for (int ox = -1; ox <= 1; ++ox) {
+        for (int oy = -1; oy <= 1; ++oy) {
+            float d = texture(u_key_shadow_map, proj.xy + vec2(ox, oy) * texel * 1.5).r;
+            vis += (proj.z - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return mix(0.18, 1.0, vis / 9.0);
+}
+
 float sample_shadow(vec3 pos, vec3 n, vec3 ldir) {
     if (u_shadow_active == 0) return 1.0;
     vec4 lp = u_shadow_vp * vec4(pos, 1.0);
@@ -512,7 +557,7 @@ float sample_shadow(vec3 pos, vec3 n, vec3 ldir) {
     return mix(0.24, 1.0, vis / 9.0);
 }
 
-void main() {
+void shade_main() {
     vec4 albedo_tex = texture(u_albedo, v_uv);
     float tex_alpha = albedo_tex.a * u_base_color.a;
     // Alpha mask discard (e.g. Haze headsmoke, hair cards) & alpha blend (glasses, lace, jars)
@@ -614,6 +659,7 @@ void main() {
                         ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                         float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
                         atten = ratio * ratio * ratio;
+                        if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
                     }
                     float ndotl = max(dot(n, ldir), 0.0);
                     float w_d = (pd.w <= 0.0) ? 0.78 : 0.72;
@@ -678,6 +724,7 @@ void main() {
                         ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                         float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
                         atten = ratio * ratio * ratio;
+                        if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
                     }
                     float cam_w = (!set_rim && pd.w <= 0.0) ? 0.22 : 0.0;
                     float ramp = dl_diffuse_ramp(n, ldir, v, ramp_lo, ramp_hi, cam_w) * atten;
@@ -778,6 +825,7 @@ void main() {
                 ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                 float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
                 atten = ratio * ratio * ratio;
+                        if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
             }
             float ndotl = max(dot(n, ldir), 0.0);
             diff_acc += lcol * ndotl * atten;
@@ -826,6 +874,35 @@ void main() {
 
     col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
     frag_color = vec4(col, out_alpha);
+}
+
+// Per-model timeline FX (Editor "Effects" clips). Zero uniforms = identity.
+uniform vec4 u_mfx0;   // exposure EV, contrast-1, saturation-1, temperature
+uniform vec4 u_mfx1;   // tint rgb, tint strength
+uniform float u_mfx_hue; // degrees
+
+vec3 apply_model_fx(vec3 c) {
+    c *= exp2(u_mfx0.x);
+    c = (c - 0.5) * (1.0 + u_mfx0.y) + 0.5;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    c = mix(vec3(l), c, 1.0 + u_mfx0.z);
+    c += vec3(u_mfx0.w * 0.08, 0.0, -u_mfx0.w * 0.08);
+    if (abs(u_mfx_hue) > 0.01) {
+        float y = dot(c, vec3(0.299, 0.587, 0.114));
+        float ci = dot(c, vec3(0.596, -0.274, -0.322));
+        float cq = dot(c, vec3(0.211, -0.523, 0.312));
+        float a = radians(u_mfx_hue);
+        float i2 = ci * cos(a) - cq * sin(a);
+        float q2 = ci * sin(a) + cq * cos(a);
+        c = vec3(y + 0.956 * i2 + 0.621 * q2, y - 0.272 * i2 - 0.647 * q2, y - 1.106 * i2 + 1.703 * q2);
+    }
+    c = mix(c, c * u_mfx1.rgb, clamp(u_mfx1.a, 0.0, 1.0));
+    return max(c, vec3(0.0));
+}
+
+void main() {
+    shade_main();
+    frag_color.rgb = apply_model_fx(frag_color.rgb);
 }
 "#;
 
@@ -957,23 +1034,19 @@ uniform vec2 u_texel;
 uniform vec4 u_grade;    // exposure, contrast, saturation, temperature
 uniform vec4 u_fx;       // bloom, vignette, grain, chromatic_aberration
 uniform vec3 u_frame_fx; // letterbox, fade_alpha, seed
+// Color page grade (applied last, on the finished Editor image).
+uniform int u_cg_on;
+uniform sampler3D u_lut;
+uniform float u_lut_size;
+uniform vec4 u_cfx0;     // sharpen, glow, glow_threshold, grain
+uniform vec4 u_cfx1;     // vignette, vignette_softness, wipe_x (0 = off), unused
 out vec4 frag_color;
 
 float rand2(vec2 co) {
     return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
 }
 
-void main() {
-    if (u_fx_active == 0) {
-        frag_color = texture(u_tex, v_uv);
-        return;
-    }
-
-    if (u_frame_fx.x > 0.001 && (v_uv.y < u_frame_fx.x || v_uv.y > 1.0 - u_frame_fx.x)) {
-        frag_color = vec4(0.0, 0.0, 0.0, 1.0);
-        return;
-    }
-
+vec3 editor_stage() {
     vec2 centered = v_uv - vec2(0.5);
     float ca = u_fx.w * 0.007;
     vec2 ca_off = centered * ca;
@@ -1013,8 +1086,75 @@ void main() {
         float n = (rand2(v_uv * 512.0 + vec2(u_frame_fx.y, u_frame_fx.z)) - 0.5) * u_fx.z;
         col += vec3(n);
     }
+    return col;
+}
 
-    col *= u_frame_fx.y;
+vec3 color_stage(vec3 col) {
+    // Sharpen: add back the high-pass of the source around this pixel.
+    if (u_cfx0.x > 0.001) {
+        vec3 c0 = texture(u_tex, v_uv).rgb;
+        vec3 blur = (texture(u_tex, v_uv + vec2(u_texel.x, 0.0)).rgb
+                   + texture(u_tex, v_uv - vec2(u_texel.x, 0.0)).rgb
+                   + texture(u_tex, v_uv + vec2(0.0, u_texel.y)).rgb
+                   + texture(u_tex, v_uv - vec2(0.0, u_texel.y)).rgb) * 0.25;
+        col += (c0 - blur) * u_cfx0.x * 1.5;
+    }
+    // Glow: soft bright-pass bloom from the source.
+    if (u_cfx0.y > 0.001) {
+        vec3 glow = vec3(0.0);
+        float wsum = 0.0;
+        for (int ox = -2; ox <= 2; ++ox) {
+            for (int oy = -2; oy <= 2; ++oy) {
+                float w = 1.0 / (1.0 + float(ox * ox + oy * oy));
+                vec3 s = texture(u_tex, v_uv + vec2(ox, oy) * u_texel * 6.0).rgb;
+                float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+                glow += s * smoothstep(u_cfx0.z, min(u_cfx0.z + 0.3, 1.0), lum) * w;
+                wsum += w;
+            }
+        }
+        col += (glow / wsum) * u_cfx0.y;
+    }
+    // Per-pixel grade: baked node chain (LUTs, wheels, curves, qualifiers).
+    vec3 c = clamp(col, 0.0, 1.0);
+    float n = max(u_lut_size, 2.0);
+    vec3 coord = c * ((n - 1.0) / n) + 0.5 / n;
+    col = texture(u_lut, coord).rgb;
+    if (u_cfx1.x > 0.001) {
+        float dist = length(v_uv - vec2(0.5)) * 1.414;
+        float inner = 1.0 - clamp(u_cfx1.y, 0.05, 1.0);
+        col *= 1.0 - smoothstep(inner * 0.9, 1.15, dist) * u_cfx1.x;
+    }
+    if (u_cfx0.w > 0.001) {
+        float g = rand2(v_uv * 731.0 + vec2(u_frame_fx.z * 1.7, u_frame_fx.z)) - 0.5;
+        float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        // Film-like: grain strongest in the mid-tones.
+        col += vec3(g) * u_cfx0.w * (0.35 + 0.65 * (1.0 - abs(l * 2.0 - 1.0)));
+    }
+    return col;
+}
+
+void main() {
+    if (u_fx_active == 0 && u_cg_on == 0) {
+        frag_color = texture(u_tex, v_uv);
+        return;
+    }
+    if (u_fx_active == 1 && u_frame_fx.x > 0.001 && (v_uv.y < u_frame_fx.x || v_uv.y > 1.0 - u_frame_fx.x)) {
+        frag_color = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    vec3 col = u_fx_active == 1 ? editor_stage() : texture(u_tex, v_uv).rgb;
+    float wipe = u_cfx1.z;
+    bool before = wipe > 0.0 && v_uv.x < wipe;
+    if (u_cg_on == 1 && !before) {
+        col = color_stage(col);
+    }
+    if (u_fx_active == 1) {
+        col *= u_frame_fx.y;
+    }
+    if (u_cg_on == 1 && wipe > 0.0 && abs(v_uv.x - wipe) < u_texel.x * 1.5) {
+        col = vec3(1.0, 0.78, 0.25);
+    }
     frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 "#;

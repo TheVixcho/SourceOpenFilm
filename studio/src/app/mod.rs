@@ -1,7 +1,11 @@
 //! Modular breakdown of `StudioApp` UI workspaces, background VPK/Blender pipelines,
 //! export capture queue, settings/auto-updater, and cross-platform tool discovery.
 
+pub(crate) mod asset_library;
+pub(crate) mod background_builder;
+pub(crate) mod color_page;
 pub(crate) mod export_pipeline;
+pub(crate) mod map_setup;
 pub(crate) mod settings_ui;
 pub(crate) mod system_tools;
 pub(crate) mod viewer_ui;

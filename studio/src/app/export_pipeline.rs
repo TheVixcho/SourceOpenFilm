@@ -150,6 +150,7 @@ impl StudioApp {
                 ui.checkbox(&mut l.particles, self.i18n.t("export_layer_particles"));
                 ui.checkbox(&mut l.camera_keyframes, self.i18n.t("export_layer_camera"));
                 ui.checkbox(&mut l.post_fx, self.i18n.t("export_layer_postfx"));
+                ui.checkbox(&mut l.color_grade, self.i18n.t("export_layer_color"));
             });
             // The character itself is always part of the export.
             ui.label(
@@ -535,6 +536,8 @@ impl StudioApp {
         }
         project.render_mode = render_mode;
         project.deadlock_style = deadlock_style;
+        project.color_grade = Some(self.color.grade.clone());
+        project.map_lights_as_custom = self.viewport_settings.lock().unwrap().map_lights_as_custom;
         project
     }
 
@@ -626,12 +629,15 @@ impl StudioApp {
 
         // Apply timeline/transform/bg/resolution onto the Editor.
         self.editor.apply_project(&project);
+        // The Color page grade travels with the project (default grade if absent).
+        self.color.set_grade(project.color_grade.clone().unwrap_or_default());
         self.render_fps = project.fps;
 
         // Apply viewport-owned fields (lights / particles / post-fx).
         {
             let mut vp = self.viewport_settings.lock().unwrap();
             vp.use_custom_lights = project.use_custom_lights;
+            vp.map_lights_as_custom = project.map_lights_as_custom;
             vp.lights = project.lights.clone();
             vp.ambient_strength = project.ambient_strength;
             vp.particles = project.particles.clone();

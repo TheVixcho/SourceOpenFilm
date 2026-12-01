@@ -138,7 +138,7 @@ impl ViewportRenderer {
                     g.show_light_gizmos,
                     g.particles.clone(),
                     g.post_fx,
-                    g.use_post_fx,
+                    g.use_post_fx && g.finishing_active,
                     g.hidden_parts.clone(),
                     g.show_alt_bodygroups,
                     g.face_cal_offset,
@@ -284,7 +284,8 @@ impl ViewportRenderer {
             // Collect world-transformed lights & atmospheric particle emitters from the active 3D map.
             let mut active_map_lights: Vec<SceneLight> = Vec::new();
             let mut active_map_particles: Vec<(Mat4, f32, ParticleEmitter)> = Vec::new();
-            if use_map_lights {
+            let map_lights_as_custom = self.settings.lock().map(|g| g.map_lights_as_custom).unwrap_or(false);
+            if use_map_lights || map_lights_as_custom {
                 if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                     if let Some(ref env) = self.env_scene {
                         let scl = env_scale.max(0.005);
@@ -293,8 +294,10 @@ impl ViewportRenderer {
                             Quat::from_rotation_y(env_rot_y.to_radians()),
                             Vec3::from(env_pos),
                         );
-                        for l in &env.map_lights {
-                            active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
+                        if !map_lights_as_custom {
+                            for l in &env.map_lights {
+                                active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
+                            }
                         }
                         for em in &env.map_particles {
                             active_map_particles.push((env_mat, scl, em.clone()));
@@ -431,12 +434,56 @@ impl ViewportRenderer {
                         }
                     }
 
+                    // Characters & props cast sun shadows too (last frame's pose).
+                    if use_editor_channels {
+                        self.draw_channel_shadow_casters(gl, &editor_channels, show_alt_bodygroups);
+                    }
+
                     gl.disable(glow::POLYGON_OFFSET_FILL);
                     gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
                     gl.viewport(0, 0, self.fbo_size.0, self.fbo_size.1);
                     Some(svp)
                 } else {
                     None
+                }
+            } else {
+                None
+            };
+
+            // Key local light shadow: perspective map from the custom point light
+            // flagged "cast shadows" (interiors lit by lamps, e.g. the hideout lobby).
+            let key_shadow: Option<(Mat4, usize)> = if use_editor_channels && use_custom_lights && mode_int != 0 && mode_int != 2 {
+                match Self::pick_key_shadow_light(&lights_snap) {
+                    Some((idx, kl)) => match self.ensure_key_shadow_fbo(gl) {
+                        Some((kfbo, _)) => {
+                            let km = Self::key_light_matrix(&kl, target);
+                            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(kfbo));
+                            gl.viewport(0, 0, shadows::SHADOW_RES, shadows::SHADOW_RES);
+                            gl.clear(glow::DEPTH_BUFFER_BIT);
+                            gl.enable(glow::POLYGON_OFFSET_FILL);
+                            gl.polygon_offset(1.6, 3.0);
+                            gl.use_program(Some(self.shadow_program));
+                            if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_vp") {
+                                gl.uniform_matrix_4_f32_slice(Some(&loc), false, km.as_ref());
+                            }
+                            Self::upload_facial_uniforms_prog(gl, self.shadow_program, None, None);
+                            if bg_kind == BackgroundKind::Env3D {
+                                let env_mat = Mat4::from_scale_rotation_translation(
+                                    Vec3::splat(env_scale.max(0.005)),
+                                    Quat::from_rotation_y(env_rot_y.to_radians()),
+                                    Vec3::from(env_pos),
+                                );
+                                self.draw_env_shadow_casters(gl, env_mat);
+                            }
+                            self.draw_channel_shadow_casters(gl, &editor_channels, show_alt_bodygroups);
+                            gl.disable(glow::POLYGON_OFFSET_FILL);
+                            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+                            gl.viewport(0, 0, self.fbo_size.0, self.fbo_size.1);
+                            Some((km, idx))
+                        }
+                        None => None,
+                    },
+                    None => None,
                 }
             } else {
                 None
@@ -450,9 +497,11 @@ impl ViewportRenderer {
                         Vec3::from(env_pos),
                     );
                     gl.use_program(Some(self.program));
+                    Self::upload_model_fx(gl, self.program, &self.settings.lock().unwrap().env_fx.clone());
                     Self::upload_facial_uniforms_prog(gl, self.program, None, None);
                     Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
                     Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
+                Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                     Self::bind_scene_env_maps(gl, self.program, Some(env), env.map_fog, self.black_tex, self.white_tex);
                     self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                     if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
@@ -610,8 +659,10 @@ impl ViewportRenderer {
 
                 // Shared shader program setup across all persistent Editor channels.
                 gl.use_program(Some(self.program));
+                Self::upload_model_fx(gl, self.program, &ModelFx::default());
                 Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
                 Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
+                Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
@@ -641,6 +692,11 @@ impl ViewportRenderer {
                             sc.ensure_anim_loaded(idx);
                         }
                     }
+                    if ch.all_anims {
+                        for idx in 0..sc.animations.len() {
+                            sc.ensure_anim_loaded(idx);
+                        }
+                    }
                     let sc: &GpuScene = sc;
                     let ch_scl = ch.scale.max(0.02);
                     let ch_q = Quat::from_euler(
@@ -654,6 +710,7 @@ impl ViewportRenderer {
                         ch_q,
                         Vec3::from(ch.pos),
                     );
+                    Self::upload_model_fx(gl, self.program, &ch.fx);
                     let ch_anim = ch
                         .anim_name
                         .as_deref()
@@ -679,7 +736,13 @@ impl ViewportRenderer {
                     let all_baked_static = sc.skins.is_empty()
                         && !sc.primitives.is_empty()
                         && sc.primitives.iter().all(|p| p.is_baked_world);
-                    let ch_world_cow: std::borrow::Cow<'_, [Mat4]> = if all_baked_static {
+                    let ch_world_cow: std::borrow::Cow<'_, [Mat4]> = if ch.all_anims && !sc.animations.is_empty() {
+                        let mut wm = evaluate_nodes_all_anims(sc, ch.current_time);
+                        for m in &mut wm {
+                            *m = ch_matrix * *m;
+                        }
+                        std::borrow::Cow::Owned(wm)
+                    } else if all_baked_static {
                         std::borrow::Cow::Borrowed(&[])
                     } else if ch_anim.is_none() && ch_overrides.is_none() && ch_facial.is_none() {
                         if ch_matrix == Mat4::IDENTITY {
@@ -701,6 +764,7 @@ impl ViewportRenderer {
                         std::borrow::Cow::Owned(wm)
                     };
                     let ch_world: &[Mat4] = &ch_world_cow;
+                    self.last_channel_world.insert(ch.id, (ch_matrix, ch_world.to_vec()));
 
                     let env_fog = if bg_kind == BackgroundKind::Env3D {
                         self.env_scene.as_ref().and_then(|e| e.map_fog)
@@ -858,6 +922,35 @@ impl ViewportRenderer {
                                         max_x,
                                         max_y,
                                         depth: ndc_c.z,
+                                    });
+                                }
+                            }
+                        }
+
+                        // Project the active channel's joints for direct bone posing in the viewport.
+                        if draw_overlays && active_channel_id == Some(ch.id) && !ch_world.is_empty() {
+                            if let Some(skin) = sc.skins.first() {
+                                for &j in &skin.joints {
+                                    let name = &sc.nodes[j].name;
+                                    if name.is_empty() {
+                                        continue;
+                                    }
+                                    let wp = ch_world[j].transform_point3(Vec3::ZERO);
+                                    let clip = vp * wp.extend(1.0);
+                                    if clip.w <= 1e-4 {
+                                        continue;
+                                    }
+                                    let ndc = clip.truncate() / clip.w;
+                                    if ndc.z < -1.0 || ndc.z > 1.0 || ndc.x.abs() > 1.05 || ndc.y.abs() > 1.05 {
+                                        continue;
+                                    }
+                                    let (_, wr, _) = ch_world[j].to_scale_rotation_translation();
+                                    self.last_projected_bones.push(ProjectedBone {
+                                        name: name.clone(),
+                                        norm_x: (ndc.x + 1.0) * 0.5,
+                                        norm_y: (1.0 - ndc.y) * 0.5,
+                                        depth: ndc.z,
+                                        world_rot: wr.normalize().to_array(),
                                     });
                                 }
                             }
@@ -1042,11 +1135,13 @@ impl ViewportRenderer {
                         if clip.w > 1e-4 {
                             let ndc = clip.truncate() / clip.w;
                             if ndc.z >= -1.0 && ndc.z <= 1.0 && ndc.x >= -1.05 && ndc.x <= 1.05 && ndc.y >= -1.05 && ndc.y <= 1.05 {
+                                let (_, wr, _) = world_mats[j].to_scale_rotation_translation();
                                 self.last_projected_bones.push(ProjectedBone {
                                     name: name.clone(),
                                     norm_x: (ndc.x + 1.0) * 0.5,
                                     norm_y: (1.0 - ndc.y) * 0.5,
                                     depth: ndc.z,
+                                    world_rot: wr.normalize().to_array(),
                                 });
                             }
                         }
@@ -1301,10 +1396,12 @@ impl ViewportRenderer {
                 }
 
                 gl.use_program(Some(self.program));
+                Self::upload_model_fx(gl, self.program, &ModelFx::default());
                 let active_face_cal = scene.face_cal.with_offset(face_cal_offset);
                 Self::upload_facial_uniforms_prog(gl, self.program, Some(&active_face_cal), active_facial);
                 Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
                 Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
+                Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 Self::bind_scene_env_maps(gl, self.program, Some(scene), scene.map_fog, self.black_tex, self.white_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
@@ -1665,10 +1762,14 @@ impl ViewportRenderer {
                 let lb = if use_post_fx { post_fx.letterbox } else { 0.0 };
                 gl.uniform_3_f32(Some(&loc), lb, fade_alpha, editor_frame * 0.137);
             }
+            self.bind_color_grade(gl);
 
             gl.bind_vertex_array(Some(self.quad_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.bind_vertex_array(None);
+            gl.active_texture(glow::TEXTURE1);
+            gl.bind_texture(glow::TEXTURE_3D, None);
+            gl.active_texture(glow::TEXTURE0);
         }
     }
 
@@ -1784,4 +1885,5 @@ impl ViewportRenderer {
         }
     }
 }
+
 

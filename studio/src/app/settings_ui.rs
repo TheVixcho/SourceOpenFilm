@@ -636,6 +636,12 @@ impl StudioApp {
                     "pn_v012_item3",
                     "pn_v012_item4",
                     "pn_v012_item5",
+                    "pn_v012_item6",
+                    "pn_v012_item7",
+                    "pn_v012_item8",
+                    "pn_v012_item9",
+                    "pn_v012_item10",
+                    "pn_v012_item11",
                 ],
             ),
             (

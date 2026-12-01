@@ -18,6 +18,22 @@ impl StudioApp {
             };
             let mut switched_channel_id: Option<u64> = None;
             let mut req_place_at_cam = false;
+            // Active model joints projected last frame (direct bone posing).
+            let proj_bones: Vec<viewport3d::ProjectedBone> = if editor_mode {
+                self.viewport_renderer
+                    .as_ref()
+                    .and_then(|r| r.lock().ok())
+                    .map(|r| r.projected_bones())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|b| {
+                        let lo = b.name.to_ascii_lowercase();
+                        !(lo.ends_with("_end") || lo.contains("twist") || lo.contains("helper") || lo.contains("iktarget") || lo == "root")
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
 
             {
                 let mut vp = self.viewport_settings.lock().unwrap();
@@ -85,6 +101,36 @@ impl StudioApp {
                                 .clicked()
                             {
                                 self.editor.move_model_mode = !self.editor.move_model_mode;
+                            }
+                            // Mouse mode: camera vs bones, and joint limits lock.
+                            if ui
+                                .add(icons::small_toggle_button(
+                                    &ctx,
+                                    self.editor.bone_limits,
+                                    Icon::Key,
+                                    &self.i18n.t("ed_bone_limits_btn"),
+                                ))
+                                .on_hover_text(self.i18n.t("ed_bone_limits_tip"))
+                                .clicked()
+                            {
+                                self.editor.bone_limits = !self.editor.bone_limits;
+                            }
+                            let bones_mode = self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
+                            let (mm_icon, mm_lbl) = if bones_mode {
+                                (Icon::AccessibilityNew, self.i18n.t("ed_mouse_bones"))
+                            } else {
+                                (Icon::Videocam, self.i18n.t("ed_mouse_camera"))
+                            };
+                            if ui
+                                .add(icons::small_toggle_button(&ctx, bones_mode, mm_icon, &mm_lbl))
+                                .on_hover_text(self.i18n.t("ed_mouse_mode_tip"))
+                                .clicked()
+                            {
+                                self.editor.mouse_mode = if bones_mode {
+                                    editor::bone_pose::MouseMode::Camera
+                                } else {
+                                    editor::bone_pose::MouseMode::Bones
+                                };
                             }
                         }
                     });
@@ -212,6 +258,17 @@ impl StudioApp {
                     rect
                 };
 
+                // Library cards dropped on the viewport (backgrounds, models, VFX).
+                if editor_mode {
+                    if let Some(payload) = response.dnd_release_payload::<app::asset_library::LibPayload>() {
+                        let at = response
+                            .hover_pos()
+                            .or_else(|| ui.input(|i| i.pointer.latest_pos()))
+                            .and_then(|p| app::background_builder::ray_hit_plane(&vp, render_rect, p, 0.0));
+                        self.library.pending_drop = Some(((*payload).clone(), at));
+                    }
+                }
+
                 // Helper to hit-test Editor 3D channels in screen coordinates.
                 let hit_channel_at = |pos: egui::Pos2| -> Option<u64> {
                     if !editor_mode || !render_rect.contains(pos) || channel_gizmos.is_empty() {
@@ -247,7 +304,60 @@ impl StudioApp {
 
                 let alt_held = ui.input(|i| i.modifiers.alt);
                 let shift_held = ui.input(|i| i.modifiers.shift);
-                let move_drag_active = editor_mode
+
+                // ── Direct bone posing: Shift + drag (or Bones mouse mode) on a joint ──
+                let bones_mode = editor_mode && self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
+                let pose_input = editor_mode && (bones_mode || shift_held);
+                let joint_at = |pos: egui::Pos2, radius: f32| -> Option<&viewport3d::ProjectedBone> {
+                    proj_bones
+                        .iter()
+                        .map(|b| {
+                            let p = egui::pos2(
+                                render_rect.left() + b.norm_x * render_rect.width(),
+                                render_rect.top() + b.norm_y * render_rect.height(),
+                            );
+                            (b, p.distance(pos))
+                        })
+                        .filter(|(_, d)| *d <= radius)
+                        .min_by(|a, b| (a.1 + a.0.depth * 4.0).total_cmp(&(b.1 + b.0.depth * 4.0)))
+                        .map(|(b, _)| b)
+                };
+                if pose_input && response.drag_started_by(egui::PointerButton::Primary) {
+                    let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                    self.editor.drag_bone = press
+                        .and_then(|p| joint_at(p, if bones_mode { 40.0 } else { 16.0 }))
+                        .map(|b| b.name.clone());
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    self.editor.drag_bone = None;
+                }
+                if pose_input && response.clicked_by(egui::PointerButton::Primary) {
+                    if let Some(b) = response.interact_pointer_pos().and_then(|p| joint_at(p, 16.0)) {
+                        self.editor.selected_bone = Some(b.name.clone());
+                    }
+                }
+                let bone_drag_active = editor_mode
+                    && self.editor.drag_bone.is_some()
+                    && response.dragged_by(egui::PointerButton::Primary);
+                if bone_drag_active {
+                    let bone = self.editor.drag_bone.clone().unwrap_or_default();
+                    if let Some(pb) = proj_bones.iter().find(|b| b.name == bone) {
+                        let d = response.drag_delta();
+                        let offset = glam::Vec3::new(
+                            vp.pitch.cos() * vp.yaw.sin(),
+                            vp.pitch.sin(),
+                            vp.pitch.cos() * vp.yaw.cos(),
+                        );
+                        let forward = -offset.normalize_or_zero();
+                        let right = glam::Vec3::new(vp.yaw.cos(), 0.0, -vp.yaw.sin());
+                        let up = right.cross(forward).normalize_or_zero();
+                        let wr = glam::Quat::from_array(pb.world_rot);
+                        self.editor.pose_bone_from_drag(&bone, wr, right, up, d.x, d.y);
+                    }
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+
+                let move_drag_active = !bone_drag_active && editor_mode
                     && response.dragged_by(egui::PointerButton::Primary)
                     && (self.editor.move_model_mode || alt_held);
 
@@ -266,7 +376,7 @@ impl StudioApp {
                 }
 
                 // Single click on any 3D model selects its channel instantly (ZERO reload!).
-                if editor_mode && response.clicked_by(egui::PointerButton::Primary) {
+                if editor_mode && !pose_input && response.clicked_by(egui::PointerButton::Primary) {
                     if let Some(pos) = response.interact_pointer_pos() {
                         if let Some(hit_id) = hit_channel_at(pos) {
                             if self.editor.switch_channel_by_id(hit_id) {
@@ -290,7 +400,9 @@ impl StudioApp {
                         self.editor.char_pos[2] += right.z * delta.x * speed + forward.z * (-delta.y * speed);
                     }
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                } else if response.dragged() {
+                } else if bone_drag_active {
+                    // Handled above (bone posing).
+                } else if response.dragged() && !(bones_mode && response.dragged_by(egui::PointerButton::Primary)) {
                     let delta = response.drag_delta();
                     let pan_btn = if editor_mode && self.editor.move_model_mode {
                         response.dragged_by(egui::PointerButton::Middle)
@@ -377,12 +489,22 @@ impl StudioApp {
                                 painter.gl(),
                                 [v.left_px, v.from_bottom_px, v.width_px, v.height_px],
                             );
+                            // Library map thumbnails captured from the live Editor view.
+                            guard.drain_one_capture(painter.gl());
                         }
                     });
                     ui.painter().add(egui::PaintCallback {
                         rect: render_rect,
                         callback: Arc::new(cb),
                     });
+                    if editor_mode && response.dnd_hover_payload::<app::asset_library::LibPayload>().is_some() {
+                        let dp = ui.painter_at(render_rect);
+                        dp.rect_stroke(render_rect.shrink(2.0), 4.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
+                        if let Some(p) = response.hover_pos() {
+                            dp.circle_stroke(p, 10.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
+                            dp.text(p + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, self.i18n.t("lib2_drop_here"), egui::FontId::proportional(12.0), theme::ACCENT_GREEN());
+                        }
+                    }
                     if editor_mode {
                         // Thin frame around the active 16:9 (or chosen) area.
                         ui.painter().rect_stroke(
@@ -390,6 +512,35 @@ impl StudioApp {
                             0.0,
                             egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
                         );
+
+                        // Joint handles while posing (Bones mode or Shift held).
+                        if pose_input && !proj_bones.is_empty() {
+                            let jp = ui.painter_at(render_rect);
+                            let hover_joint = response.hover_pos().and_then(|p| joint_at(p, if bones_mode { 40.0 } else { 16.0 })).map(|b| b.name.clone());
+                            for b in &proj_bones {
+                                let p = egui::pos2(
+                                    render_rect.left() + b.norm_x * render_rect.width(),
+                                    render_rect.top() + b.norm_y * render_rect.height(),
+                                );
+                                let sel = self.editor.selected_bone.as_deref() == Some(b.name.as_str());
+                                let hov = hover_joint.as_deref() == Some(b.name.as_str());
+                                let col = if sel {
+                                    theme::ACCENT_AMBER()
+                                } else if hov {
+                                    egui::Color32::WHITE
+                                } else {
+                                    theme::ACCENT_GREEN().linear_multiply(0.8)
+                                };
+                                jp.circle_filled(p, if sel || hov { 5.0 } else { 3.2 }, col);
+                                jp.circle_stroke(p, if sel || hov { 5.5 } else { 3.6 }, egui::Stroke::new(1.0_f32, egui::Color32::BLACK));
+                            }
+                            if let Some(h) = hover_joint {
+                                if let Some(pos) = response.hover_pos() {
+                                    jp.text(pos + egui::vec2(10.0, -12.0), egui::Align2::LEFT_BOTTOM, h, egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                                }
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            }
+                        }
 
                         // Video-editor style selection brackets & hover tags on 3D channels.
                         let hovered_id = response.hover_pos().and_then(&hit_channel_at);

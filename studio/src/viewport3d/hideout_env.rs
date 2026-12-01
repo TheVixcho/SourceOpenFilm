@@ -220,6 +220,7 @@ pub(super) fn load_skybox_faces(base_dir: &Path) -> Option<Box<[CpuTexture; 6]>>
 
 pub(super) fn make_map_point_light(name: &str, pos: [f32; 3], color: [f32; 3], intensity: f32, range: f32) -> SceneLight {
     SceneLight {
+        cast_shadows: false,
         name: name.to_string(),
         kind: LightKind::Point,
         enabled: true,
@@ -270,6 +271,7 @@ pub(super) fn build_hideout_lobby_fx() -> (Vec<SceneLight>, Vec<ParticleEmitter>
     let lights = vec![
         // Deep stormy skylight / moon fill from the atrium glass ceiling (shadowed by roofs)
         SceneLight {
+            cast_shadows: false,
             name: "Hideout Skylight".to_string(),
             kind: LightKind::Sun,
             enabled: true,
@@ -392,6 +394,7 @@ pub(super) fn extract_map_lights_and_particles(
                             (35.0, 50.0)
                         };
                         lights.push(SceneLight {
+                            cast_shadows: false,
                             name: format!("{} {}", name, idx + 1),
                             kind,
                             enabled: true,
@@ -520,6 +523,7 @@ pub(super) fn extract_map_lights_and_particles(
                     };
                     let lname = nval.get("name").and_then(|v| v.as_str()).unwrap_or("glTF Light");
                     lights.push(SceneLight {
+                        cast_shadows: false,
                         name: lname.to_string(),
                         kind,
                         enabled: true,

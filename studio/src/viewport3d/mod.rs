@@ -20,11 +20,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const MAX_SCENE_LIGHTS: usize = 16;
+pub const MAX_SCENE_LIGHTS: usize = 40;
 pub const MAX_SHADER_LIGHTS: usize = 40;
 
 
 pub mod hideout_env;
+mod color_grade;
+mod shadows;
 mod facial_rig;
 mod fbo_uniforms;
 mod gltf_loader;
@@ -214,11 +216,15 @@ pub struct SceneLight {
     pub azimuth_deg: f32,
     pub elevation_deg: f32,
     pub range: f32,
+    /// This light renders a shadow map (one key point light + the sun).
+    #[serde(default)]
+    pub cast_shadows: bool,
 }
 
 impl SceneLight {
     pub fn default_sun() -> Self {
         Self {
+            cast_shadows: false,
             name: "Sun Key".to_string(),
             kind: LightKind::Sun,
             enabled: true,
@@ -233,6 +239,7 @@ impl SceneLight {
 
     pub fn default_point(idx: usize) -> Self {
         Self {
+            cast_shadows: false,
             name: format!("Point Light {}", idx),
             kind: LightKind::Point,
             enabled: true,
@@ -523,48 +530,55 @@ impl GpuScene {
         let Some(gltf_idx) = anim_entry.gltf_anim_idx else {
             return;
         };
+        let base_duration = anim_entry.duration;
         let Some(ref src) = self.anim_source else {
             return;
         };
-        let Some(anim) = src.doc.animations().nth(gltf_idx) else {
+        let Some((channels, duration)) = decode_anim_channels(src, gltf_idx, base_duration) else {
             return;
         };
-        let mut channels = Vec::new();
-        let mut duration = anim_entry.duration;
-        for ch in anim.channels() {
-            let reader = ch.reader(|b| src.buffer_slice(b.index()));
-            let Some(inputs) = reader.read_inputs() else {
-                continue;
-            };
-            let timestamps: Vec<f32> = inputs.collect();
-            if let Some(&last_t) = timestamps.last() {
-                duration = duration.max(last_t);
-            }
-            let Some(outputs) = reader.read_outputs() else {
-                continue;
-            };
-            let data = match outputs {
-                ReadOutputs::Translations(it) => {
-                    ChannelData::Translation(it.map(Vec3::from).collect())
-                }
-                ReadOutputs::Rotations(it) => {
-                    ChannelData::Rotation(it.into_f32().map(safe_quat).collect())
-                }
-                ReadOutputs::Scales(it) => ChannelData::Scale(it.map(Vec3::from).collect()),
-                ReadOutputs::MorphTargetWeights(_) => continue,
-            };
-            channels.push(AnimChannel {
-                node: ch.target().node().index(),
-                timestamps,
-                interpolation: ch.sampler().interpolation(),
-                data,
-            });
-        }
         if let Some(entry) = self.animations.get_mut(anim_idx) {
             entry.duration = duration;
             entry.channels = Some(channels);
         }
     }
+}
+
+/// Decode one glTF animation's keyframe channels (lazy animation loading).
+fn decode_anim_channels(src: &LazyAnimSource, gltf_idx: usize, base_duration: f32) -> Option<(Vec<AnimChannel>, f32)> {
+    let anim = src.doc.animations().nth(gltf_idx)?;
+    let mut channels = Vec::new();
+    let mut duration = base_duration;
+    for ch in anim.channels() {
+        let reader = ch.reader(|b| src.buffer_slice(b.index()));
+        let Some(inputs) = reader.read_inputs() else {
+            continue;
+        };
+        let timestamps: Vec<f32> = inputs.collect();
+        if let Some(&last_t) = timestamps.last() {
+            duration = duration.max(last_t);
+        }
+        let Some(outputs) = reader.read_outputs() else {
+            continue;
+        };
+        let data = match outputs {
+            ReadOutputs::Translations(it) => {
+                ChannelData::Translation(it.map(Vec3::from).collect())
+            }
+            ReadOutputs::Rotations(it) => {
+                ChannelData::Rotation(it.into_f32().map(safe_quat).collect())
+            }
+            ReadOutputs::Scales(it) => ChannelData::Scale(it.map(Vec3::from).collect()),
+            ReadOutputs::MorphTargetWeights(_) => continue,
+        };
+        channels.push(AnimChannel {
+            node: ch.target().node().index(),
+            timestamps,
+            interpolation: ch.sampler().interpolation(),
+            data,
+        });
+    }
+    Some((channels, duration))
 }
 
 pub struct ViewportSettings {
@@ -635,6 +649,46 @@ pub struct ViewportSettings {
     pub active_channel_id: Option<u64>,
     /// Per-frame render states for every channel in the Editor.
     pub editor_channels: Vec<ChannelRenderState>,
+    /// Color page grade (baked 3D LUT + spatial FX), applied as the final post stage.
+    pub color_grade: Option<Arc<crate::color::BakedGrade>>,
+    /// Apply `color_grade` this frame (Color page + Export only, never the Editor).
+    pub color_grade_active: bool,
+    /// Before/after wipe: x in 0..1 left of which the image stays ungraded (0 = off).
+    pub color_wipe: f32,
+    /// Finishing stage visible (Color page / Export): enables the global video
+    /// post-FX (`post_fx`). The Editor always shows the un-finished image.
+    pub finishing_active: bool,
+    /// Timeline FX applied to the 3D environment (map) only.
+    pub env_fx: ModelFx,
+    /// The map's own lights were copied into `lights` (editable in Lights), so
+    /// the renderer must not add them a second time (map particles still play).
+    pub map_lights_as_custom: bool,
+}
+
+/// Per-model color effects evaluated from the Editor's FX timeline clips.
+/// All-zero = identity, so an unset uniform never changes a model's look.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModelFx {
+    /// Exposure in EV stops.
+    pub exposure: f32,
+    /// Contrast multiplier minus one.
+    pub contrast: f32,
+    /// Saturation multiplier minus one.
+    pub saturation: f32,
+    /// Warm (+) / cool (-) shift.
+    pub temperature: f32,
+    /// Hue rotation in degrees.
+    pub hue: f32,
+    pub tint: [f32; 3],
+    /// Tint mix 0..1.
+    pub tint_strength: f32,
+}
+
+impl ModelFx {
+    #[allow(dead_code)]
+    pub fn is_identity(&self) -> bool {
+        *self == ModelFx::default()
+    }
 }
 
 /// Per-frame render state for one persistent model channel in the Editor.
@@ -653,6 +707,10 @@ pub struct ChannelRenderState {
     pub hidden_parts: BTreeSet<String>,
     pub material_overrides: HashMap<String, MaterialOverride>,
     pub selected_bone: Option<String>,
+    /// Timeline FX for this model at the current frame.
+    pub fx: ModelFx,
+    /// Play every animation of the model at once (map entity layers).
+    pub all_anims: bool,
 }
 
 /// Screen-space bounding box & pivot projected for a visible Editor channel,
@@ -733,6 +791,12 @@ impl Default for ViewportSettings {
             use_editor_channels: false,
             active_channel_id: None,
             editor_channels: Vec::new(),
+            color_grade: None,
+            color_grade_active: false,
+            color_wipe: 0.0,
+            finishing_active: false,
+            env_fx: ModelFx::default(),
+            map_lights_as_custom: false,
         }
     }
 }
@@ -763,6 +827,10 @@ pub struct ViewportRenderer {
     default_normal_tex: glow::NativeTexture,
     shadow_fbo: Option<glow::NativeFramebuffer>,
     shadow_tex: Option<glow::NativeTexture>,
+    key_shadow_fbo: Option<glow::NativeFramebuffer>,
+    key_shadow_tex: Option<glow::NativeTexture>,
+    /// Last frame's channel transform + node world matrices (shadow casters).
+    last_channel_world: HashMap<u64, (Mat4, Vec<Mat4>)>,
     particle_tex_cache: HashMap<String, glow::NativeTexture>,
     tex_overrides: HashMap<String, PathBuf>,
     override_gl_cache: HashMap<String, (PathBuf, Option<std::time::SystemTime>, u64, glow::NativeTexture)>,
@@ -818,6 +886,9 @@ pub struct ViewportRenderer {
     /// World-space bone positions (in character-local coordinates relative to bounds_center).
     last_bone_local_offsets: HashMap<String, Vec3>,
     created_at: std::time::Instant,
+    /// Color page 3D LUT texture and the bake generation it holds.
+    color_lut_tex: Option<glow::NativeTexture>,
+    color_lut_gen: u64,
     pub settings: Arc<Mutex<ViewportSettings>>,
 }
 
@@ -899,6 +970,9 @@ impl ViewportRenderer {
                 default_normal_tex,
                 shadow_fbo: None,
                 shadow_tex: None,
+                key_shadow_fbo: None,
+                key_shadow_tex: None,
+                last_channel_world: HashMap::new(),
                 particle_tex_cache: HashMap::new(),
                 tex_overrides: HashMap::new(),
                 override_gl_cache: HashMap::new(),
@@ -940,6 +1014,8 @@ impl ViewportRenderer {
                 last_projected_channels: Vec::new(),
                 last_bone_local_offsets: HashMap::new(),
                 created_at: std::time::Instant::now(),
+                color_lut_tex: None,
+                color_lut_gen: 0,
                 settings,
             })
         }
@@ -989,6 +1065,42 @@ impl ViewportRenderer {
             self.desired_channel_specs = desired.to_vec();
             self.channel_specs_dirty = true;
         }
+    }
+
+    /// Keep the user's camera when channels finish loading (no auto-framing of
+    /// the first loaded channel). Used by the Background Builder, where props are
+    /// dropped into an already framed map.
+    pub fn suppress_channel_autoframe(&mut self) {
+        self.editor_camera_initialized = true;
+    }
+
+    /// World-space lights of the loaded 3D environment (map transform applied),
+    /// once `map` has finished loading. Used to seed the editable Lights list.
+    pub fn env_world_lights(&self, map: &Path) -> Option<Vec<SceneLight>> {
+        let g = self.settings.lock().ok()?;
+        if g.loading_env.is_some() || g.bg_kind != BackgroundKind::Env3D || g.bg_path.as_deref() != Some(map) {
+            return None;
+        }
+        let env = self.env_scene.as_ref()?;
+        let scl = g.env_scale.max(0.005);
+        let env_mat = Mat4::from_scale_rotation_translation(
+            Vec3::splat(scl),
+            Quat::from_rotation_y(g.env_rot_y.to_radians()),
+            Vec3::from(g.env_pos),
+        );
+        Some(env.map_lights.iter().map(|l| Self::transform_map_light(l, env_mat, scl)).collect())
+    }
+
+    /// Process async loads and at most one queued capture without drawing to
+    /// the screen (background thumbnail generation).
+    pub fn pump(&mut self, gl: &glow::Context) {
+        self.process_pending(gl);
+        self.drain_one_capture(gl);
+    }
+
+    /// Bounds (center, radius) of the single loaded scene (thumbnail framing).
+    pub fn scene_bounds(&self) -> Option<(Vec3, f32)> {
+        self.scene.as_ref().map(|s| (s.bounds_center, s.bounds_radius.max(0.05)))
     }
 
     /// True if any Editor channel is currently decoding asynchronously.
@@ -1579,5 +1691,203 @@ mod face_calibration_tests {
         assert_eq!(emitters[1].name, "abrams_charge_streaks");
         assert_eq!(emitters[0].pos, [1.0, 2.0, 3.0]);
         assert_eq!(emitters[0].end_frame, 120);
+    }
+}
+
+#[cfg(test)]
+mod background_merge_tests {
+    use super::*;
+    use crate::backgrounds::glb_merge::{merge_glbs, MergeInput};
+
+    /// Bake real extracted assets into one GLB and load it back with the studio's
+    /// own loader (skipped when the local, git-ignored assets are not present).
+    #[test]
+    fn merged_real_assets_load_in_studio_loader() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let sources: Vec<PathBuf> = [
+            "assets/heroes/haze/haze.glb",
+            "assets/heroes/astro/astro.glb",
+            "assets/heroes/shiv/shiv.glb",
+        ]
+        .iter()
+        .map(|p| root.join(p))
+        .filter(|p| p.is_file())
+        .collect();
+        if sources.len() < 2 {
+            return;
+        }
+        let out_dir = std::env::temp_dir().join(format!("sof_bg_real_{}", std::process::id()));
+        let out = out_dir.join("real_bg.glb");
+        let inputs: Vec<MergeInput> = sources
+            .iter()
+            .enumerate()
+            .map(|(i, s)| MergeInput {
+                source: s.clone(),
+                name: format!("prop_{i}"),
+                translation: [i as f32 * 2.0, 0.0, 0.0],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+            })
+            .collect();
+        let mut expected_prims = 0;
+        for s in &sources {
+            expected_prims += load_cpu_scene(s, 64, false).expect("source loads").primitives.len();
+        }
+        merge_glbs(&inputs, &out).expect("merge real assets");
+        gltf::Gltf::open(&out).expect("merged GLB parses + validates");
+        let cpu = load_cpu_scene(&out, 64, false).expect("studio loader reads merged GLB");
+        assert_eq!(cpu.primitives.len(), expected_prims);
+        let _ = std::fs::remove_dir_all(&out_dir);
+    }
+}
+
+#[cfg(test)]
+mod jaw_mask_tests {
+    use super::*;
+
+    fn ss(e0: f32, e1: f32, x: f32) -> f32 {
+        let t = ((x - e0) / (e1 - e0)).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+
+    /// CPU port of the jaw masks in `MESH_VS`: (old in-face-mask jaw weight, new jaw weight, face front mask).
+    fn masks(c: &FaceCalibration, rel: Vec3, head_w: f32) -> (f32, f32, f32) {
+        let sc = c.face_scale.clamp(0.55, 1.65).max(0.55);
+        let (mouth_y, mouth_z, chin_y) = (c.mouth_pos.y, c.mouth_pos.z, c.chin_y);
+        let below_lip = ss(mouth_y + 0.003 * sc, mouth_y - 0.012 * sc, rel.y);
+        let jaw_x = ss(0.095 * sc, 0.048 * sc, rel.x.abs());
+        let face_mask = ss(0.30, 0.78, head_w)
+            * ss(c.front_z * 0.45, c.front_z, rel.z)
+            * ss(c.brow_y + 0.068 * sc, c.brow_y + 0.022 * sc, rel.y)
+            * ss(chin_y - 0.032 * sc, chin_y + 0.006 * sc, rel.y)
+            * ss(0.118 * sc, 0.078 * sc, rel.x.abs());
+        let new_w = below_lip
+            * jaw_x
+            * ss(mouth_z - 0.160 * sc, mouth_z - 0.110 * sc, rel.z)
+            * ss(chin_y - 0.045 * sc, chin_y - 0.008 * sc, rel.y)
+            * ss(0.30, 0.78, head_w);
+        (below_lip * jaw_x * face_mask, new_w, face_mask)
+    }
+
+    /// Heroes with a modeled mouth interior: the open jaw must now carry the inner
+    /// mouth (previously frozen behind the face-front mask) without moving the
+    /// upper face or the neck.
+    #[test]
+    fn open_jaw_carries_inner_mouth_but_not_upper_face_or_neck() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for hero in ["vampirebat", "wraith", "necro", "haze"] {
+            let p = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+            if !p.is_file() {
+                continue;
+            }
+            let cpu = load_cpu_scene(&p, 32, false).expect("load hero");
+            let c = cpu.face_cal;
+            if c.head_joint_idx < 0 {
+                continue;
+            }
+            let sc = c.face_scale.clamp(0.55, 1.65).max(0.55);
+            let (mut old_n, mut new_n, mut inner_n, mut bad_up, mut bad_neck) = (0, 0, 0, 0, 0);
+            for prim in cpu.primitives.iter().filter(|p| {
+                !p.default_hidden && matches!(p.face_role, FacePrimRole::Skin | FacePrimRole::MouthInner)
+            }) {
+                let CpuVerts::Skinned(ref verts) = prim.vertices else { continue };
+                for v in verts {
+                    let mut hw = 0.0;
+                    for k in 0..4 {
+                        if (v.joints[k] + 0.5) as i32 == c.head_joint_idx {
+                            hw += v.weights[k];
+                        }
+                    }
+                    if hw < 0.25 {
+                        continue;
+                    }
+                    let rel = Vec3::from(v.pos) - c.head_origin;
+                    let (old_w, new_w, front) = masks(&c, rel, hw);
+                    if old_w > 0.05 {
+                        old_n += 1;
+                    }
+                    if new_w > 0.05 {
+                        new_n += 1;
+                        if front < 0.05 {
+                            inner_n += 1;
+                        }
+                    }
+                    if new_w > 0.01 && rel.y > c.mouth_pos.y + 0.01 * sc {
+                        bad_up += 1;
+                    }
+                    if new_w > 0.01 && rel.y < c.chin_y - 0.05 * sc {
+                        bad_neck += 1;
+                    }
+                }
+            }
+            if std::env::var("SOF_JAW_DEBUG").is_ok() {
+                eprintln!("{hero} cal: scale {:.3} front_z {:.3} mouth {:?} chin {:.3} eye_y {:.3} piv_z {:.3}",
+                    c.face_scale, c.front_z, c.mouth_pos, c.chin_y, c.eye_y(), c.mouth_pos.z - 0.085 * sc);
+                // Histogram of depth (z) for head-weighted verts in the lower-face band.
+                let mut hist = std::collections::BTreeMap::new();
+                for prim in cpu.primitives.iter().filter(|p| !p.default_hidden) {
+                    let CpuVerts::Skinned(ref verts) = prim.vertices else { continue };
+                    for v in verts {
+                        let rel = Vec3::from(v.pos) - c.head_origin;
+                        if rel.x.abs() < 0.03 * sc && rel.y < c.mouth_pos.y - 0.004 && rel.y > c.chin_y {
+                            *hist.entry(((rel.z * 100.0).floor() as i32, prim.mat_name.clone(), prim.face_role as i32)).or_insert(0) += 1;
+                        }
+                    }
+                }
+                for ((z, m, r), n) in hist {
+                    eprintln!("   z={:>5.2} {m} role{r}: {n}", z as f32 / 100.0);
+                }
+            }
+            eprintln!("{hero}: old jaw verts {old_n}, new {new_n}, newly-carried inner {inner_n}, upper {bad_up}, neck {bad_neck}");
+            assert_eq!(bad_up, 0, "{hero}: jaw must not move the upper face");
+            assert_eq!(bad_neck, 0, "{hero}: jaw must not move the neck");
+            assert!(new_n >= old_n, "{hero}: new jaw must cover at least the old lips/chin");
+            assert!(inner_n > 0, "{hero}: the open jaw must carry the inner mouth");
+            if hero == "vampirebat" {
+                assert!(
+                    cpu.primitives.iter().any(|p| p.mat_name == "mina_teeth" && p.face_role == FacePrimRole::MouthInner),
+                    "vampirebat teeth must follow the jaw"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod map_entities_tests {
+    use super::*;
+
+    /// The hideout entity layer must load with its skins and animations, and
+    /// playing ALL animations at once must actually move the NPCs / props.
+    #[test]
+    fn hideout_entities_play_all_animations() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let p = root.join("assets/maps/dl_hideout/default_ents.glb");
+        if !p.is_file() {
+            return;
+        }
+        let mut cpu = load_cpu_scene(&p, 32, true).expect("load default_ents");
+        assert!(cpu.animations.len() >= 10, "anims: {}", cpu.animations.len());
+        assert!(!cpu.skins.is_empty());
+        assert!(cpu.primitives.iter().any(|pr| pr.skin_idx.is_some()));
+        let src = cpu.anim_source.take().expect("lazy anim source");
+        for a in &mut cpu.animations {
+            if let Some(idx) = a.gltf_anim_idx {
+                if let Some((chs, dur)) = decode_anim_channels(&src, idx, a.duration) {
+                    a.channels = Some(chs);
+                    a.duration = dur;
+                }
+            }
+        }
+        let anims: Vec<&LoadedAnim> = cpu.animations.iter().filter(|a| a.channels.is_some()).collect();
+        let rest = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, 0.0, None, None, &[]);
+        let mut moving_at = |t: f32| {
+            let posed = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, t, None, None, &anims);
+            rest.iter().zip(&posed).filter(|(a, b)| !a.abs_diff_eq(**b, 1e-3)).count()
+        };
+        let moved_a = moving_at(0.7);
+        let moved_b = moving_at(1.9);
+        eprintln!("default_ents: {} anims, nodes moved {moved_a} / {moved_b}", anims.len());
+        assert!(moved_a > 20 && moved_b > 20, "entity animations must move many nodes");
     }
 }

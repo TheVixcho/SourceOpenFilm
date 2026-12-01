@@ -454,7 +454,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         }
     }
 
-    let static_world_mats = evaluate_nodes_raw(&nodes, &topo_order, None, 0.0, None, None);
+    let static_world_mats = evaluate_nodes_raw(&nodes, &topo_order, None, 0.0, None, None, &[]);
 
     // 3. Skins (zero-copy buffer slices).
     let mut skins = Vec::new();
@@ -1253,7 +1253,12 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 }
             }
 
-            if mat_low.contains("eye") && !mat_low.contains("brow") && !mat_low.contains("lash") {
+            let is_mouth_inner = ["teeth", "tooth", "tongue", "gum", "mouth", "jaw"]
+                .iter()
+                .any(|k| mat_low.contains(k) || node_low.contains(k));
+            if is_mouth_inner && head_weighted_cnt > 0 {
+                prim.face_role = FacePrimRole::MouthInner;
+            } else if mat_low.contains("eye") && !mat_low.contains("brow") && !mat_low.contains("lash") {
                 prim.face_role = FacePrimRole::Eyeball;
                 if !prim.default_hidden {
                     for v in verts {

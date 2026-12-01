@@ -119,7 +119,7 @@ pub fn draw_animator_left_panel(
                     }
                 }
                 AnimatorSubTab::Pose => {
-                    let a = draw_pose_subtab(ui, st, i18n, bones, bone_basis, vp_anims);
+                    let a = draw_pose_subtab(ui, st, i18n, bones, bone_basis, vp_anims, saved_anims);
                     if !matches!(a, AnimatorAction::None) {
                         action = a;
                     }
@@ -526,6 +526,7 @@ pub(super) fn draw_pose_subtab(
     bones: &[String],
     bone_basis: &BoneBasisMap,
     vp_anims: &[(String, f32)],
+    saved_anims: &[SavedAnimEntry],
 ) -> AnimatorAction {
     if bones.is_empty() {
         ui.label(
@@ -571,54 +572,6 @@ pub(super) fn draw_pose_subtab(
         }
     });
 
-    // Quick Body Pose Presets (calibrated in Character Space on Haze GLB!)
-    ui.add_space(4.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(i18n.t("an_pose_presets")).small().color(theme::TEXT_MUTED()));
-        for (id, key) in [
-            ("neutral", "an_pose_neutral"),
-            ("relaxed", "an_pose_relaxed"),
-            ("combat", "an_pose_combat"),
-            ("wave", "an_pose_wave"),
-            ("victory", "an_pose_victory"),
-            ("crossed", "an_pose_crossed"),
-        ] {
-            if ui.small_button(i18n.t(key)).clicked() {
-                st.apply_pose_preset(id, bones, bone_basis);
-            }
-        }
-    });
-
-    // Quick Hand / Finger Presets (universal Deadlock finger rig!)
-    ui.horizontal_wrapped(|ui| {
-        ui.label(egui::RichText::new(i18n.t("an_hands_presets")).small().color(theme::TEXT_MUTED()));
-        for (id, key) in [
-            ("open", "an_hand_open"),
-            ("fist", "an_hand_fist"),
-            ("point", "an_hand_point"),
-            ("peace", "an_hand_peace"),
-            ("grip", "an_hand_grip"),
-        ] {
-            if ui.small_button(format!("L {}", i18n.t(key))).clicked() {
-                st.apply_hand_preset("L", id, bones);
-            }
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        ui.add_space(46.0);
-        for (id, key) in [
-            ("open", "an_hand_open"),
-            ("fist", "an_hand_fist"),
-            ("point", "an_hand_point"),
-            ("peace", "an_hand_peace"),
-            ("grip", "an_hand_grip"),
-        ] {
-            if ui.small_button(format!("R {}", i18n.t(key))).clicked() {
-                st.apply_hand_preset("R", id, bones);
-            }
-        }
-    });
-
     // Optional base reference animation
     ui.horizontal(|ui| {
         ui.label(i18n.t("an_base_anim"));
@@ -636,6 +589,26 @@ pub(super) fn draw_pose_subtab(
                     .clicked()
                 {
                     st.base_anim = None;
+                }
+                // Program animations (bundled dances & moves): loaded as editable keys.
+                let builtins: Vec<&SavedAnimEntry> = saved_anims.iter().filter(|e| e.is_builtin).collect();
+                if !builtins.is_empty() {
+                    ui.separator();
+                    ui.label(egui::RichText::new(i18n.t("an_base_program")).small().strong().color(theme::ACCENT_AMBER()));
+                    for e in builtins {
+                        let short = e.anim.name.trim_start_matches("Default:").trim().to_string();
+                        if ui
+                            .selectable_label(false, format!("♪ {short}"))
+                            .on_hover_text(format!("{}\n\n{}", e.anim.description, i18n.t("an_base_program_tip")))
+                            .clicked()
+                        {
+                            st.load_custom_animation(&e.anim);
+                            st.anim_name = crate::animator::sanitize_anim_stem(&format!("my_{short}"));
+                            st.set_banner(i18n.tf("an_base_program_loaded", "name", &short), false);
+                        }
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new(i18n.t("an_base_model")).small().strong().color(theme::TEXT_MUTED()));
                 }
                 for (name, _) in vp_anims.iter().filter(|(n, _)| !n.starts_with("custom/")).take(200) {
                     let short = name.rsplit('/').next().unwrap_or(name);

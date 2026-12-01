@@ -996,158 +996,6 @@ impl AnimatorState {
             _ => "an_face_pins_hint",
         }
     }
-
-    /// Apply a full-body pose preset in exact Character Space (`+X Left`, `+Y Up`, `+Z Forward`)
-    /// calibrated directly on Haze GLB's universal Deadlock skeleton!
-    pub fn apply_pose_preset(&mut self, preset: &str, bones: &[String], basis: &BoneBasisMap) {
-        self.push_undo();
-        let f = self.current_frame.round() as i32;
-
-        let spine0 = find_primary_bone(bones, &["spine_0"]);
-        let spine1 = find_primary_bone(bones, &["spine_1"]);
-        let spine2 = find_primary_bone(bones, &["spine_2"]);
-        let neck = find_primary_bone(bones, &["neck_0", "neck"]);
-        let head = find_primary_bone(bones, &["head"]);
-        let clav_l = find_primary_bone(bones, &["clavicle_l"]);
-        let arm_u_l = find_primary_bone(bones, &["arm_upper_l"]);
-        let arm_l_l = find_primary_bone(bones, &["arm_lower_l"]);
-        let hand_l = find_primary_bone(bones, &["hand_l"]);
-        let clav_r = find_primary_bone(bones, &["clavicle_r"]);
-        let arm_u_r = find_primary_bone(bones, &["arm_upper_r"]);
-        let arm_l_r = find_primary_bone(bones, &["arm_lower_r"]);
-        let hand_r = find_primary_bone(bones, &["hand_r"]);
-        let leg_u_l = find_primary_bone(bones, &["leg_upper_l"]);
-        let leg_l_l = find_primary_bone(bones, &["leg_lower_l"]);
-        let leg_u_r = find_primary_bone(bones, &["leg_upper_r"]);
-        let leg_l_r = find_primary_bone(bones, &["leg_lower_r"]);
-
-        let mut set_c = |opt: &Option<String>, char_rot: [f32; 3]| {
-            if let Some(b) = opt {
-                let (qw, qp) = basis_for(basis, b);
-                let d = char_delta_to_bone_local(qw, qp, char_rot, [0.0; 3]);
-                self.bone_keyframes.entry(b.clone()).or_default().insert(f, d);
-            }
-        };
-
-        // Note: On Haze/Deadlock rest pose, arms hang down-and-slightly-out (~18 deg from -Y).
-        // Character space: -pitch lifts arm/leg FORWARD (+Z), +pitch bends knee BACK (-Z);
-        // +roll raises Left arm OUT/UP (+X), -roll raises Right arm OUT/UP (-X).
-        match preset {
-            "neutral" => {
-                for b in [
-                    &spine0, &spine1, &spine2, &neck, &head, &clav_l, &arm_u_l, &arm_l_l, &hand_l,
-                    &clav_r, &arm_u_r, &arm_l_r, &hand_r, &leg_u_l, &leg_l_l, &leg_u_r, &leg_l_r,
-                ] {
-                    set_c(b, [0.0, 0.0, 0.0]);
-                }
-            }
-            "relaxed" => {
-                set_c(&spine0, [2.0, -4.0, 2.0]);
-                set_c(&spine1, [3.0, -3.0, 1.0]);
-                set_c(&spine2, [-3.0, 4.0, -2.0]);
-                set_c(&neck, [-2.0, 3.0, 0.0]);
-                set_c(&head, [-3.0, 6.0, -3.0]);
-                set_c(&arm_u_l, [-6.0, 0.0, -14.0]);
-                set_c(&arm_l_l, [-18.0, 0.0, 0.0]);
-                set_c(&arm_u_r, [-6.0, 0.0, 14.0]);
-                set_c(&arm_l_r, [-18.0, 0.0, 0.0]);
-                set_c(&leg_u_l, [-5.0, 5.0, 4.0]);
-                set_c(&leg_l_l, [8.0, 0.0, 0.0]);
-                set_c(&leg_u_r, [5.0, -5.0, -3.0]);
-                set_c(&leg_l_r, [4.0, 0.0, 0.0]);
-            }
-            "combat" => {
-                set_c(&spine0, [8.0, -14.0, 0.0]);
-                set_c(&spine1, [8.0, -12.0, 0.0]);
-                set_c(&spine2, [4.0, -8.0, 0.0]);
-                set_c(&neck, [-8.0, 14.0, 0.0]);
-                set_c(&head, [-8.0, 18.0, -3.0]);
-                set_c(&arm_u_l, [-42.0, -15.0, 12.0]);
-                set_c(&arm_l_l, [-62.0, 0.0, 0.0]);
-                set_c(&arm_u_r, [-52.0, 18.0, -12.0]);
-                set_c(&arm_l_r, [-58.0, 0.0, 0.0]);
-                set_c(&leg_u_l, [-22.0, 8.0, 8.0]);
-                set_c(&leg_l_l, [28.0, 0.0, 0.0]);
-                set_c(&leg_u_r, [16.0, -8.0, -8.0]);
-                set_c(&leg_l_r, [18.0, 0.0, 0.0]);
-            }
-            "wave" => {
-                set_c(&spine1, [-4.0, 8.0, -4.0]);
-                set_c(&head, [-4.0, -6.0, -8.0]);
-                set_c(&arm_u_l, [-6.0, 0.0, -12.0]);
-                set_c(&arm_l_l, [-16.0, 0.0, 0.0]);
-                set_c(&clav_r, [0.0, 0.0, -12.0]);
-                set_c(&arm_u_r, [-20.0, 0.0, -96.0]);
-                set_c(&arm_l_r, [-78.0, 0.0, -18.0]);
-                set_c(&hand_r, [0.0, 0.0, 12.0]);
-            }
-            "victory" => {
-                set_c(&spine1, [-7.0, 0.0, 0.0]);
-                set_c(&spine2, [-6.0, 0.0, 0.0]);
-                set_c(&head, [-14.0, 0.0, 0.0]);
-                set_c(&clav_l, [0.0, 0.0, 14.0]);
-                set_c(&arm_u_l, [-18.0, 0.0, 128.0]);
-                set_c(&arm_l_l, [-26.0, 0.0, 0.0]);
-                set_c(&clav_r, [0.0, 0.0, -14.0]);
-                set_c(&arm_u_r, [-18.0, 0.0, -128.0]);
-                set_c(&arm_l_r, [-26.0, 0.0, 0.0]);
-                set_c(&leg_u_l, [0.0, 4.0, 8.0]);
-                set_c(&leg_u_r, [0.0, -4.0, -8.0]);
-            }
-            "crossed" => {
-                set_c(&spine1, [-4.0, 6.0, 0.0]);
-                set_c(&head, [4.0, -8.0, -4.0]);
-                set_c(&arm_u_l, [-36.0, -28.0, -14.0]);
-                set_c(&arm_l_l, [-74.0, -24.0, 0.0]);
-                set_c(&arm_u_r, [-34.0, 28.0, 14.0]);
-                set_c(&arm_l_r, [-72.0, 24.0, 0.0]);
-                set_c(&leg_u_l, [0.0, 4.0, 6.0]);
-                set_c(&leg_u_r, [0.0, -4.0, -6.0]);
-            }
-            _ => {}
-        }
-    }
-
-    /// Apply a quick hand/finger pose (`open`, `fist`, `point`, `peace`, `grip`) to Left or Right hand
-    /// using the universal Deadlock `finger_{thumb,index,middle,ring,pinky}_{0,1,2}_{L,R}` skeleton.
-    pub fn apply_hand_preset(&mut self, side: &str, preset: &str, bones: &[String]) {
-        self.push_undo();
-        let f = self.current_frame.round() as i32;
-        let suffix = if side == "L" { "_L" } else { "_R" };
-        // Deadlock Source 2 finger curl rotates cleanly around local Z (curl inward)
-        let curl_sign = if side == "L" { 1.0_f32 } else { 1.0_f32 };
-
-        let (thumb, index, middle, ring, pinky): (f32, f32, f32, f32, f32) = match preset {
-            "open" => (0.0, 0.0, 0.0, 0.0, 0.0),
-            "fist" => (45.0, 72.0, 76.0, 78.0, 80.0),
-            "point" => (38.0, 4.0, 74.0, 76.0, 78.0),
-            "peace" => (42.0, 4.0, 4.0, 76.0, 78.0),
-            "grip" => (32.0, 42.0, 56.0, 60.0, 62.0),
-            _ => return,
-        };
-
-        for (finger, deg) in [
-            ("thumb", thumb),
-            ("index", index),
-            ("middle", middle),
-            ("ring", ring),
-            ("pinky", pinky),
-        ] {
-            for seg in [0, 1, 2] {
-                let target = format!("finger_{finger}_{seg}{suffix}");
-                if let Some(actual) = bones.iter().find(|b| b.eq_ignore_ascii_case(&target)) {
-                    let seg_deg = if seg == 0 { deg * 0.85 } else { deg };
-                    self.bone_keyframes.entry(actual.clone()).or_default().insert(
-                        f,
-                        BonePoseDelta {
-                            rot_deg: [0.0, 0.0, seg_deg * curl_sign],
-                            pos_offset: [0.0; 3],
-                        },
-                    );
-                }
-            }
-        }
-    }
 }
 
 pub fn mirror_delta_with_basis(
@@ -1603,5 +1451,36 @@ mod animator_tests {
         // Undo restores deleted key
         st.undo();
         assert!(st.bone_keyframes["spine_0"].contains_key(&20));
+    }
+}
+
+#[cfg(test)]
+mod default_pack_tests {
+    use super::*;
+
+    /// Every bundled program animation must parse, loop seamlessly and stay in range.
+    #[test]
+    fn bundled_default_animations_parse_and_loop() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let entries: Vec<_> = scan_custom_animations(root).into_iter().filter(|e| e.is_builtin).collect();
+        let names: Vec<&str> = entries.iter().map(|e| e.anim.name.as_str()).collect();
+        for want in ["Bounce & Clap", "Arm Wave Flow", "Hype Jump", "Shoulder Shimmy Step", "Point & Pose", "Side Shuffle Groove"] {
+            assert!(names.iter().any(|n| n.contains(want)), "missing {want}: {names:?}");
+        }
+        for e in &entries {
+            let a = &e.anim;
+            assert!(a.total_frames >= 2 && a.fps > 0, "{}", a.name);
+            for (bone, track) in &a.bone_keyframes {
+                for (&f, _) in track {
+                    assert!(f >= 1 && f <= a.total_frames, "{} {bone} key {f} out of range", a.name);
+                }
+                if a.looping && a.name.contains("Default:") && track.contains_key(&1) {
+                    if let Some(last) = track.get(&a.total_frames) {
+                        let first = &track[&1];
+                        assert_eq!(format!("{first:?}"), format!("{last:?}"), "{} {bone} loop seam", a.name);
+                    }
+                }
+            }
+        }
     }
 }

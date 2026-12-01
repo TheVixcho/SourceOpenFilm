@@ -5,6 +5,8 @@
 
 mod animator;
 mod app;
+mod backgrounds;
+mod color;
 mod composition;
 mod editor;
 mod i18n;
@@ -113,8 +115,19 @@ pub(crate) enum WorkspacePage {
     Viewer,
     Animator,
     Editor,
+    /// DaVinci-style grading of the finished Editor timeline.
+    Color,
     Composition,
     Export,
+}
+
+/// Sub-sections of the Composition workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CompositionSection {
+    /// Per-hero texture management & 3D paint.
+    Textures,
+    /// Background Builder: dress maps with props and bake them into a `.glb`.
+    Backgrounds,
 }
 
 /// What the Export page produces.
@@ -143,6 +156,8 @@ pub(crate) struct ExportLayers {
     pub(crate) particles: bool,
     pub(crate) post_fx: bool,
     pub(crate) camera_keyframes: bool,
+    /// Apply the Color page grade to exported frames.
+    pub(crate) color_grade: bool,
 }
 
 impl Default for ExportLayers {
@@ -153,6 +168,7 @@ impl Default for ExportLayers {
             particles: true,
             post_fx: true,
             camera_keyframes: true,
+            color_grade: true,
         }
     }
 }
@@ -422,6 +438,18 @@ pub(crate) struct StudioApp {
     pub(crate) pending_face_focus_glb: Option<PathBuf>,
     /// Inline collapsible Deadlock visual style tuner bar in the viewport header.
     pub(crate) show_deadlock_style_bar: bool,
+    /// Active Composition sub-section (Textures / Backgrounds).
+    pub(crate) comp_section: CompositionSection,
+    /// Background Builder state + its own dedicated renderer (never Editor's).
+    pub(crate) bg_builder: backgrounds::BackgroundBuilderState,
+    pub(crate) bg_settings: Arc<Mutex<ViewportSettings>>,
+    pub(crate) bg_renderer: Option<Arc<Mutex<ViewportRenderer>>>,
+    /// Color page grade + UI state.
+    pub(crate) color: color::ColorState,
+    /// 3D map whose lights must be copied into Lights once it finishes loading.
+    pub(crate) pending_map_setup: Option<PathBuf>,
+    /// Editor → Library (thumbnail grid + background thumbnail renderer).
+    pub(crate) library: app::asset_library::LibraryState,
     pub(crate) state: Arc<Mutex<SharedState>>,
 }
 
@@ -556,6 +584,10 @@ impl StudioApp {
             init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Paint viewport", &state);
         let (vpk_preview_settings, vpk_preview_renderer) =
             init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "VPK preview viewport", &state);
+        let (bg_settings, bg_renderer) =
+            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Background Builder viewport", &state);
+        let (thumb_settings, thumb_renderer) =
+            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Thumbnail renderer", &state);
 
         let mut app = Self {
             render_fps: cfg.default_fps,
@@ -618,9 +650,18 @@ impl StudioApp {
             app_icon_tex: load_app_icon_texture(&cc.egui_ctx),
             pending_face_focus_glb: None,
             show_deadlock_style_bar: false,
+            comp_section: CompositionSection::Textures,
+            bg_builder: backgrounds::BackgroundBuilderState::default(),
+            bg_settings,
+            bg_renderer,
+            color: color::ColorState::default(),
+            pending_map_setup: None,
+            library: app::asset_library::LibraryState::new(thumb_settings, thumb_renderer),
             state,
         };
         app.refresh_workspace();
+        app.bg_builder.saved = backgrounds::list_saved_backgrounds(&app.root());
+        app.color.refresh_presets(&app.root());
         // Hard safety: if a clone already exists, lock onto it immediately so no
         // code path can read the game's original files.
         app.enforce_clone_only();

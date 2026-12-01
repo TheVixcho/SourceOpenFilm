@@ -34,9 +34,12 @@ For a full human-oriented walkthrough of how every subsystem connects, see [docs
 | `scenes/templates/` | Base `.blend` lighting/camera templates. |
 | `scenes/projects/` | Working cinematic `.blend` files (git-ignored). |
 | `scenes/editor_projects/` | Saved `.sofedit.json` multi-channel Editor projects (git-ignored). |
+| `scenes/backgrounds/` | Background Builder output: `<slug>/<slug>.glb` (merged props) + `.sofbg.json` layout (git-ignored). |
+| `scenes/color_presets/` | Saved Color page grades (`.sofgrade.json`, git-ignored). |
 | `renders/` | Rendered frames and final videos (git-ignored). |
 | `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), and `.vpcf` particle parser (`parse_vpcf.py`). |
 | `scripts/blender/` | Headless Blender import, Deadlock NPR shader builder (`deadlock_shader.py`), and animation/editor baking (`import_glb.py`, `animations.py`). |
+| `scripts/animations/` | `build_default_dances.py`: regenerates the bundled original social-style dance loops in `assets/default_animations/`. |
 | `scripts/render/` | Blender + `ffmpeg` video rendering (`render_video.py`). |
 | `scripts/update/` | GitHub Release / Pre-Release self-updater (`self_update.py`). |
 | `addon/sourceopenfilm/` | Blender N-panel addon & startup preview helper (`__init__.py`, `open_preview.py`). |
@@ -69,10 +72,18 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/facial_rig.rs` | 13-pin anatomical facial landmark calibration, `FacialPose`, Character-Space basis math, and `.sofanim` types. |
 | `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
+| `app/asset_library.rs` | Editor → Library: thumbnail grid (backgrounds, characters, props, VFX), drag & drop onto the viewport, background thumbnail renderer + `assets/_thumbs/` cache. |
+| `editor/bone_pose.rs` | Viewport bone posing (Shift+drag / Bones mouse mode, camera-relative trackball) and anatomical joint limits. |
+| `viewport3d/shadows.rs` | Channel shadow casters (sun map) and the key point-light perspective shadow map. |
+| `app/map_setup.rs` | Auto map setup on map load: entity layer (`default_ents.glb`, all animations), map lights → Lights, shadow light pick. |
 | `viewport3d/paint_gpu.rs` | GPU offscreen UV+PrimID pick pass, 3D texture brush rasterization, dirty-rect uploads, and undo stack. |
-| `editor/{mod,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, left inspector (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
+| `editor/{mod,effects,transform_keys,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, left inspector (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
 | `animator/{mod,panels_ui,dopesheet_ui}.rs` | Pose & Facial Animator state, Facial/Pose/Library panels, and Dope-Sheet keyframe timeline. |
 | `composition.rs` | 2D/3D texture painting studio and per-hero custom texture library. |
+| `backgrounds/{mod,glb_merge}.rs` | Background Builder state, `.sofbg.json` save/load, and the multi-GLB → single-GLB merger (props saved in map-local space). |
+| `app/background_builder.rs` | Composition → Backgrounds page: prop library drag & drop, dedicated `bg_renderer` viewport, prop gizmo/move, Editor hand-off. |
+| `color/{mod,ui}.rs` | Color page grade model (serial corrector nodes, wheels, curves, HSL qualifier, `.cube` LUTs, spatial FX), CPU 33³ LUT bake, and widgets. |
+| `app/color_page.rs` | Color page (after Editor): read-only timeline viewer with before/after wipe, node graph, palettes. Grade applies only on Color + Export. |
 | `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |
 
 ---

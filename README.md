@@ -18,13 +18,21 @@ Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**
   - **Persistent Multi-Model Channels:** add multiple heroes, props, or maps; switching channels or clicking a 3D model in the viewport never reloads GPU assets or resets the camera.
   - **Direct 3D Manipulation:** toggle **Move Model** (or hold `Alt + Drag` anytime) to drag models directly in the 3D viewport (`Shift + Drag` for vertical height), plus **Place at Camera** to drop the active model dead-center into your current camera view inside huge maps.
   - **Deadlock Illustrated Visual Mode:** authentic Valve-inspired NPR shading (Half-Lambert² + soft color ramp, cool/warm shadow tint, directional Fresnel rim light, stylized specular cutoff, subtle dark-albedo outline, AgX tone mapping & bloom, plus global presets and sliders).
-  - **Multi-Track Timeline:** Animation Clips (split, trim, drag, duplicate), Bone & Facial Keyframes, Camera Keyframes, Light Keyframes, 3D Particles (`.vpcf_c` + presets), Image / 3D Map Backgrounds, Post-FX, and self-contained `.sofedit.json` project save/load.
+  - **Multi-Track Timeline:** Animation Clips (split, trim, drag, duplicate), Bone & Facial Keyframes, Camera Keyframes, Light Keyframes, 3D Particles (`.vpcf_c` + presets), Image / 3D Map Backgrounds, and self-contained `.sofedit.json` project save/load.
+  - **Per-Model FX & Movement Keys:** exposure, contrast, saturation, temperature, hue and tint clips on each model's FX lane (plus an Environment lane), all keyframeable; position/rotation/scale keyframes (`K`) with Linear / Smooth / Hold easing.
+  - **Library:** video-editor style thumbnail grid of backgrounds, characters, props and VFX — drag a card into the viewport to place it.
+  - **Direct Bone Posing:** `Shift + Drag` a joint (or switch the mouse to *Bones*) with optional joint limits so poses stay natural.
+  - **Automatic Map Setup:** loading `dl_hideout` adds its animated NPCs & props, copies the map's lights into *Lights*, and enables character/prop shadows plus a key lamp shadow.
+- **Color (DaVinci-style Grading)**
+  - Serial node grading of the finished shot: Lift/Gamma/Gain/Offset wheels, Y/R/G/B curves, HSL qualifier, `.cube` LUTs, glow/sharpen/vignette/grain, before/after wipe, grade presets, and whole-frame Video FX (letterbox, fades, bloom…). Applied on the Color page and in Export only — the edit is never touched.
 - **Animator & Face Editor**
   - Dedicated **Face Editor** with 13 interactive 3D facial control pins, automatic hero landmark calibration, mirror/asymmetric posing, and lip-sync visemes.
   - Body Pose editor with Character-Space sliders, clickable 3D joint handles, Dope-Sheet timeline, and portable `.sofanim.json` sharing.
-  - **6 Built-in Default Deadlock Practice Animations & Dances** (`assets/default_animations/`) with full editable bone + facial keyframes (Funky Groove Dance, Robot Pop Dance, Victory Fist Pump Dance, Friendly Wave & Smile, Hero Breathing Idle, Dialogue & Facial Practice).
+  - **12 Built-in Program Animations & Dances** (`assets/default_animations/`) with full editable bone + facial keyframes, loadable from *Base Animation*: the 6 practice animations plus 6 original social-style dances (Bounce & Clap, Arm Wave Flow, Hype Jump, Shoulder Shimmy Step, Point & Pose, Side Shuffle Groove). Regenerate with `scripts/animations/build_default_dances.py`.
+  - Opening the mouth now carries teeth, tongue and the modeled mouth interior with the jaw.
 - **Composition & Export**
   - Real-time 3D texture painting with undo/reset and non-destructive texture overrides.
+  - **Background Builder** (*Composition → Backgrounds*): drag & drop props onto a map and save them as one merged `.glb` (+ re-editable `.sofbg.json`) in `scenes/backgrounds/`, usable from *Editor → Environment*.
   - Direct OpenGL frame/video capture (`PNG`, `JPG`, `MP4`, `WebM`, `MOV` via `ffmpeg`) or headless **Blender** baking & **Cycles RT** snapshots.
 - **UI & i18n**
   - Clean dark Studio theme using **Google Material Symbols** (Apache License 2.0).

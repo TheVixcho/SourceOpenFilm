@@ -13,6 +13,11 @@ scenes/projects/*
 !scenes/projects/.gitkeep
 scenes/editor_projects/*
 !scenes/editor_projects/.gitkeep
+# Background Builder output (merged prop .glb + copied Valve textures) and Color grade presets
+scenes/backgrounds/*
+!scenes/backgrounds/.gitkeep
+scenes/color_presets/*
+!scenes/color_presets/.gitkeep
 *.blend1
 *.blend2
 

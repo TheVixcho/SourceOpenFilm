@@ -23,7 +23,9 @@ studio/ (Rust + eframe/egui + OpenGL 3.3)
    ├── Viewer     → Browse library & VPKs with live 3D / VFX preview
    ├── Editor     → Multi-channel scene staging, Shaders, VFX, Camera/Light/Pose timeline
    ├── Animator   → 13-pin Facial Editor, Body Pose sliders & Dope-Sheet timeline (.sofanim.json)
-   ├── Paint (3D) → Dedicated isolated 3D texture painting & per-hero texture library
+   ├── Composition→ Textures: isolated 3D texture painting & per-hero texture library
+   │               Backgrounds: drag & drop props onto a map → merged props .glb (scenes/backgrounds/)
+   ├── Color      → DaVinci-style grading of the finished Editor shot (never edits the timeline)
    └── Export     → Direct OpenGL + ffmpeg video/image capture OR headless Blender Cycles baking
 ```
 
@@ -36,7 +38,7 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 ### Application Shell & Pipelines (`main.rs` + `app/`)
 
 - **`main.rs`** — Crate entrypoint (`fn main`), `PathsConfig`, `SharedState`, and `StudioApp` struct definition.
-- **`app/workspace_shell.rs`** — Top navigation bar (Viewer / Editor / Animator / Paint / Export / Settings), background task polling, and active workspace routing.
+- **`app/workspace_shell.rs`** — Bottom page switcher (Viewer / Composition / Animator / Editor / Color / Export) + Settings, background task polling, and active workspace routing.
 - **`app/viewer_ui.rs`** — Asset Library browser, filterable VPK Explorer (Heroes, Maps, Props, Particles, Materials) with right-hand live 3D/particle preview, Sources tab, and first-launch VPK Clone Gate.
 - **`app/viewport_panels.rs`** — Interactive 3D viewport wrappers: orbit/pan/zoom, Editor direct 3D model gizmos (`Alt + Drag`, *Place at Camera*), Animator 13-pin facial handles & joint gizmos, and dedicated 3D Paint viewport.
 - **`app/vpk_pipeline.rs`** — Background threads invoking `extract_vpk.py`, `parse_vpcf.py`, read-only VPK cloning into `vpk_mirror/`, and headless Blender scene generation/Cycles RT snapshots.
@@ -66,6 +68,10 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 - **`viewport3d/facial_rig.rs`** — 13-pin anatomical facial calibration, `FacialPose` math, Character-Space bone basis helpers, and `.sofanim.json` data structures.
 - **`viewport3d/skeletal_anim.rs`** — Iterative topological bone evaluation, lazy glTF animation channel decoding, custom `.sofanim` baking, and RGBA32F joint-matrix texture uploads.
 - **`viewport3d/particles.rs`** — `ParticleEmitter`, compound multi-layer `.vpcf.json` asset parser, local VFX scanner, and deterministic billboard simulation.
+- **`app/asset_library.rs`** — Editor *Library* tab: video-editor style card grid with thumbnails. Model thumbnails are rendered by a dedicated offscreen `ViewportRenderer` (`pump` from a 1×1 paint callback, one job at a time) and cached in `assets/_thumbs/`; maps are captured from the Editor view the first time they load (skybox until then); saved backgrounds get `thumb.png` when saved in the builder. Cards are `dnd_drag_source`s; dropping on the Editor viewport applies them at the ground hit point.
+- **`editor/bone_pose.rs`** — Shift + drag on a joint (or *Mouse: bones* mode) rotates it around the camera up/right axes, converted to the bone-local delta stored on the timeline; *Joint limits* caps each bone's total rotation by anatomy class (fingers 95°, neck 70°, spine 50°…).
+- **`viewport3d/shadows.rs`** — Characters/props (skinned, last frame's pose) cast into the sun shadow map, plus a second perspective shadow map from the one point light flagged `cast_shadows` (interiors such as the hideout lobby).
+- **`app/map_setup.rs`** — Automatic map setup when a 3D map becomes the Editor background: adds the map entity layer (`default_ents.glb`: NPCs and animated props, all animations playing on the timeline clock via `ChannelRenderState::all_anims`), then copies the map's light entities into the editable Lights list (`map_lights_as_custom`) and marks the lamp lighting the framed area as the shadow light.
 - **`viewport3d/paint_gpu.rs`** — Offscreen `RGBA32F` UV+PrimitiveID pick pass, 3D brush stroke rasterizer, dirty-rect texture sub-uploads, and 32-step undo stack.
 
 ---
@@ -75,12 +81,16 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 - **`editor/`** — Video-editor style multi-model staging:
   - `mod.rs`: `EditorState`, `ModelChannel`, clip split/trim/duplicate, keyframe move/delete, camera/light interpolation, and `.sofedit.json` serialization.
   - `left_panel.rs`: Inspector tabs (*Models*, *Parts*, *Shaders*, *Camera*, *Lights*, *Effects*, *Background*).
-  - `timeline_ui.rs`: Multi-channel clip tracks, selectable/draggable Bone, Camera & Light keyframes (`Delete`/`Backspace` to remove), and live Animation Browser.
+  - `effects.rs`: per-model timeline effects (`FxClip`: exposure, contrast, saturation, temperature, hue, tint) with value keyframes; each model and the environment has its own FX lane. Evaluated into `ModelFx` per channel (`ChannelRenderState::fx`) / `ViewportSettings::env_fx` and applied at the end of `MESH_FS` for that model only.
+  - `transform_keys.rs`: per-model movement keyframes (`TransformKey`: position/rotation/scale + Linear/Smooth/Hold easing). Keyed models follow their path on playback/scrub/Export; while the playhead is parked the active model can be moved freely and keyed (`K`, *Key position*, or Auto-key).
+  - `timeline_ui.rs`: Environment lane (map/image background) + FX lanes under every model, multi-channel clip tracks, selectable/draggable Bone, Camera & Light keyframes (`Delete`/`Backspace` to remove), and live Animation Browser.
 - **`animator/`** — Character pose & facial animation authoring:
   - `mod.rs`: `AnimatorState`, facial/body/hand presets, L/R mirror math, and `.sofanim.json` save/load.
   - `panels_ui.rs`: *Facial*, *Body Pose*, *Bone Inspector*, and *Library* tabs.
   - `dopesheet_ui.rs`: Bottom Dope-Sheet timeline (`All`, `Facial`, and per-bone rows) with click selection, drag-to-move, and `Delete` + `Ctrl+Z` undo.
 - **`composition.rs`** — 2D/3D hero texture painting workspace and persistent per-hero custom texture library (`assets/textures/<hero>/`).
+- **`backgrounds/`** + **`app/background_builder.rs`** — Composition → *Backgrounds*. The user picks a map, drags props from the library into a dedicated viewport (`bg_renderer`, never the Editor's), and moves/rotates them. *Save* merges every placed prop into ONE `.glb` (`glb_merge.rs` remaps all glTF indices into a single BIN chunk and copies textures next to it) expressed in the **map's local space**, plus a re-editable `.sofbg.json`. In the Editor (*Environment → Saved background*) the map loads as the 3D environment and the props `.glb` becomes a channel with `follow_env = true`, so it always mirrors the map transform.
+- **`color/`** + **`app/color_page.rs`** — *Color* page (between Editor and Export). A serial chain of corrector nodes (Lift/Gamma/Gain/Offset wheels, contrast/pivot, saturation, hue, white balance, Y/R/G/B curves, HSL qualifier, `.cube` LUTs) is baked on the CPU into a 33³ 3D LUT; glow/sharpen/vignette/grain are summed into uniforms. `POST_QUAD_FS` applies it as the final stage only when `ViewportSettings::color_grade_active` (Color page and Export with the *Color grade* layer), so the Editor always shows the ungraded edit. Whole-frame video effects (`VideoPostFx`: letterbox, fades, bloom, vignette, grain, CA) are edited in Color → *Video FX* and only render when `ViewportSettings::finishing_active` (Color page / Export). The grade is stored in the `.sofedit.json` project (`color_grade`); presets go to `scenes/color_presets/`.
 - **`theme.rs`**, **`icons.rs`**, **`i18n.rs`** — Dark Studio palettes, embedded Google Material Symbols, and English/Spanish JSON translations (`config/i18n/{en,es}.json`).
 
 ---

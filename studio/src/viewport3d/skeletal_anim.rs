@@ -285,6 +285,7 @@ pub(super) fn evaluate_nodes_raw(
     time_raw: f32,
     overrides: Option<(&HashMap<String, BTreeMap<i32, BonePoseDelta>>, &HashMap<String, usize>, f32, AnimEasing)>,
     facial: Option<(&HashMap<String, usize>, &[Quat], &[Quat], FacialPose, &FaceCalibration)>,
+    extra_anims: &[&LoadedAnim],
 ) -> Vec<Mat4> {
     let n = nodes.len();
     let mut t_arr: Vec<Vec3> = nodes.iter().map(|nd| nd.base_t).collect();
@@ -292,52 +293,10 @@ pub(super) fn evaluate_nodes_raw(
     let mut s_arr: Vec<Vec3> = nodes.iter().map(|nd| nd.base_s).collect();
 
     if let Some(anim) = anim {
-        let dur = anim.duration.max(0.0001);
-        let t = time_raw % dur;
-        for ch in anim.channels.as_deref().unwrap_or(&[]) {
-            if ch.node >= n || ch.timestamps.is_empty() {
-                continue;
-            }
-            let (i0, i1, alpha) = find_keyframes(&ch.timestamps, t);
-            let step = matches!(ch.interpolation, gltf::animation::Interpolation::Step);
-            let cubic = matches!(ch.interpolation, gltf::animation::Interpolation::CubicSpline);
-            match &ch.data {
-                ChannelData::Translation(vals) if !vals.is_empty() => {
-                    let (a, b) = if cubic {
-                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
-                    } else {
-                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
-                    };
-                    let val = if step { a } else { a.lerp(b, alpha) };
-                    if val.is_finite() {
-                        t_arr[ch.node] = val;
-                    }
-                }
-                ChannelData::Rotation(vals) if !vals.is_empty() => {
-                    let (a, b) = if cubic {
-                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
-                    } else {
-                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
-                    };
-                    let val = if step { a } else { a.slerp(b, alpha) };
-                    if val.length_squared() > 1e-8 && val.is_finite() {
-                        r_arr[ch.node] = val.normalize();
-                    }
-                }
-                ChannelData::Scale(vals) if !vals.is_empty() => {
-                    let (a, b) = if cubic {
-                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
-                    } else {
-                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
-                    };
-                    let val = if step { a } else { a.lerp(b, alpha) };
-                    if val.is_finite() {
-                        s_arr[ch.node] = val;
-                    }
-                }
-                _ => {}
-            }
-        }
+        apply_anim_channels(anim, time_raw, n, &mut t_arr, &mut r_arr, &mut s_arr);
+    }
+    for extra in extra_anims {
+        apply_anim_channels(extra, time_raw, n, &mut t_arr, &mut r_arr, &mut s_arr);
     }
 
     if let Some((node_by_name, rw, rp, fp, cal)) = facial {
@@ -394,7 +353,16 @@ pub(super) fn evaluate_nodes(
         time_raw,
         overrides.map(|(m, f, e)| (m, &scene.node_by_name, f, e)),
         facial_arg,
+        &[],
     )
+}
+
+/// Pose with EVERY animation of the scene playing at once (each looping on its
+/// own duration). Used for map entity layers (e.g. `default_ents.glb`) where
+/// each glTF animation drives a different NPC / prop.
+pub(super) fn evaluate_nodes_all_anims(scene: &GpuScene, time_raw: f32) -> Vec<Mat4> {
+    let anims: Vec<&LoadedAnim> = scene.animations.iter().filter(|a| a.channels.is_some()).collect();
+    evaluate_nodes_raw(&scene.nodes, &scene.topo_order, None, time_raw, None, None, &anims)
 }
 
 /// Compile and inject all user-authored `.sofanim.json` animations into a `GpuScene`
@@ -658,4 +626,61 @@ pub(super) unsafe fn upload_identity_texture(gl: &glow::Context, tex: glow::Nati
         glow::FLOAT,
         Some(bytes),
     );
+}
+
+/// Sample every channel of `anim` at `time_raw` (looped) into the TRS arrays.
+fn apply_anim_channels(
+    anim: &LoadedAnim,
+    time_raw: f32,
+    n: usize,
+    t_arr: &mut [Vec3],
+    r_arr: &mut [Quat],
+    s_arr: &mut [Vec3],
+) {
+        let dur = anim.duration.max(0.0001);
+        let t = time_raw % dur;
+        for ch in anim.channels.as_deref().unwrap_or(&[]) {
+            if ch.node >= n || ch.timestamps.is_empty() {
+                continue;
+            }
+            let (i0, i1, alpha) = find_keyframes(&ch.timestamps, t);
+            let step = matches!(ch.interpolation, gltf::animation::Interpolation::Step);
+            let cubic = matches!(ch.interpolation, gltf::animation::Interpolation::CubicSpline);
+            match &ch.data {
+                ChannelData::Translation(vals) if !vals.is_empty() => {
+                    let (a, b) = if cubic {
+                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
+                    } else {
+                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
+                    };
+                    let val = if step { a } else { a.lerp(b, alpha) };
+                    if val.is_finite() {
+                        t_arr[ch.node] = val;
+                    }
+                }
+                ChannelData::Rotation(vals) if !vals.is_empty() => {
+                    let (a, b) = if cubic {
+                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
+                    } else {
+                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
+                    };
+                    let val = if step { a } else { a.slerp(b, alpha) };
+                    if val.length_squared() > 1e-8 && val.is_finite() {
+                        r_arr[ch.node] = val.normalize();
+                    }
+                }
+                ChannelData::Scale(vals) if !vals.is_empty() => {
+                    let (a, b) = if cubic {
+                        (vals[(i0 * 3 + 1).min(vals.len() - 1)], vals[(i1 * 3 + 1).min(vals.len() - 1)])
+                    } else {
+                        (vals[i0.min(vals.len() - 1)], vals[i1.min(vals.len() - 1)])
+                    };
+                    let val = if step { a } else { a.lerp(b, alpha) };
+                    if val.is_finite() {
+                        s_arr[ch.node] = val;
+                    }
+                }
+                _ => {}
+            }
+        }
 }

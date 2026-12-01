@@ -54,7 +54,7 @@ impl eframe::App for StudioApp {
         if self.page != self.last_page {
             // Autosave Editor work whenever we leave the Editor page so nothing
             // is lost switching to Viewer/Animator/Composition or on restart.
-            if self.last_page == WorkspacePage::Editor {
+            if matches!(self.last_page, WorkspacePage::Editor | WorkspacePage::Color) {
                 self.autosave_editor_project();
             }
             match self.page {
@@ -77,7 +77,7 @@ impl eframe::App for StudioApp {
                     }
                     self.viewport_settings.lock().unwrap().show_skeleton = !in_face;
                 }
-                WorkspacePage::Editor => {
+                WorkspacePage::Editor | WorkspacePage::Color => {
                     self.viewport_settings.lock().unwrap().use_editor_channels = true;
                     if let Some((bg_kind, bg_path)) = self.pending_editor_bg.take() {
                         self.request_viewport_background(bg_kind, bg_path);
@@ -131,7 +131,8 @@ impl eframe::App for StudioApp {
                 self.pending_face_focus_glb = None;
                 self.focus_camera_on_face();
             }
-        } else if self.page == WorkspacePage::Editor && !self.show_settings {
+        } else if matches!(self.page, WorkspacePage::Editor | WorkspacePage::Color) && !self.show_settings {
+            let on_color = self.page == WorkspacePage::Color;
             let active_ch_loaded = self
                 .viewport_renderer
                 .as_ref()
@@ -158,8 +159,12 @@ impl eframe::App for StudioApp {
             // store keyframes.
             let cur_i = self.editor.current_frame.round() as i32;
             let frame_changed = cur_i != self.editor.last_cam_applied_frame;
-            let apply_cam =
-                self.editor.follow_camera_timeline && (self.editor.playing || frame_changed);
+            // The Color page always shows the finished shot through the timeline camera.
+            let apply_cam = if on_color {
+                true
+            } else {
+                self.editor.follow_camera_timeline && (self.editor.playing || frame_changed)
+            };
             self.editor.last_cam_applied_frame = cur_i;
             let mut vp = self.viewport_settings.lock().unwrap();
             vp.bone_easing = viewport3d::AnimEasing::Linear;
@@ -169,9 +174,10 @@ impl eframe::App for StudioApp {
             }
             drop(vp);
             self.sync_editor_channel_pool();
+            self.poll_map_auto_setup();
             // Throttled autosave so a crash or window close never loses recent
             // Editor work (clips, bones, channels, transforms, env, camera).
-            if self.last_editor_autosave.elapsed().as_secs() >= 5 {
+            if !on_color && self.last_editor_autosave.elapsed().as_secs() >= 5 {
                 self.autosave_editor_project();
                 self.last_editor_autosave = std::time::Instant::now();
             }
@@ -193,6 +199,31 @@ impl eframe::App for StudioApp {
                     vp.yaw += dt * 0.65;
                 }
             }
+        }
+
+        // Color page grade: active on the Color page and on Export (when its layer is on),
+        // never in the Editor — grading only ever touches the finished image.
+        {
+            let export_grade = self.export.layers.color_grade
+                && (self.export_job.is_some() || self.page == WorkspacePage::Export);
+            let grade_on = !self.show_settings
+                && self.color.grade.enabled
+                && (self.page == WorkspacePage::Color || export_grade);
+            let baked = if grade_on { self.color.ensure_baked() } else { None };
+            let wipe = if self.page == WorkspacePage::Color && self.color.wipe_enabled {
+                self.color.wipe.clamp(0.01, 0.99)
+            } else {
+                0.0
+            };
+            let finishing = !self.show_settings
+                && (self.page == WorkspacePage::Color
+                    || self.page == WorkspacePage::Export
+                    || self.export_job.is_some());
+            let mut vp = self.viewport_settings.lock().unwrap();
+            vp.finishing_active = finishing;
+            vp.color_grade_active = grade_on;
+            vp.color_grade = baked;
+            vp.color_wipe = wipe;
         }
 
         // Advance the independent Viewer preview (its own animation/auto-rotate).
@@ -248,7 +279,8 @@ impl eframe::App for StudioApp {
                     && ((self.page == WorkspacePage::Editor
                         && (self.editor.playing || previewing_anim || vp.auto_rotate))
                         || (self.page == WorkspacePage::Animator
-                            && (self.animator.playing || vp.auto_rotate))));
+                            && (self.animator.playing || vp.auto_rotate))
+                        || (self.page == WorkspacePage::Color && self.editor.playing)));
             drop(vp);
             // The Viewer library uses the independent preview renderer (supports models + live particles).
             let preview_active = self.page == WorkspacePage::Viewer
@@ -275,7 +307,19 @@ impl eframe::App for StudioApp {
                 pv.loading_glb.is_some()
                     || (pv.loaded_glb.is_some() && (self.composition.painting || pv.auto_rotate))
             };
-            editor_active || preview_active || vpk_preview_active || paint_active
+            // Background Builder renderer (map / props still streaming in).
+            let bg_active = self.page == WorkspacePage::Composition
+                && self.comp_section == CompositionSection::Backgrounds
+                && {
+                    let loading_props = self
+                        .bg_renderer
+                        .as_ref()
+                        .and_then(|r| r.lock().ok())
+                        .map(|r| r.any_channel_loading())
+                        .unwrap_or(false);
+                    loading_props || self.bg_settings.lock().unwrap().loading_env.is_some()
+                };
+            editor_active || preview_active || vpk_preview_active || paint_active || bg_active
         };
 
         let newly_cloned = {
@@ -369,7 +413,7 @@ impl eframe::App for StudioApp {
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let total_w = ui.available_width();
-                    let bar_w = 660.0_f32;
+                    let bar_w = 790.0_f32;
                     ui.add_space(((total_w - bar_w) * 0.5).max(0.0));
 
                     for (target_page, icon, key) in [
@@ -377,6 +421,7 @@ impl eframe::App for StudioApp {
                         (WorkspacePage::Composition, Icon::Brush, "page_composition"),
                         (WorkspacePage::Animator, Icon::Animation, "page_animator"),
                         (WorkspacePage::Editor, Icon::Movie, "page_editor"),
+                        (WorkspacePage::Color, Icon::Tune, "page_color"),
                         (WorkspacePage::Export, Icon::Download, "page_export"),
                     ] {
                         let active = !self.show_settings && self.page == target_page;
@@ -609,7 +654,8 @@ impl eframe::App for StudioApp {
                         // tracks never overflow into the viewport above.
                         let n_ch = self.editor.channels.len().max(1) as f32;
                         let row_h = if n_ch <= 3.0 { 29.0 } else { (29.0 - (n_ch - 3.0) * 2.0).max(18.0) };
-                        let tracks_h = 24.0 + (n_ch + 2.0) * (row_h + 5.0);
+                        // Each model + the environment has a clip row and an FX lane (15 px).
+                        let tracks_h = 24.0 + (n_ch + 1.0) * (row_h + 22.0) + 2.0 * (row_h + 5.0);
                         let timeline_h = (155.0 + tracks_h).clamp(250.0, (avail_h - 240.0).max(250.0));
                         let top_h = (avail_h - timeline_h - 8.0).max(240.0);
                         let (char_base_center, part_groups, scene_materials) = self
@@ -638,6 +684,7 @@ impl eframe::App for StudioApp {
                                         &self.i18n,
                                         &local_glbs,
                                         &local_maps,
+                                        &self.bg_builder.saved,
                                         &scenes,
                                         &mut self.preview_glb,
                                         &mut self.import_source_glb,
@@ -651,6 +698,9 @@ impl eframe::App for StudioApp {
                                         self.render_fps,
                                         busy,
                                     );
+                                }
+                                if self.editor.sub_tab == editor::EditorSubTab::Library {
+                                    self.draw_editor_library(&mut cols[0], &local_glbs, &local_maps, &local_particles);
                                 }
                                 self.draw_viewport_panel(&mut cols[1], busy, true);
                             });
@@ -678,6 +728,7 @@ impl eframe::App for StudioApp {
                             pending_action = timeline_action;
                         }
 
+                        self.apply_library_drop();
                         match pending_action {
                             EditorAction::None => {}
                             EditorAction::LoadGlb(glb) => {
@@ -708,24 +759,7 @@ impl eframe::App for StudioApp {
                                 }
                             }
                             EditorAction::SetBackground(kind, path) => {
-                                self.pending_editor_bg = None;
-                                if kind == BackgroundKind::Env3D {
-                                    if let Some(ref p) = path {
-                                        if viewport3d::is_hideout_map(p) {
-                                            self.editor.env_scale = 1.0;
-                                            self.editor.env_rot_y = 0.0;
-                                            let origin = viewport3d::hideout_lobby_env_origin(1.0, 0.0);
-                                            self.editor.env_pos = origin;
-                                            let mut vp = self.viewport_settings.lock().unwrap();
-                                            vp.env_scale = 1.0;
-                                            vp.env_rot_y = 0.0;
-                                            vp.env_pos = origin;
-                                            vp.use_map_lights = true;
-                                            viewport3d::frame_camera_on_lobby_origin(&mut vp);
-                                        }
-                                    }
-                                }
-                                self.request_viewport_background(kind, path);
+                                self.set_editor_background(kind, path);
                             }
                             EditorAction::LoadVpkParticleList => {
                                 self.load_vpk_particles();
@@ -825,6 +859,15 @@ impl eframe::App for StudioApp {
                             EditorAction::RemoveChannel(idx) => {
                                 self.editor.remove_channel(idx);
                                 self.sync_editor_channel_pool();
+                            }
+                            EditorAction::ResetMapLights => {
+                                if let Some(map) = self.editor.bg_path.clone() {
+                                    self.pending_map_setup = Some(map);
+                                    self.poll_map_auto_setup();
+                                }
+                            }
+                            EditorAction::ApplySavedBackground(bg) => {
+                                self.apply_saved_background_to_editor(&bg);
                             }
                             EditorAction::PlaceInLobby(env_origin) => {
                                 self.editor.env_pos = env_origin;
@@ -1036,7 +1079,39 @@ impl eframe::App for StudioApp {
                         self.draw_viewer_page(ui, busy);
                     }
 
+                    WorkspacePage::Color => {
+                        self.draw_color_page(ui);
+                    }
+
                     WorkspacePage::Composition => {
+                        // Section switch: hero Textures vs. Background Builder.
+                        theme::card_frame().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for (sec, icon, key) in [
+                                    (CompositionSection::Textures, Icon::Brush, "comp_sec_textures"),
+                                    (CompositionSection::Backgrounds, Icon::Public, "comp_sec_backgrounds"),
+                                ] {
+                                    let lbl = self.i18n.t(key);
+                                    let active = self.comp_section == sec;
+                                    if ui.add(icons::toggle_button(&ctx, active, icon, &lbl)).clicked() && !active {
+                                        if self.composition.painting {
+                                            self.composition.painting = false;
+                                            self.composition.last_paint_pos = None;
+                                            if let Some(ref r) = self.paint_renderer {
+                                                if let Ok(mut guard) = r.lock() {
+                                                    guard.cancel_paint();
+                                                }
+                                            }
+                                        }
+                                        self.comp_section = sec;
+                                    }
+                                }
+                            });
+                        });
+                        if self.comp_section == CompositionSection::Backgrounds {
+                            self.draw_background_builder(ui, &local_glbs, &local_maps);
+                            return;
+                        }
                         // Direct model selector inside Composition (never loads any background
                         // and never changes Editor's scene or channels).
                         let mut picked_paint_glb: Option<PathBuf> = None;

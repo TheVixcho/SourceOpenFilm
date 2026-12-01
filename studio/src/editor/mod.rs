@@ -18,6 +18,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 
 
+pub mod bone_pose;
+pub mod effects;
+pub mod transform_keys;
 mod left_panel;
 mod timeline_ui;
 
@@ -40,6 +43,8 @@ pub enum SelectedEditorKey {
     Bone(i32),
     Camera(i32),
     Light(i32),
+    /// Position/rotation/scale key of the active model.
+    Transform(i32),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -111,6 +116,8 @@ pub struct EditorBakeSpec {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EditorSubTab {
+    /// Video-editor style asset browser (thumbnail grid, drag & drop).
+    Library,
     Character,
     Bones,
     Shaders,
@@ -233,6 +240,24 @@ pub struct EditorState {
     /// Video-editor direct-manipulation mode: dragging in the 3D viewport moves
     /// the selected channel's 3D position instead of orbiting the camera.
     pub move_model_mode: bool,
+    /// Timeline FX clips applied to the 3D environment only.
+    pub env_fx_clips: Vec<effects::FxClip>,
+    /// Selected effect clip (timeline FX lanes / Effects panel).
+    pub selected_fx: Option<effects::FxSel>,
+    pub fx_drag: Option<effects::FxDrag>,
+    /// Effects panel edits the environment instead of the active model.
+    pub fx_target_env: bool,
+    pub next_fx_id: u64,
+    /// Last frame the transform keys were applied at (detects scrub / playback).
+    pub last_xform_frame: i32,
+    /// Moving a keyed model while parked writes a key immediately.
+    pub auto_key_transform: bool,
+    /// Left-drag in the viewport: orbit camera or pose bones.
+    pub mouse_mode: bone_pose::MouseMode,
+    /// Joint limits ("lock"): bones move but never break (no 180° fingers).
+    pub bone_limits: bool,
+    /// Joint currently grabbed in the viewport.
+    pub drag_bone: Option<String>,
 }
 
 /// Per-model channel state (Editor multi-model). Each character/model has its
@@ -253,6 +278,16 @@ pub struct ModelChannel {
     pub material_overrides: HashMap<String, MaterialOverride>,
     pub clip_picker_anim: Option<String>,
     pub default_clip_seeded: bool,
+    /// Background-props layer: its transform always mirrors the 3D map's
+    /// (env) transform so a Background Builder `.glb` stays aligned with its map.
+    pub follow_env: bool,
+    /// Timeline FX clips applied to this model only.
+    pub fx_clips: Vec<effects::FxClip>,
+    /// Position / rotation / scale keyframes (absolute timeline frames).
+    pub transform_keys: BTreeMap<i32, transform_keys::TransformKey>,
+    /// Map entity layer (e.g. hideout `default_ents.glb`): locked to the map and
+    /// plays ALL its animations at once, driven by the timeline.
+    pub map_entities: bool,
 }
 
 impl ModelChannel {
@@ -272,6 +307,10 @@ impl ModelChannel {
             material_overrides: HashMap::new(),
             clip_picker_anim: None,
             default_clip_seeded: false,
+            follow_env: false,
+            fx_clips: Vec::new(),
+            transform_keys: BTreeMap::new(),
+            map_entities: false,
         }
     }
 }
@@ -327,6 +366,16 @@ impl Default for EditorState {
             active_channel: 0,
             next_channel_id: 2,
             move_model_mode: false,
+            env_fx_clips: Vec::new(),
+            selected_fx: None,
+            fx_drag: None,
+            fx_target_env: false,
+            next_fx_id: 1,
+            last_xform_frame: -1,
+            auto_key_transform: false,
+            mouse_mode: bone_pose::MouseMode::Camera,
+            bone_limits: true,
+            drag_bone: None,
         }
     }
 }
@@ -516,6 +565,20 @@ impl EditorState {
     }
 
     pub fn sync_to_viewport(&mut self, vp: &mut ViewportSettings, fps: u32, apply_camera: bool) {
+        // Keyed models follow their position/rotation/scale path.
+        self.apply_transform_keys();
+        // Background-props layers stay locked to the 3D map transform.
+        let env_rot = [0.0, self.env_rot_y, 0.0];
+        if self.channels.get(self.active_channel).map(|c| c.follow_env).unwrap_or(false) {
+            self.char_pos = self.env_pos;
+            self.char_rot_deg = env_rot;
+            self.char_scale = self.env_scale;
+        }
+        for ch in self.channels.iter_mut().filter(|c| c.follow_env) {
+            ch.char_pos = self.env_pos;
+            ch.char_rot_deg = env_rot;
+            ch.char_scale = self.env_scale;
+        }
         // Persist live edits into `self.channels[self.active_channel]` on EVERY frame
         // so switching channels, saving projects, or rendering multi-channel never desyncs!
         self.save_active_channel();
@@ -547,6 +610,7 @@ impl EditorState {
         vp.env_pos = self.env_pos;
         vp.env_rot_y = self.env_rot_y;
         vp.env_scale = self.env_scale;
+        vp.env_fx = effects::eval_fx(&self.env_fx_clips, f);
 
         // Populate persistent multi-channel render state (all channels live on GPU).
         vp.use_editor_channels = true;
@@ -575,6 +639,12 @@ impl EditorState {
                 } else {
                     ch.material_overrides.clone()
                 };
+                // Map entity layers play every animation on the timeline clock.
+                let (anim_name, current_time) = if ch.map_entities {
+                    (None, ((f - 1.0).max(0.0)) / fps.max(1) as f32)
+                } else {
+                    (anim_name, current_time)
+                };
                 ChannelRenderState {
                     id: ch.id,
                     name: ch.name.clone(),
@@ -593,6 +663,8 @@ impl EditorState {
                     } else {
                         None
                     },
+                    fx: effects::eval_fx(&ch.fx_clips, f),
+                    all_anims: ch.map_entities,
                 }
             })
             .collect();
@@ -779,6 +851,7 @@ impl EditorState {
             }
             SelectedEditorKey::Camera(f) => self.camera_keyframes.remove(&f).is_some(),
             SelectedEditorKey::Light(f) => self.light_keyframes.remove(&f).is_some(),
+            SelectedEditorKey::Transform(f) => self.remove_active_transform_key(f),
         }
     }
 
@@ -812,6 +885,10 @@ impl EditorState {
                     }
                 }
                 SelectedEditorKey::Light(new_f)
+            }
+            SelectedEditorKey::Transform(from) => {
+                self.move_active_transform_key(from, new_f);
+                SelectedEditorKey::Transform(new_f)
             }
         }
     }
@@ -855,6 +932,89 @@ impl EditorState {
         let idx = self.channels.len() - 1;
         self.load_channel_into_live(idx);
         idx
+    }
+
+    /// Add (or re-point) the Background Builder props layer: a channel locked to
+    /// the map transform holding the merged props `.glb`. Returns its index.
+    pub fn set_background_props_layer(&mut self, name: &str, glb: PathBuf) -> usize {
+        self.save_active_channel();
+        let label = format!("BG · {name}");
+        let idx = match self.channels.iter().position(|c| c.follow_env && !c.map_entities) {
+            Some(i) => i,
+            None => {
+                // Reuse an empty first channel instead of leaving a blank "Model 1".
+                let reuse = self.channels.len() == 1
+                    && self.channels[0].glb.is_none()
+                    && self.active_model_glb.is_none()
+                    && self.channels[0].clips.is_empty();
+                if reuse {
+                    0
+                } else {
+                    let id = self.next_channel_id;
+                    self.next_channel_id += 1;
+                    self.channels.push(ModelChannel::new(id, label.clone(), None));
+                    self.channels.len() - 1
+                }
+            }
+        };
+        let active = self.active_channel;
+        if let Some(ch) = self.channels.get_mut(idx) {
+            ch.name = label;
+            ch.glb = Some(glb);
+            ch.follow_env = true;
+            ch.char_pos = self.env_pos;
+            ch.char_rot_deg = [0.0, self.env_rot_y, 0.0];
+            ch.char_scale = self.env_scale;
+            ch.default_clip_seeded = true;
+            ch.hidden_parts.clear();
+        }
+        // Reload live fields so the active channel reflects the new model.
+        self.active_channel = usize::MAX;
+        self.load_channel_into_live(active.min(self.channels.len() - 1));
+        idx
+    }
+
+    /// Add, re-point or remove the map entity layer (NPCs, animated props of the
+    /// map, e.g. hideout `default_ents.glb`). `None` removes it.
+    pub fn set_map_entities_layer(&mut self, glb: Option<PathBuf>) {
+        let existing = self.channels.iter().position(|c| c.map_entities);
+        let Some(glb) = glb else {
+            if let Some(i) = existing {
+                if self.channels.len() > 1 {
+                    self.remove_channel(i);
+                } else {
+                    self.save_active_channel();
+                    let ch = &mut self.channels[i];
+                    ch.map_entities = false;
+                    ch.follow_env = false;
+                    ch.glb = None;
+                    self.active_channel = usize::MAX;
+                    self.load_channel_into_live(0);
+                }
+            }
+            return;
+        };
+        self.save_active_channel();
+        let active = self.active_channel;
+        let idx = match existing {
+            Some(i) => i,
+            None => {
+                let id = self.next_channel_id;
+                self.next_channel_id += 1;
+                self.channels.push(ModelChannel::new(id, "Map entities".to_string(), None));
+                self.channels.len() - 1
+            }
+        };
+        let ch = &mut self.channels[idx];
+        ch.glb = Some(glb);
+        ch.map_entities = true;
+        ch.follow_env = true;
+        ch.default_clip_seeded = true;
+        ch.char_pos = self.env_pos;
+        ch.char_rot_deg = [0.0, self.env_rot_y, 0.0];
+        ch.char_scale = self.env_scale;
+        self.active_channel = usize::MAX;
+        self.load_channel_into_live(active.min(self.channels.len() - 1));
     }
 
     /// Remove a channel (keeps at least one). Adjusts the active channel.
@@ -939,6 +1099,14 @@ pub struct SavedModelChannel {
     pub hidden_parts: BTreeSet<String>,
     #[serde(default)]
     pub material_overrides: HashMap<String, MaterialOverride>,
+    #[serde(default)]
+    pub follow_env: bool,
+    #[serde(default)]
+    pub fx_clips: Vec<effects::FxClip>,
+    #[serde(default)]
+    pub transform_keys: BTreeMap<i32, transform_keys::TransformKey>,
+    #[serde(default)]
+    pub map_entities: bool,
 }
 
 /// Self-contained, Blender-free project format for the Editor. Captures
@@ -990,6 +1158,14 @@ pub struct EditorProject {
     pub channels: Vec<SavedModelChannel>,
     #[serde(default)]
     pub active_channel: usize,
+    /// Color page grade (node chain). Never touched by the Editor itself.
+    #[serde(default)]
+    pub color_grade: Option<crate::color::ColorGrade>,
+    /// Timeline FX on the 3D environment.
+    #[serde(default)]
+    pub env_fx_clips: Vec<effects::FxClip>,    /// The map's lights live in `lights` (copied on map load).
+    #[serde(default)]
+    pub map_lights_as_custom: bool,
 }
 
 fn default_project_render_mode() -> RenderMode {
@@ -1029,6 +1205,10 @@ impl EditorState {
                         char_scale: self.char_scale,
                         hidden_parts: self.hidden_parts.clone(),
                         material_overrides: self.material_overrides.clone(),
+                        follow_env: ch.follow_env,
+                        fx_clips: ch.fx_clips.clone(),
+                        transform_keys: ch.transform_keys.clone(),
+                        map_entities: ch.map_entities,
                     }
                 } else {
                     SavedModelChannel {
@@ -1043,6 +1223,10 @@ impl EditorState {
                         char_scale: ch.char_scale,
                         hidden_parts: ch.hidden_parts.clone(),
                         material_overrides: ch.material_overrides.clone(),
+                        follow_env: ch.follow_env,
+                        fx_clips: ch.fx_clips.clone(),
+                        transform_keys: ch.transform_keys.clone(),
+                        map_entities: ch.map_entities,
                     }
                 }
             })
@@ -1080,6 +1264,9 @@ impl EditorState {
             deadlock_style: DeadlockStyle::default(),
             channels: saved_channels,
             active_channel: self.active_channel,
+            color_grade: None,
+            env_fx_clips: self.env_fx_clips.clone(),
+            map_lights_as_custom: false,
         }
     }
 
@@ -1097,6 +1284,10 @@ impl EditorState {
         self.env_pos = p.env_pos;
         self.env_rot_y = p.env_rot_y;
         self.env_scale = p.env_scale;
+        self.env_fx_clips = p.env_fx_clips.clone();
+        self.selected_fx = None;
+        self.fx_drag = None;
+        self.last_xform_frame = -1;
         self.current_frame = 1.0;
         self.playing = false;
 
@@ -1122,6 +1313,10 @@ impl EditorState {
                         material_overrides: sc.material_overrides.clone(),
                         clip_picker_anim: None,
                         default_clip_seeded: true,
+                        follow_env: sc.follow_env,
+                        fx_clips: sc.fx_clips.clone(),
+                        transform_keys: sc.transform_keys.clone(),
+                        map_entities: sc.map_entities,
                     }
                 })
                 .collect();
@@ -1151,11 +1346,16 @@ impl EditorState {
                 material_overrides: p.material_overrides.clone(),
                 clip_picker_anim: None,
                 default_clip_seeded: true,
+                follow_env: false,
+                fx_clips: Vec::new(),
+                transform_keys: BTreeMap::new(),
+                map_entities: false,
             };
             self.channels = vec![ch];
             self.active_channel = usize::MAX;
             self.load_channel_into_live(0);
         }
+        self.reseed_fx_ids();
     }
 }
 
@@ -1185,6 +1385,10 @@ pub enum EditorAction {
     /// Place the active character at the dl_hideout lobby spawn (world pos) and
     /// focus the camera there.
     PlaceInLobby([f32; 3]),
+    /// Apply a Background Builder layout: load its map + its merged props layer.
+    ApplySavedBackground(crate::backgrounds::SavedBackgroundRef),
+    /// Re-copy the 3D map's own lights into the editable Lights list.
+    ResetMapLights,
 }
 
 

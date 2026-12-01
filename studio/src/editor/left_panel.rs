@@ -144,6 +144,7 @@ pub fn draw_editor_left_panel(
     i18n: &I18n,
     local_glbs: &[PathBuf],
     local_maps: &[PathBuf],
+    saved_backgrounds: &[crate::backgrounds::SavedBackgroundRef],
     scenes: &[PathBuf],
     preview_glb: &mut Option<PathBuf>,
     import_source_glb: &mut Option<PathBuf>,
@@ -164,6 +165,7 @@ pub fn draw_editor_left_panel(
         ui.horizontal_wrapped(|ui| {
             let ctx = ui.ctx().clone();
             for (tab, icon, key) in [
+                (EditorSubTab::Library, Icon::GridOn, "ed_sub_library"),
                 (EditorSubTab::Character, Icon::Person, "ed_sub_character"),
                 (EditorSubTab::Bones, Icon::AccessibilityNew, "ed_sub_bones"),
                 (EditorSubTab::Shaders, Icon::Tune, "ed_sub_shaders"),
@@ -187,6 +189,8 @@ pub fn draw_editor_left_panel(
         egui::ScrollArea::vertical()
             .max_height(body_h)
             .show(ui, |ui| match ed.sub_tab {
+                // Drawn by the app (needs thumbnails & renderers): see `draw_editor_library`.
+                EditorSubTab::Library => {}
                 EditorSubTab::Character => {
                     // --- Video-Editor Model Channels (zero-reload persistent layers) ---
                     ui.horizontal(|ui| {
@@ -416,6 +420,7 @@ pub fn draw_editor_left_panel(
                         ui.label(i18n.t("ed_char_scale"));
                         ui.add(egui::Slider::new(&mut ed.char_scale, 0.05..=8.0).max_decimals(2));
                     });
+                    draw_transform_key_controls(ui, ed, i18n);
 
                     ui.separator();
                     draw_model_parts_ui(
@@ -555,6 +560,9 @@ pub fn draw_editor_left_panel(
                             });
 
                             if changed {
+                                if ed.bone_limits {
+                                    delta = super::bone_pose::limit_delta(&bone, delta);
+                                }
                                 ed.bone_keyframes
                                     .entry(bone.clone())
                                     .or_default()
@@ -934,7 +942,22 @@ pub fn draw_editor_left_panel(
                         }
                     });
 
+                    if ed.bg_kind == BackgroundKind::Env3D && ed.bg_path.is_some() {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .add(icons::small_button(&ui.ctx().clone(), Icon::Refresh, &i18n.t("ed_lights_from_map")))
+                                .on_hover_text(i18n.t("ed_lights_from_map_tip"))
+                                .clicked()
+                            {
+                                action = EditorAction::ResetMapLights;
+                            }
+                            if vp_settings.map_lights_as_custom {
+                                ui.label(egui::RichText::new(i18n.t("ed_lights_map_note")).small().color(theme::TEXT_MUTED()));
+                            }
+                        });
+                    }
                     let mut remove_idx: Option<usize> = None;
+                    let mut shadow_pick: Option<usize> = None;
                     for (idx, light) in vp_settings.lights.iter_mut().enumerate() {
                         ui.add_space(4.0);
                         theme::card_frame().show(ui, |ui| {
@@ -978,9 +1001,28 @@ pub fn draw_editor_left_panel(
                                         ui.label(i18n.t("ed_lights_range"));
                                         ui.add(egui::Slider::new(&mut light.range, 1.0..=40.0).max_decimals(1));
                                     });
+                                    let mut cast = light.cast_shadows;
+                                    if ui
+                                        .checkbox(&mut cast, i18n.t("ed_lights_cast_shadows"))
+                                        .on_hover_text(i18n.t("ed_lights_cast_shadows_tip"))
+                                        .changed()
+                                    {
+                                        light.cast_shadows = cast;
+                                        if cast {
+                                            shadow_pick = Some(idx);
+                                        }
+                                    }
                                 }
                             }
                         });
+                    }
+                    // Only one point light renders the key shadow map.
+                    if let Some(keep) = shadow_pick {
+                        for (i, l) in vp_settings.lights.iter_mut().enumerate() {
+                            if i != keep && l.kind == LightKind::Point {
+                                l.cast_shadows = false;
+                            }
+                        }
                     }
                     if let Some(idx) = remove_idx {
                         vp_settings.lights.remove(idx);
@@ -1041,6 +1083,32 @@ pub fn draw_editor_left_panel(
                                 });
                         });
                     }
+
+                    // Backgrounds dressed in Composition → Backgrounds (map + merged props .glb).
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("ed_bg_saved"));
+                        if saved_backgrounds.is_empty() {
+                            ui.label(egui::RichText::new(i18n.t("ed_bg_saved_none")).small().color(theme::TEXT_MUTED()));
+                        } else {
+                            let cur = ed
+                                .channels
+                                .iter()
+                                .find(|c| c.follow_env && !c.map_entities)
+                                .map(|c| c.name.trim_start_matches("BG · ").to_string())
+                                .unwrap_or_else(|| "...".into());
+                            egui::ComboBox::from_id_salt("ed_bg_saved_combo")
+                                .selected_text(cur)
+                                .show_ui(ui, |ui| {
+                                    for b in saved_backgrounds {
+                                        if ui.selectable_label(false, &b.name).clicked() {
+                                            action = EditorAction::ApplySavedBackground(b.clone());
+                                        }
+                                    }
+                                });
+                        }
+                    })
+                    .response
+                    .on_hover_text(i18n.t("ed_bg_saved_tip"));
 
                     if ed.bg_kind == BackgroundKind::Env3D {
                         ui.horizontal(|ui| {
@@ -1151,102 +1219,8 @@ pub fn draw_editor_left_panel(
                 }
 
                 EditorSubTab::Effects => {
-                    // ── Section 1: Classic Video Post-Effects ──
-                    ui.horizontal(|ui| {
-                        ui.checkbox(&mut vp_settings.use_post_fx, i18n.t("fx_enable"));
-                        if ui.small_button(i18n.t("fx_reset")).clicked() {
-                            vp_settings.post_fx = VideoPostFx::default();
-                            vp_settings.use_post_fx = false;
-                        }
-                    });
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new(i18n.t("fx_presets")).small().color(theme::TEXT_MUTED()));
-                        if ui.button(i18n.t("fx_preset_cinematic")).clicked() {
-                            vp_settings.use_post_fx = true;
-                            vp_settings.post_fx = VideoPostFx {
-                                exposure: 0.08,
-                                contrast: 1.18,
-                                saturation: 1.08,
-                                temperature: 0.14,
-                                bloom: 0.28,
-                                vignette: 0.48,
-                                grain: 0.12,
-                                chromatic_aberration: 0.15,
-                                letterbox: 0.55,
-                                fade_in_frames: 12,
-                                fade_out_frames: 15,
-                            };
-                        }
-                        if ui.button(i18n.t("fx_preset_neon")).clicked() {
-                            vp_settings.use_post_fx = true;
-                            vp_settings.post_fx = VideoPostFx {
-                                exposure: 0.15,
-                                contrast: 1.28,
-                                saturation: 1.42,
-                                temperature: -0.25,
-                                bloom: 0.65,
-                                vignette: 0.42,
-                                grain: 0.06,
-                                chromatic_aberration: 0.45,
-                                letterbox: 0.35,
-                                fade_in_frames: 0,
-                                fade_out_frames: 0,
-                            };
-                        }
-                        if ui.button(i18n.t("fx_preset_noir")).clicked() {
-                            vp_settings.use_post_fx = true;
-                            vp_settings.post_fx = VideoPostFx {
-                                exposure: -0.05,
-                                contrast: 1.45,
-                                saturation: 0.08,
-                                temperature: -0.10,
-                                bloom: 0.18,
-                                vignette: 0.70,
-                                grain: 0.38,
-                                chromatic_aberration: 0.0,
-                                letterbox: 0.65,
-                                fade_in_frames: 18,
-                                fade_out_frames: 24,
-                            };
-                        }
-                    });
-
-                    let fx = &mut vp_settings.post_fx;
-                    let mut fx_changed = false;
-                    theme::card_frame().show(ui, |ui| {
-                        for (key, val, range) in [
-                            ("fx_exposure", &mut fx.exposure, -2.0..=2.0),
-                            ("fx_contrast", &mut fx.contrast, 0.4..=2.0),
-                            ("fx_saturation", &mut fx.saturation, 0.0..=2.0),
-                            ("fx_temperature", &mut fx.temperature, -1.0..=1.0),
-                            ("fx_bloom", &mut fx.bloom, 0.0..=1.0),
-                            ("fx_vignette", &mut fx.vignette, 0.0..=1.0),
-                            ("fx_grain", &mut fx.grain, 0.0..=1.0),
-                            ("fx_ca", &mut fx.chromatic_aberration, 0.0..=1.0),
-                            ("fx_letterbox", &mut fx.letterbox, 0.0..=1.0),
-                        ] {
-                            ui.horizontal(|ui| {
-                                ui.label(i18n.t(key));
-                                if ui.add(egui::Slider::new(val, range).max_decimals(2)).changed() {
-                                    fx_changed = true;
-                                }
-                            });
-                        }
-                        ui.horizontal(|ui| {
-                            ui.label(i18n.t("fx_fade_in"));
-                            if ui.add(egui::DragValue::new(&mut fx.fade_in_frames).range(0..=240)).changed() {
-                                fx_changed = true;
-                            }
-                            ui.label(i18n.t("fx_fade_out"));
-                            if ui.add(egui::DragValue::new(&mut fx.fade_out_frames).range(0..=240)).changed() {
-                                fx_changed = true;
-                            }
-                        });
-                    });
-                    if fx_changed {
-                        vp_settings.use_post_fx = true;
-                    }
-
+                    // ── Section 1: Per-model timeline effects ──
+                    draw_model_fx_panel(ui, ed, i18n, fps);
                     ui.separator();
 
                     // ── Section 2: Quick Presets + User & Library VFX ──
@@ -1574,3 +1548,211 @@ pub(super) fn matches_anim_category(name: &str, cat: AnimCategoryFilter) -> bool
         AnimCategoryFilter::Other => !is_custom && !is_idle_ui && !is_move && !is_combat && !is_ability,
     }
 }
+
+/// Editor → Effects: color effects for ONE model (or the environment), stored as
+/// clips on that lane of the timeline with optional value keyframes.
+fn draw_model_fx_panel(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, fps: u32) {
+    use super::effects::FxKind;
+    let ctx = ui.ctx().clone();
+    ui.strong(egui::RichText::new(i18n.t("mfx_heading")).color(theme::ACCENT_BLUE()));
+    ui.label(egui::RichText::new(i18n.t("mfx_hint")).small().color(theme::TEXT_MUTED()));
+
+    // Target: active model or the environment.
+    ui.horizontal(|ui| {
+        ui.label(i18n.t("mfx_target"));
+        let model_name = ed
+            .channels
+            .get(ed.active_channel)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| "—".into());
+        if ui.selectable_label(!ed.fx_target_env, model_name).clicked() {
+            ed.fx_target_env = false;
+            ed.selected_fx = None;
+        }
+        if ui.selectable_label(ed.fx_target_env, i18n.t("ed_track_environment")).clicked() {
+            ed.fx_target_env = true;
+            ed.selected_fx = None;
+        }
+    });
+    let Some(target) = ed.current_fx_target() else {
+        return;
+    };
+
+    ui.horizontal_wrapped(|ui| {
+        ui.label(egui::RichText::new(i18n.t("mfx_add")).small().color(theme::TEXT_MUTED()));
+        for k in FxKind::ALL {
+            if ui.add(icons::small_button(&ctx, Icon::Add, &i18n.t(k.i18n_key()))).clicked() {
+                ed.add_fx_clip(target, k, fps);
+            }
+        }
+    });
+
+    // Clip list for the target.
+    let clips: Vec<(u64, String, bool)> = ed
+        .fx_clips(target)
+        .iter()
+        .map(|c| (c.id, format!("{}  {}–{}", i18n.t(c.kind.i18n_key()), c.start_frame, c.end_frame), c.enabled))
+        .collect();
+    if clips.is_empty() {
+        ui.label(egui::RichText::new(i18n.t("mfx_none")).small().color(theme::TEXT_MUTED()));
+    }
+    for (id, label, enabled) in clips {
+        let sel = ed.selected_fx.map(|s| s.clip_id == id && s.target == target).unwrap_or(false);
+        let txt = if enabled { egui::RichText::new(label) } else { egui::RichText::new(label).strikethrough() };
+        if ui.selectable_label(sel, txt).clicked() {
+            ed.selected_fx = Some(super::effects::FxSel { target, clip_id: id });
+        }
+    }
+
+    // Inspector for the selected clip.
+    let frame = ed.current_frame.round() as i32;
+    let sel_on_target = ed.selected_fx.map(|s| s.target == target).unwrap_or(false);
+    let mut delete = false;
+    if sel_on_target {
+        if let Some(c) = ed.selected_fx_clip_mut() {
+            theme::card_frame().show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.strong(i18n.t(c.kind.i18n_key()));
+                    ui.checkbox(&mut c.enabled, i18n.t("mfx_enabled"));
+                });
+                ui.horizontal(|ui| {
+                    ui.label(i18n.t("mfx_range"));
+                    let end = c.end_frame;
+                    ui.add(egui::DragValue::new(&mut c.start_frame).range(1..=(end - 1).max(1)));
+                    let start = c.start_frame;
+                    ui.add(egui::DragValue::new(&mut c.end_frame).range((start + 1)..=5000));
+                });
+                let range = c.kind.range();
+                let mut v = c.value_at(frame as f32);
+                let keyed = !c.keys.is_empty();
+                let label = if keyed {
+                    format!("{} @{}", i18n.t("mfx_value"), frame)
+                } else {
+                    i18n.t("mfx_value")
+                };
+                ui.horizontal(|ui| {
+                    ui.label(label);
+                    if ui.add(egui::Slider::new(&mut v, range)).changed() {
+                        c.set_value_at(frame, v);
+                    }
+                    if ui.small_button(i18n.t("mfx_reset_value")).clicked() {
+                        c.set_value_at(frame, c.kind.neutral());
+                    }
+                });
+                if c.kind == FxKind::Tint {
+                    ui.horizontal(|ui| {
+                        ui.label(i18n.t("mfx_tint_color"));
+                        ui.color_edit_button_rgb(&mut c.color);
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(icons::small_button(&ui.ctx().clone(), Icon::Key, &i18n.t("mfx_key_here"))).clicked() {
+                        c.keys.insert(frame, v);
+                    }
+                    let has_key = c.keys.contains_key(&frame);
+                    if ui.add_enabled(has_key, egui::Button::new(i18n.t("mfx_key_delete")).small()).clicked() {
+                        c.keys.remove(&frame);
+                        if c.keys.is_empty() {
+                            c.value = v;
+                        }
+                    }
+                    if keyed && ui.small_button(i18n.t("mfx_keys_clear")).clicked() {
+                        c.value = v;
+                        c.keys.clear();
+                    }
+                    if ui.add(icons::small_button(&ui.ctx().clone(), Icon::Delete, &i18n.t("mfx_delete"))).clicked() {
+                        delete = true;
+                    }
+                });
+                if keyed {
+                    let keys: Vec<String> = c.keys.iter().map(|(f, v)| format!("{f}: {v:.2}")).collect();
+                    ui.label(egui::RichText::new(keys.join("  ·  ")).small().color(theme::TEXT_MUTED()));
+                }
+            });
+        }
+    }
+    if delete {
+        ed.delete_selected_fx();
+    }
+    ui.label(egui::RichText::new(i18n.t("mfx_video_moved")).small().color(theme::ACCENT_AMBER()));
+}
+
+/// Movement keyframes for the active model (position / rotation / scale).
+fn draw_transform_key_controls(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n) {
+    use super::transform_keys::KeyEase;
+    let ctx = ui.ctx().clone();
+    let frame = ed.current_frame.round() as i32;
+    let follow_env = ed.channels.get(ed.active_channel).map(|c| c.follow_env).unwrap_or(false);
+    if follow_env {
+        return;
+    }
+    theme::card_frame().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(egui::RichText::new(i18n.t("ed_xform_heading")).color(theme::ACCENT_BLUE()));
+            let n = ed.active_transform_key_count();
+            if n > 0 {
+                ui.label(egui::RichText::new(format!("({n})")).small().color(theme::TEXT_MUTED()));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let has_key = ed.active_has_transform_key_at(frame);
+            let lbl = if has_key { i18n.t("ed_xform_update_btn") } else { i18n.t("ed_xform_key_btn") };
+            if ui
+                .add(icons::accent_button(&ctx, Icon::Key, &format!("{lbl} @{frame}")))
+                .on_hover_text(i18n.t("ed_xform_key_tip"))
+                .clicked()
+            {
+                ed.key_active_transform();
+            }
+            if ui
+                .add_enabled(has_key, icons::small_button(&ctx, Icon::Delete, &i18n.t("ed_xform_del_btn")))
+                .clicked()
+            {
+                ed.selected_key = Some(SelectedEditorKey::Transform(frame));
+                ed.delete_selected_key();
+            }
+            ui.checkbox(&mut ed.auto_key_transform, i18n.t("ed_xform_autokey"))
+                .on_hover_text(i18n.t("ed_xform_autokey_tip"));
+        });
+        if let Some(ease) = ed.active_key_ease(frame) {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(i18n.t("ed_xform_ease")).small());
+                for (e, key) in [
+                    (KeyEase::Linear, "ed_xform_ease_linear"),
+                    (KeyEase::Smooth, "ed_xform_ease_smooth"),
+                    (KeyEase::Hold, "ed_xform_ease_hold"),
+                ] {
+                    if ui.selectable_label(ease == e, i18n.t(key)).clicked() {
+                        ed.set_active_key_ease(frame, e);
+                    }
+                }
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            let frames = ed.channel_transform_frames(ed.active_channel);
+            let prev = frames.iter().rev().find(|&&f| f < frame).copied();
+            let next = frames.iter().find(|&&f| f > frame).copied();
+            if ui.add_enabled(prev.is_some(), egui::Button::new("◀ ◆").small()).on_hover_text(i18n.t("ed_xform_prev")).clicked() {
+                if let Some(f) = prev {
+                    ed.current_frame = f as f32;
+                    ed.playing = false;
+                }
+            }
+            if ui.add_enabled(next.is_some(), egui::Button::new("◆ ▶").small()).on_hover_text(i18n.t("ed_xform_next")).clicked() {
+                if let Some(f) = next {
+                    ed.current_frame = f as f32;
+                    ed.playing = false;
+                }
+            }
+            if !frames.is_empty() && ui.small_button(i18n.t("ed_xform_clear")).clicked() {
+                ed.clear_active_transform_keys();
+            }
+        });
+        if ed.active_transform_unkeyed_change() && !ed.auto_key_transform {
+            ui.label(egui::RichText::new(i18n.t("ed_xform_unkeyed")).small().color(theme::ACCENT_AMBER()));
+        } else {
+            ui.label(egui::RichText::new(i18n.t("ed_xform_hint")).small().color(theme::TEXT_MUTED()));
+        }
+    });
+}
+
