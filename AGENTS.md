@@ -20,24 +20,60 @@ Before running any command or writing any file, the AI must strictly obey [PARAM
 
 ---
 
-## Directory Map
+## Directory & Module Map
+
+For a full human-oriented walkthrough of how every subsystem connects, see [docs/architecture.md](./docs/architecture.md).
+
+### Top-Level Directories
 
 | Path | Role |
 | :--- | :--- |
-| `studio/` | Native Rust (`eframe`/`egui` + OpenGL) application (`sourceopenfilm`). |
-| `tools/source2viewer/` | Self-contained Linux `Source2Viewer-CLI` binary (git-ignored). |
-| `assets/` | Extracted `.glb` models, maps, animations, and `.png` textures (git-ignored). |
+| `studio/` | Native Rust (`eframe`/`egui` + OpenGL 3.3) application (`sourceopenfilm`). |
+| `tools/source2viewer/` | Self-contained `Source2Viewer-CLI` binary (git-ignored). |
+| `assets/` | Extracted `.glb`/`.gltf` models, maps, lightmaps, skyboxes, particles, and `.png` textures (git-ignored except `assets/default_animations/`). |
 | `scenes/templates/` | Base `.blend` lighting/camera templates. |
 | `scenes/projects/` | Working cinematic `.blend` files (git-ignored). |
+| `scenes/editor_projects/` | Saved `.sofedit.json` multi-channel Editor projects (git-ignored). |
 | `renders/` | Rendered frames and final videos (git-ignored). |
-| `scripts/extract/` | VPK listing & GLB extraction scripts (`extract_vpk.py`). |
-| `scripts/blender/` | Headless Blender import & animation/editor baking (`import_glb.py`, `animations.py`). |
-| `scripts/render/` | Blender + ffmpeg video rendering (`render_video.py`). |
+| `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), and `.vpcf` particle parser (`parse_vpcf.py`). |
+| `scripts/blender/` | Headless Blender import, Deadlock NPR shader builder (`deadlock_shader.py`), and animation/editor baking (`import_glb.py`, `animations.py`). |
+| `scripts/render/` | Blender + `ffmpeg` video rendering (`render_video.py`). |
+| `scripts/update/` | GitHub Release / Pre-Release self-updater (`self_update.py`). |
 | `addon/sourceopenfilm/` | Blender N-panel addon & startup preview helper (`__init__.py`, `open_preview.py`). |
 | `config/` | `paths.example.json` (tracked), `paths.json` (local, git-ignored), and `i18n/{en,es}.json`. |
-| `vpk_mirror/` | Optional local clone of Deadlock VPKs (git-ignored). |
-| `docs/` | Extra technical notes. |
+| `vpk_mirror/` | Local read-only clone of Deadlock VPKs (git-ignored). |
+| `docs/` | Human-readable architecture & technical documentation (`docs/architecture.md`). |
 | `logs/` | Dated extraction and render logs (git-ignored). |
+
+### Rust Studio Modules (`studio/src/`)
+
+Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand-line files):
+
+| Module | Responsibility |
+| :--- | :--- |
+| `main.rs` | Entrypoint, `PathsConfig`, `StudioApp` struct initialization, and top-level config/filter unit tests. |
+| `app/workspace_shell.rs` | `eframe::App` frame loop, top navigation bar, background job polling, and page dispatch. |
+| `app/viewer_ui.rs` | Viewer workspace: Asset Library, VPK Explorer + live 3D/VFX preview, Sources, and Clone Gate. |
+| `app/viewport_panels.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint). |
+| `app/vpk_pipeline.rs` | Async VPK indexing, read-only `vpk_mirror/` cloning, asset extraction, and Blender baking/Cycles RT. |
+| `app/export_pipeline.rs` | Export page, frame-by-frame OpenGL + `ffmpeg` video capture queue, and `.sofedit.json` save/load. |
+| `app/settings_ui.rs` | Settings modal, Auto-Updater, Patch Notes, and Studio Theme selector. |
+| `app/system_tools.rs` | Cross-platform binary discovery (`Source2Viewer-CLI`, `Blender`, `ffmpeg`, `python3`) and `paths.json` setup. |
+| `viewport3d/mod.rs` | `ViewportSettings`, `ViewportRenderer` core state, scene/GPU structs, and engine unit tests. |
+| `viewport3d/render_pass.rs` | Multi-pass OpenGL 3.3 frame renderer (skybox, shadow depth pass, PBR world & NPR heroes, overlays, capture). |
+| `viewport3d/fbo_uniforms.rs` | Async load queue draining, FBO management (main, UV-pick, shadow), and shader uniform/texture binding. |
+| `viewport3d/shaders.rs` | GLSL 330 core shaders (`MESH_VS`/`MESH_FS`, `SKYBOX_VS`/`FS`, `SHADOW_FS`, `PICK_FS`, `PARTICLE_*`, `POST_QUAD_FS`). |
+| `viewport3d/gltf_loader.rs` | Zero-copy `AccView` glTF/GLB reader, static map material batching, and bounded texture worker pool. |
+| `viewport3d/gpu_upload.rs` | OpenGL VAO/VBO/EBO uploaders, 2D mipmapped textures, 6-face seamless cubemaps, and shader compiler. |
+| `viewport3d/hideout_env.rs` | Source 2 map environments & `dl_hideout` Lobby framing, lightmaps, skybox cubemaps, fog, and VMAT material recipes. |
+| `viewport3d/facial_rig.rs` | 13-pin anatomical facial landmark calibration, `FacialPose`, Character-Space basis math, and `.sofanim` types. |
+| `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |
+| `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
+| `viewport3d/paint_gpu.rs` | GPU offscreen UV+PrimID pick pass, 3D texture brush rasterization, dirty-rect uploads, and undo stack. |
+| `editor/{mod,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, left inspector (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
+| `animator/{mod,panels_ui,dopesheet_ui}.rs` | Pose & Facial Animator state, Facial/Pose/Library panels, and Dope-Sheet keyframe timeline. |
+| `composition.rs` | 2D/3D texture painting studio and per-hero custom texture library. |
+| `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |
 
 ---
 

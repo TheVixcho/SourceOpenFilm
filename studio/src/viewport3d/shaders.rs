@@ -1,0 +1,1034 @@
+//! GLSL 330 core shaders for Deadlock stylized NPR heroes, lightmapped PBR Source 2 maps,
+//! cubemap skyboxes, directional PCF shadow maps, GPU UV paint picking, particles, and AgX/post-FX.
+
+pub(super) const MESH_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec3 a_normal;
+layout(location = 2) in vec2 a_uv;
+layout(location = 3) in vec4 a_joints;
+layout(location = 4) in vec4 a_weights;
+layout(location = 5) in vec4 a_color;
+layout(location = 6) in vec2 a_uv1;
+
+uniform mat4 u_vp;
+uniform mat4 u_model;
+uniform int u_is_skinned;
+uniform sampler2D u_joint_tex;
+
+// Real-time anatomical GPU facial solver (auto-calibrated per hero: Haze, Necro, Chessmaster, etc.).
+// Supports per-primitive roles (0=None/Rigid, 1=Skin, 2=Eyeball rigid sphere, 3=Brows/Lashes),
+// TMJ jaw hinge rotation, spherical eyelid wrap, nose protection, and finite-difference normals.
+uniform int u_face_active;
+uniform int u_face_role;
+uniform int u_head_joint;
+uniform int u_has_eyeball_mesh;
+uniform vec4 u_face_origin;    // xyz = head bind origin, w = face_scale
+uniform vec4 u_face_eye;       // x = eye_x, y = eye_y, z = eye_z, w = eye_radius
+uniform vec4 u_face_mouth;     // x = mouth_half_w, y = mouth_y, z = mouth_z, w = chin_y
+uniform vec4 u_face_brow_nose; // x = brow_y, y = nose_y, z = nose_z, w = front_z
+uniform vec4 u_face_a;         // smile_l, smile_r, mouth_open, mouth_pucker
+uniform vec4 u_face_b;         // brow_l, brow_r, brow_angry, brow_sad
+uniform vec4 u_face_c;         // blink_l, blink_r, eye_wide, squint
+uniform vec4 u_face_d;         // cheek_puff, sneer, gaze_x, gaze_y
+uniform vec4 u_face_e;         // jaw_shift, mouth_shift, upper_lip_up, lower_lip_dn
+
+out vec3 v_world_pos;
+out vec3 v_normal;
+out vec2 v_uv;
+out vec4 v_color;
+out vec2 v_uv1;
+
+mat4 get_joint(int idx) {
+    return mat4(
+        texelFetch(u_joint_tex, ivec2(0, idx), 0),
+        texelFetch(u_joint_tex, ivec2(1, idx), 0),
+        texelFetch(u_joint_tex, ivec2(2, idx), 0),
+        texelFetch(u_joint_tex, ivec2(3, idx), 0)
+    );
+}
+
+float g2(vec2 p, vec2 c, vec2 r) {
+    vec2 d = (p - c) / max(r, vec2(0.002));
+    return exp(-dot(d, d));
+}
+
+vec3 rot_eyeball_vec(vec3 v, float gaze_x, float gaze_y) {
+    float yaw = gaze_x * 0.42;    // ~24 deg left/right
+    float pitch = -gaze_y * 0.34; // ~19 deg up/down
+    float cp = cos(pitch), sp = sin(pitch);
+    vec3 p1 = vec3(v.x, v.y * cp - v.z * sp, v.y * sp + v.z * cp);
+    float cy = cos(yaw), sy = sin(yaw);
+    return vec3(p1.x * cy + p1.z * sy, p1.y, -p1.x * sy + p1.z * cy);
+}
+
+// Shared brow + eyelid displacement evaluated identically on Skin (role 1) and BrowsLashes (role 3)
+// so separate brow/eyelash strips (e.g. Necro) stay locked onto the underlying face skin.
+vec3 eval_brow_eyelid_disp(vec3 rel, float sc, float side_blend) {
+    float eye_x = u_face_eye.x;
+    float eye_y = u_face_eye.y;
+    float eye_r = u_face_eye.w;
+    float brow_y = u_face_brow_nose.x;
+    float nose_y = u_face_brow_nose.y;
+
+    float sx = rel.x >= 0.0 ? 1.0 : -1.0;
+    vec2 xy = rel.xy;
+
+    float smile_l = u_face_a.x;
+    float smile_r = u_face_a.y;
+    float side_smile = mix(smile_r, smile_l, side_blend);
+    float duchenne = max(side_smile, 0.0);
+
+    float brow_l = u_face_b.x;
+    float brow_r = u_face_b.y;
+    float side_brow = mix(brow_r, brow_l, side_blend);
+    float brow_angry = u_face_b.z;
+    float brow_sad = u_face_b.w;
+
+    float blink_l = u_face_c.x;
+    float blink_r = u_face_c.y;
+    float side_blink = mix(blink_r, blink_l, side_blend);
+    float eye_wide = u_face_c.z;
+    float squint = u_face_c.w;
+
+    // Keep nose bridge crisp and unaffected by adjacent brow/lid muscles
+    float nose_prot = 1.0 - 0.80 * g2(xy, vec2(0.0, nose_y + 0.010 * sc), vec2(0.016 * sc, 0.022 * sc));
+
+    vec3 d = vec3(0.0);
+
+    // 1. Eyebrows (inner glabella, mid arch, outer tail)
+    float eff_brow = side_brow + eye_wide * 0.14;
+    if (abs(eff_brow) > 0.001 || brow_angry > 0.001 || brow_sad > 0.001) {
+        float w_brow = g2(xy, vec2(sx * eye_x, brow_y), vec2(0.032 * sc, 0.018 * sc));
+        d.y += eff_brow * 0.0125 * sc * w_brow;
+        d.z += max(eff_brow, 0.0) * 0.0032 * sc * w_brow;
+
+        float w_inner = g2(xy, vec2(sx * (eye_x * 0.48), brow_y - 0.003 * sc), vec2(0.022 * sc, 0.017 * sc));
+        float w_outer = g2(xy, vec2(sx * (eye_x * 1.38), brow_y), vec2(0.023 * sc, 0.017 * sc));
+        d.y += (-brow_angry * 0.0135 + brow_sad * 0.0120) * sc * w_inner;
+        d.x -= sx * brow_angry * 0.0055 * sc * w_inner;
+        d.z += brow_angry * 0.0045 * sc * w_inner;
+        d.y += (brow_angry * 0.0045 - brow_sad * 0.0085) * sc * w_outer;
+    }
+
+    // 2. Spherical Eyelids (Blink L/R, Eye Wide, Squint + subtle Duchenne smile synergy)
+    float eff_squint = clamp(squint + duchenne * 0.18, 0.0, 1.25);
+    float hood = brow_angry * 0.14;
+    if (side_blink > 0.001 || eye_wide > 0.001 || eff_squint > 0.001 || hood > 0.001) {
+        float upper_split = smoothstep(eye_y - 0.003 * sc, eye_y + 0.005 * sc, rel.y);
+        float lower_split = smoothstep(eye_y + 0.003 * sc, eye_y - 0.005 * sc, rel.y);
+        float eye_span_x = max(eye_r * 1.18, 0.022 * sc);
+        float lid_span_y = max(eye_r * 0.68, 0.013 * sc);
+
+        float w_ulid = g2(xy, vec2(sx * eye_x, eye_y + eye_r * 0.46), vec2(eye_span_x, lid_span_y)) * upper_split;
+        float w_llid = g2(xy, vec2(sx * eye_x, eye_y - eye_r * 0.46), vec2(eye_span_x, lid_span_y)) * lower_split;
+
+        // Upper lid glides DOWN and slightly FORWARD over eyeball sphere curvature (no flat collapse!)
+        float ulid_drop = side_blink * (eye_r * 0.72) + hood * (eye_r * 0.22) - eye_wide * (eye_r * 0.36);
+        d.y -= ulid_drop * w_ulid;
+        d.z += side_blink * (eye_r * 0.24) * w_ulid;
+
+        // Lower lid rises subtly on blink/squint and opens softly on eye_wide
+        float llid_lift = side_blink * (eye_r * 0.18) + eff_squint * (eye_r * 0.38) - eye_wide * (eye_r * 0.16);
+        d.y += llid_lift * w_llid;
+        d.z += (side_blink * 0.002 + eff_squint * 0.003) * sc * w_llid;
+    }
+
+    return d * nose_prot;
+}
+
+vec3 compute_face_deform(vec3 pos, int role) {
+    if (u_face_active == 0 || u_is_skinned == 0 || u_head_joint < 0 || role == 0) {
+        return vec3(0.0);
+    }
+
+    float sc = max(u_face_origin.w, 0.55);
+    vec3 rel = pos - u_face_origin.xyz;
+
+    // Role 2: Separate Eyeball mesh (e.g. Chessmaster's `chessmaster_eyes` without eye bones).
+    // Performs exact 3D RIGID spherical rotation around each eyeball's measured center!
+    if (role == 2) {
+        float gaze_x = u_face_d.z;
+        float gaze_y = u_face_d.w;
+        if (abs(gaze_x) < 0.001 && abs(gaze_y) < 0.001) {
+            return vec3(0.0);
+        }
+        float sx = rel.x >= 0.0 ? 1.0 : -1.0;
+        vec3 eye_c = vec3(sx * u_face_eye.x, u_face_eye.y, u_face_eye.z);
+        vec3 v = rel - eye_c;
+        return rot_eyeball_vec(v, gaze_x, gaze_y) - v;
+    }
+
+    float head_w = 0.0;
+    if (int(a_joints.x + 0.5) == u_head_joint) head_w += a_weights.x;
+    if (int(a_joints.y + 0.5) == u_head_joint) head_w += a_weights.y;
+    if (int(a_joints.z + 0.5) == u_head_joint) head_w += a_weights.z;
+    if (int(a_joints.w + 0.5) == u_head_joint) head_w += a_weights.w;
+    if (head_w < 0.25) {
+        return vec3(0.0);
+    }
+
+    float eye_x = u_face_eye.x;
+    float eye_y = u_face_eye.y;
+    float eye_r = u_face_eye.w;
+    float mouth_hw = u_face_mouth.x;
+    float mouth_y = u_face_mouth.y;
+    float mouth_z = u_face_mouth.z;
+    float chin_y = u_face_mouth.w;
+    float brow_y = u_face_brow_nose.x;
+    float nose_y = u_face_brow_nose.y;
+    float front_z = u_face_brow_nose.w;
+
+    float face_mask = smoothstep(0.30, 0.78, head_w)
+        * smoothstep(front_z * 0.45, front_z, rel.z)
+        * smoothstep(brow_y + 0.068 * sc, brow_y + 0.022 * sc, rel.y)
+        * smoothstep(chin_y - 0.032 * sc, chin_y + 0.006 * sc, rel.y)
+        * smoothstep(0.118 * sc, 0.078 * sc, abs(rel.x));
+    if (face_mask < 0.001) {
+        return vec3(0.0);
+    }
+
+    // Smooth blend across X=0 so asymmetric L/R poses never create a vertical crease down the nose/lip center.
+    float side_blend = smoothstep(-0.010 * sc, 0.010 * sc, rel.x);
+
+    // Role 3: Separate eyebrow & eyelash strips (e.g. Necro `necro.head[1]`).
+    if (role == 3) {
+        return eval_brow_eyelid_disp(rel, sc, side_blend) * face_mask;
+    }
+
+    // Role 1: Full anatomical facial skin deformation.
+    vec2 xy = rel.xy;
+    float sx = rel.x >= 0.0 ? 1.0 : -1.0;
+
+    float smile_l = u_face_a.x;
+    float smile_r = u_face_a.y;
+    float side_smile = mix(smile_r, smile_l, side_blend);
+    float duchenne = max(side_smile, 0.0);
+    float mouth_open = u_face_a.z;
+    float pucker = u_face_a.w;
+
+    float cheek_puff = u_face_d.x;
+    float sneer = u_face_d.y;
+    float gaze_x = u_face_d.z;
+    float gaze_y = u_face_d.w;
+
+    float jaw_shift = u_face_e.x;
+    float mouth_shift = u_face_e.y;
+    float upper_lip_up = u_face_e.z;
+    float lower_lip_dn = u_face_e.w;
+
+    // Nose-bridge protection keeps the nose solid and sculpted during smiles, yawns, and brow moves.
+    float nose_prot = 1.0 - 0.84 * g2(xy, vec2(0.0, nose_y), vec2(0.017 * sc, 0.020 * sc));
+
+    vec3 d = eval_brow_eyelid_disp(rel, sc, side_blend);
+
+    // 1. Anatomical TMJ Jaw Hinge (rotates lower jaw cleanly around pivot behind the ear/cheek)
+    if (mouth_open > 0.001 || abs(jaw_shift) > 0.001) {
+        float below_lip = smoothstep(mouth_y + 0.003 * sc, mouth_y - 0.012 * sc, rel.y);
+        float jaw_x = smoothstep(0.095 * sc, 0.048 * sc, abs(rel.x));
+        float w_jaw = below_lip * jaw_x;
+        if (mouth_open > 0.001) {
+            vec3 jaw_piv = vec3(0.0, eye_y - 0.028 * sc, mouth_z - 0.085 * sc);
+            float ang = mouth_open * 0.34; // ~19.5 deg natural jaw opening arc
+            float ca = cos(ang), sa = sin(ang);
+            vec3 v = rel - jaw_piv;
+            vec3 v_rot = vec3(v.x, v.y * ca - v.z * sa, v.y * sa + v.z * ca);
+            d += (v_rot - v) * w_jaw;
+            // Subtle cheek thinning for volume conservation + tiny upper-lip clearance
+            d.x -= sx * mouth_open * 0.0035 * sc * g2(xy, vec2(sx * (mouth_hw + 0.015 * sc), mouth_y + 0.010 * sc), vec2(0.025 * sc, 0.026 * sc));
+            float w_ulip = g2(xy, vec2(0.0, mouth_y + 0.010 * sc), vec2(mouth_hw * 0.85, 0.011 * sc))
+                * smoothstep(mouth_y - 0.002 * sc, mouth_y + 0.005 * sc, rel.y) * nose_prot;
+            d.y += mouth_open * 0.0035 * sc * w_ulip;
+        }
+        if (abs(jaw_shift) > 0.001) {
+            d.x += jaw_shift * 0.011 * sc * w_jaw;
+        }
+    }
+
+    // 2. Curved Smile / Frown & Zygomatic Cheek Lift (independent L/R!)
+    if (abs(side_smile) > 0.001) {
+        float w_corner = g2(xy, vec2(sx * mouth_hw, mouth_y), vec2(0.024 * sc, 0.020 * sc)) * nose_prot;
+        // Corners wrap smoothly BACK along the curved dental arch instead of floating forward
+        d.y += side_smile * 0.0125 * sc * w_corner;
+        d.x += sx * side_smile * 0.0065 * sc * w_corner;
+        d.z -= side_smile * 0.0072 * sc * w_corner;
+
+        // Natural zygomatic / cheek apple lift on positive smile
+        float w_cheek = g2(xy, vec2(sx * (mouth_hw + 0.016 * sc), mouth_y + 0.030 * sc), vec2(0.030 * sc, 0.025 * sc)) * nose_prot;
+        d.y += duchenne * 0.0070 * sc * w_cheek;
+        d.z += duchenne * 0.0048 * sc * w_cheek;
+    }
+
+    // 3. Mouth Pucker / Wide Stretch & Horizontal Shift
+    if (abs(pucker) > 0.001 || abs(mouth_shift) > 0.001) {
+        float w_lips = g2(xy, vec2(0.0, mouth_y), vec2(mouth_hw * 1.25, 0.022 * sc)) * nose_prot;
+        d.x -= rel.x * pucker * 0.24 * w_lips;
+        d.z += pucker * 0.0115 * sc * w_lips;
+        d.x += mouth_shift * 0.0095 * sc * w_lips;
+    }
+
+    // 4. Independent Upper Lip Raise / Lower Lip Drop (lip curl & speech visemes)
+    if (abs(upper_lip_up) > 0.001) {
+        float w_ul = g2(xy, vec2(0.0, mouth_y + 0.009 * sc), vec2(mouth_hw * 0.88, 0.012 * sc))
+            * smoothstep(mouth_y - 0.002 * sc, mouth_y + 0.004 * sc, rel.y) * nose_prot;
+        d.y += upper_lip_up * 0.0085 * sc * w_ul;
+        d.z += max(upper_lip_up, 0.0) * 0.0035 * sc * w_ul;
+    }
+    if (abs(lower_lip_dn) > 0.001) {
+        float w_ll = g2(xy, vec2(0.0, mouth_y - 0.009 * sc), vec2(mouth_hw * 0.88, 0.013 * sc))
+            * smoothstep(mouth_y + 0.002 * sc, mouth_y - 0.004 * sc, rel.y);
+        d.y -= lower_lip_dn * 0.0095 * sc * w_ll;
+        d.z += max(lower_lip_dn, 0.0) * 0.0040 * sc * w_ll;
+    }
+
+    // 5. Cheek Puff & Sneer (nostril / upper-lip snarl)
+    if (abs(cheek_puff) > 0.001) {
+        float w_ch = g2(xy, vec2(sx * (mouth_hw + 0.019 * sc), mouth_y + 0.024 * sc), vec2(0.030 * sc, 0.028 * sc)) * nose_prot;
+        d.x += sx * cheek_puff * 0.0115 * sc * w_ch;
+        d.z += cheek_puff * 0.0095 * sc * w_ch;
+    }
+    if (sneer > 0.001) {
+        float sn_y = mix(mouth_y, nose_y, 0.52);
+        float w_sn = g2(xy, vec2(sx * 0.019 * sc, sn_y), vec2(0.020 * sc, 0.016 * sc));
+        d.y += sneer * 0.0095 * sc * w_sn;
+        d.x += sx * sneer * 0.0022 * sc * w_sn;
+        d.z += sneer * 0.0042 * sc * w_sn;
+    }
+
+    // 6. Fallback painted-eye gaze shift ONLY on heroes with no eye bones & no separate eyeball mesh (e.g. Haze)
+    // (When an Eyeball mesh exists, Role 2 rotates the actual 3D eyeballs cleanly!)
+    if ((abs(gaze_x) > 0.001 || abs(gaze_y) > 0.001) && u_has_eyeball_mesh == 0) {
+        float w_eye = g2(xy, vec2(sx * eye_x, eye_y), vec2(eye_r * 0.88, eye_r * 0.65));
+        d.x += gaze_x * 0.0070 * sc * w_eye;
+        d.y += gaze_y * 0.0052 * sc * w_eye;
+    }
+
+    return d * face_mask;
+}
+
+void main() {
+    vec3 base_disp = compute_face_deform(a_pos, u_face_role);
+    vec3 local_pos = a_pos + base_disp;
+    vec3 local_nrm = a_normal;
+
+    if (u_face_active != 0 && u_is_skinned != 0 && u_head_joint >= 0) {
+        if (u_face_role == 2 && (abs(u_face_d.z) > 0.001 || abs(u_face_d.w) > 0.001)) {
+            local_nrm = rot_eyeball_vec(a_normal, u_face_d.z, u_face_d.w);
+        } else if (u_face_role == 1 && dot(base_disp, base_disp) > 1e-10) {
+            // Finite-difference tangent normal recomputation for sculpted, natural facial lighting!
+            vec3 n0 = normalize(a_normal);
+            vec3 up = abs(n0.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+            vec3 t1 = normalize(cross(up, n0));
+            vec3 t2 = normalize(cross(n0, t1));
+            float eps = 0.003;
+            vec3 p1 = (a_pos + t1 * eps) + compute_face_deform(a_pos + t1 * eps, u_face_role);
+            vec3 p2 = (a_pos + t2 * eps) + compute_face_deform(a_pos + t2 * eps, u_face_role);
+            vec3 dn = cross(p1 - local_pos, p2 - local_pos);
+            if (dot(dn, dn) > 1e-12) {
+                vec3 nn = normalize(dn);
+                if (dot(nn, n0) < 0.0) nn = -nn;
+                local_nrm = normalize(mix(n0, nn, 0.85));
+            }
+        }
+    }
+
+    mat4 skin_mat = u_model;
+    if (u_is_skinned == 1) {
+        float wsum = a_weights.x + a_weights.y + a_weights.z + a_weights.w;
+        vec4 w = wsum > 0.0001 ? a_weights / wsum : vec4(1.0, 0.0, 0.0, 0.0);
+        skin_mat =
+            w.x * get_joint(int(a_joints.x)) +
+            w.y * get_joint(int(a_joints.y)) +
+            w.z * get_joint(int(a_joints.z)) +
+            w.w * get_joint(int(a_joints.w));
+    }
+    vec4 world_pos = skin_mat * vec4(local_pos, 1.0);
+    v_world_pos = world_pos.xyz;
+    v_normal = normalize(mat3(skin_mat) * local_nrm);
+    v_uv = a_uv;
+    v_color = a_color;
+    v_uv1 = (u_is_skinned == 1) ? vec2(-1.0) : a_uv1;
+    gl_Position = u_vp * world_pos;
+}
+"#;
+
+pub(super) const MESH_FS: &str = r#"#version 330 core
+in vec3 v_world_pos;
+in vec3 v_normal;
+in vec2 v_uv;
+in vec4 v_color;
+in vec2 v_uv1;
+
+uniform sampler2D u_albedo;
+uniform sampler2D u_orm_tex;             // R = Baked AO, G = Roughness, B = Metallic
+uniform sampler2D u_emissive_tex;        // Emissive glow (eyes, magic jars, accents)
+uniform sampler2D u_normal_tex;          // Tangent-space normal map
+uniform sampler2D u_shadow_map;          // Directional skylight shadow map
+uniform sampler2D u_lm_irradiance;       // Baked indirect irradiance map (directional_irradiance_sh2_dc)
+uniform sampler2D u_lm_shadows;          // Baked primary direct sun/sky shadow mask (R channel)
+uniform sampler2D u_world_overlay_tex;   // World-space stone/brick/plaster architectural overlay
+uniform sampler2D u_emissive_overlay_tex;// Layer 2 lit window / emissive facade mask
+uniform int u_has_lightmaps;
+uniform vec4 u_base_color;
+uniform vec4 u_mat_pbr;                  // x = roughness_factor, y = metallic_factor, z = alpha_mode, w = alpha_cutoff
+uniform vec4 u_env_flags;                // x = is_flat_stub (1x1), y = is_baked_world, z = is_npr, w = is_glass
+uniform vec4 u_mat_extra;                // x = overlay_tiling_m, y = has_overlay, z = vertex_color_strength, w = has_emissive_overlay
+uniform vec3 u_emissive_overlay_tint;
+uniform vec3 u_fog_color;
+uniform vec4 u_fog_params;               // x = start_m, y = end_m, z = max_density, w = active
+uniform vec3 u_emissive_factor;
+uniform vec3 u_cam_pos;
+uniform int u_mode;
+uniform mat4 u_shadow_vp;
+uniform int u_shadow_active;
+
+uniform int u_use_custom_lights;
+uniform float u_ambient;
+uniform int u_light_count;
+uniform vec4 u_light_pos_dir[40];
+uniform vec4 u_light_col_int[40];
+
+// Valve / Deadlock stylized NPR global parameters (u_mode == 4)
+uniform vec4 u_dl_shadow_tint;    // rgb = cool shadow tint, a = ramp_softness
+uniform vec4 u_dl_params;         // x = rim_intensity, y = spec_cutoff, z = outline_strength, w = bloom
+
+out vec4 frag_color;
+
+vec3 agx_tonemap(vec3 x) {
+    // Troy Sobotka AgX analytical curve — smooth highlight desaturation (Source 2 / Deadlock look)
+    const mat3 agx_mat = mat3(
+        0.842479062253094, 0.0423282422610123, 0.0423756549057051,
+        0.0784335999999992, 0.878468636469772, 0.0784336,
+        0.0792237451477643, 0.0791661274605434, 0.879142973793104
+    );
+    const mat3 agx_mat_inv = mat3(
+        1.19687900512017, -0.0528968517574562, -0.0529716355144438,
+        -0.0980208811401368, 1.15190312990417, -0.0980434501171241,
+        -0.0990297440797205, -0.0989611768448433, 1.15107367264116
+    );
+    vec3 val = agx_mat * max(x, vec3(1e-6));
+    val = clamp((log2(val) + 12.47393) / 16.5, 0.0, 1.0);
+    vec3 x2 = val * val;
+    vec3 x4 = x2 * x2;
+    val = 15.5 * x4 * x2
+        - 40.14 * x4 * val
+        + 31.96 * x4
+        - 6.868 * x2 * val
+        + 0.4298 * x2
+        + 0.1191 * val
+        - 0.00232;
+    return clamp(agx_mat_inv * val, 0.0, 1.0);
+}
+
+// High-wrap diffuse + 75/25 NPR-to-PBR hybrid blend with optional camera pull.
+float dl_diffuse_ramp(vec3 n, vec3 ldir, vec3 v, float ramp_lo, float ramp_hi, float cam_weight) {
+    vec3 l_eff = (cam_weight > 0.001) ? normalize(mix(ldir, v, cam_weight)) : ldir;
+    float wrap = clamp((dot(n, l_eff) + 0.85) / 1.85, 0.0, 1.0);
+    float stepped = smoothstep(ramp_lo, ramp_hi, wrap * wrap);
+    return mix(stepped, wrap, 0.25);
+}
+
+// 3-band stepped stylized specular with full-roughness suppression.
+float dl_stepped_spec(vec3 n, vec3 ldir, vec3 v, float spec_pow, float spec_cut, float rough) {
+    float gloss_gate = 1.0 - smoothstep(0.76, 0.96, rough);
+    if (gloss_gate <= 0.001) return 0.0;
+    vec3 h = normalize(ldir + v);
+    float raw_sp = pow(max(dot(n, h), 0.0), spec_pow);
+    float lo = spec_cut * 0.45;
+    float norm_sp = clamp((raw_sp - lo) / max(1.0 - lo, 0.08), 0.0, 1.0);
+    float bands = (
+        smoothstep(0.08, 0.16, norm_sp) +
+        smoothstep(0.38, 0.48, norm_sp) +
+        smoothstep(0.72, 0.82, norm_sp)
+    ) / 3.0;
+    return bands * gloss_gate;
+}
+
+vec3 perturb_normal(vec3 n, vec3 pos, vec2 uv) {
+    vec3 map_n = texture(u_normal_tex, uv).xyz * 2.0 - 1.0;
+    if (abs(map_n.x) + abs(map_n.y) < 0.015) return n;
+    vec3 dp1 = dFdx(pos);
+    vec3 dp2 = dFdy(pos);
+    vec2 duv1 = dFdx(uv);
+    vec2 duv2 = dFdy(uv);
+    vec3 dp2perp = cross(dp2, n);
+    vec3 dp1perp = cross(n, dp1);
+    vec3 t = dp2perp * duv1.x + dp1perp * duv2.x;
+    vec3 b = dp2perp * duv1.y + dp1perp * duv2.y;
+    float max_tb = max(dot(t, t), dot(b, b));
+    if (max_tb < 1e-10) return n;
+    float invmax = inversesqrt(max_tb);
+    return normalize(t * (map_n.x * invmax) + b * (map_n.y * invmax) + n * map_n.z);
+}
+
+float hash31(vec3 p) {
+    p = fract(p * 0.3183099 + vec3(0.11, 0.17, 0.23));
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+
+float vnoise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    return mix(
+        mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+        mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+        f.z
+    );
+}
+
+// World-space architectural micro-detail for 1x1 stub materials missing Source 2 WorldOverlay/Layer2.
+float world_overlay_detail(vec3 pos) {
+    float macro = vnoise3(pos * 0.55);
+    float fine = vnoise3(pos * 4.2);
+    float micro = vnoise3(pos * 13.5);
+    return mix(0.84, 1.14, macro * 0.50 + fine * 0.32 + micro * 0.18);
+}
+
+float sample_shadow(vec3 pos, vec3 n, vec3 ldir) {
+    if (u_shadow_active == 0) return 1.0;
+    vec4 lp = u_shadow_vp * vec4(pos, 1.0);
+    vec3 proj = (lp.xyz / max(lp.w, 0.0001)) * 0.5 + 0.5;
+    if (proj.z > 1.0 || proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0) {
+        return 1.0;
+    }
+    float bias = max(0.0032 * (1.0 - max(dot(n, ldir), 0.0)), 0.0008);
+    float vis = 0.0;
+    vec2 texel = vec2(1.0 / 1536.0);
+    for (int ox = -1; ox <= 1; ++ox) {
+        for (int oy = -1; oy <= 1; ++oy) {
+            float d = texture(u_shadow_map, proj.xy + vec2(ox, oy) * texel).r;
+            vis += (proj.z - bias <= d) ? 1.0 : 0.0;
+        }
+    }
+    return mix(0.24, 1.0, vis / 9.0);
+}
+
+void main() {
+    vec4 albedo_tex = texture(u_albedo, v_uv);
+    float tex_alpha = albedo_tex.a * u_base_color.a;
+    // Alpha mask discard (e.g. Haze headsmoke, hair cards) & alpha blend (glasses, lace, jars)
+    if (u_mat_pbr.z > 0.5 && u_mat_pbr.z < 1.5 && tex_alpha < u_mat_pbr.w) {
+        discard;
+    }
+    float out_alpha = (u_mat_pbr.z > 1.5) ? tex_alpha : 1.0;
+    // Decode sRGB COLOR_0 & albedo texture cleanly to linear space (respecting g_fVertexColorStrength1).
+    vec3 v_col_lin = pow(max(v_color.rgb, vec3(0.0)), vec3(2.2));
+    vec3 v_col_eff = mix(vec3(1.0), v_col_lin, clamp(u_mat_extra.z, 0.0, 1.0));
+    vec3 lin_factor = max(u_base_color.rgb * v_col_eff, vec3(0.0));
+    vec3 lin_albedo = pow(max(albedo_tex.rgb, vec3(0.0)), vec3(2.2)) * lin_factor;
+
+    vec3 geom_n = normalize(v_normal);
+    if (u_mat_extra.y > 0.5 && u_env_flags.y > 0.5) {
+        vec3 an = abs(geom_n);
+        an = an / max(an.x + an.y + an.z, 0.001);
+        float ov_sc = 1.0 / max(u_mat_extra.x, 1.0);
+        vec3 ox = texture(u_world_overlay_tex, v_world_pos.zy * ov_sc).rgb;
+        vec3 oy = texture(u_world_overlay_tex, v_world_pos.xz * ov_sc).rgb;
+        vec3 oz = texture(u_world_overlay_tex, v_world_pos.xy * ov_sc).rgb;
+        vec3 ov = pow(max(ox * an.x + oy * an.y + oz * an.z, vec3(0.0)), vec3(2.2));
+        lin_albedo *= clamp(ov / 0.50, vec3(0.62), vec3(1.36));
+    } else if (u_env_flags.x > 0.5 && u_env_flags.y > 0.5 && u_env_flags.w < 0.5) {
+        lin_albedo *= world_overlay_detail(v_world_pos);
+    }
+
+    vec3 v = normalize(u_cam_pos - v_world_pos);
+    if (u_env_flags.w > 0.5) {
+        // Source 2 architectural glass (F_GLASS): see-through arched panes + subtle blue-green Fresnel sheen.
+        float fres_g = pow(1.0 - max(dot(geom_n, v), 0.0), 3.0);
+        out_alpha = clamp(mix(0.11, 0.42, fres_g), 0.08, 0.50);
+        lin_albedo = mix(lin_albedo * 0.35 + vec3(0.025, 0.055, 0.075), vec3(0.18, 0.30, 0.36), fres_g);
+    }
+
+    if (u_mode == 0) {
+        frag_color = vec4(pow(max(lin_albedo, vec3(0.0)), vec3(1.0 / 2.2)), out_alpha);
+        return;
+    }
+
+    vec3 n = perturb_normal(geom_n, v_world_pos, v_uv);
+
+    bool has_lm_uv = (u_has_lightmaps == 1) && (v_uv1.x >= -0.05) && (v_uv1.y >= -0.05);
+    vec3 lm_gi = vec3(0.0);
+    float lm_sun_vis = 1.0;
+    if (has_lm_uv) {
+        vec2 lm_uv = clamp(v_uv1, vec2(0.0), vec2(1.0));
+        vec3 lm_raw = texture(u_lm_irradiance, lm_uv).rgb;
+        lm_gi = pow(max(lm_raw, vec3(0.0)), vec3(1.50)) * 2.25;
+        lm_sun_vis = texture(u_lm_shadows, lm_uv).r;
+    }
+
+    vec3 emissive_ov = vec3(0.0);
+    if (u_mat_extra.w > 0.5) {
+        vec4 em_ov = texture(u_emissive_overlay_tex, v_uv);
+        emissive_ov = pow(max(em_ov.rgb, vec3(0.0)), vec3(2.2)) * u_emissive_overlay_tint * (em_ov.a * 2.6);
+    }
+
+    // Mode 4: Deadlock Look — Baked PBR + Lightmaps for World Architecture, Stylized NPR for Heroes & Interactive Props.
+    if (u_mode == 4) {
+        vec3 orm = texture(u_orm_tex, v_uv).rgb;
+        float ao = mix(1.0, orm.r, 0.85);
+        float metallic = clamp(orm.b * u_mat_pbr.y, 0.0, 1.0);
+        float raw_rough = clamp(orm.g * u_mat_pbr.x, 0.05, 1.0);
+        vec3 emissive = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.45 + emissive_ov;
+
+        bool is_env_pbr = (u_env_flags.y > 0.5) && (u_env_flags.z < 0.5);
+        vec3 lit;
+
+        if (is_env_pbr) {
+            vec3 base_irr = has_lm_uv
+                ? (lm_gi + vec3(0.014, 0.018, 0.026))
+                : (mix(vec3(0.030, 0.036, 0.052), vec3(0.082, 0.098, 0.135), n.y * 0.5 + 0.5) * ao);
+            vec3 diff_acc = base_irr;
+            vec3 spec_acc = vec3(0.0);
+            float spec_pow_e = mix(8.0, 64.0, 1.0 - raw_rough);
+            vec3 spec_col_e = mix(vec3(0.82, 0.90, 0.98), lin_albedo, metallic * 0.72);
+            float spec_en_e = mix(0.16, 0.72, metallic) * (1.10 - raw_rough * 0.78);
+
+            if (u_use_custom_lights == 1) {
+                bool used_shadow = false;
+                for (int i = 0; i < 40; ++i) {
+                    if (i >= u_light_count) break;
+                    vec4 pd = u_light_pos_dir[i];
+                    vec4 ci = u_light_col_int[i];
+                    vec3 lcol = ci.rgb * ci.a;
+                    vec3 ldir;
+                    float atten = 1.0;
+                    if (pd.w <= 0.0) {
+                        ldir = normalize(pd.xyz);
+                        atten = (u_env_flags.w > 0.5) ? 0.65 : lm_sun_vis;
+                        if (!used_shadow && u_env_flags.w < 0.5) {
+                            atten *= sample_shadow(v_world_pos, geom_n, ldir);
+                            used_shadow = true;
+                        }
+                    } else {
+                        vec3 diff = pd.xyz - v_world_pos;
+                        float dist = length(diff);
+                        ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
+                        float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
+                        atten = ratio * ratio * ratio;
+                    }
+                    float ndotl = max(dot(n, ldir), 0.0);
+                    float w_d = (pd.w <= 0.0) ? 0.78 : 0.72;
+                    diff_acc += lcol * ndotl * atten * w_d * ao;
+                    vec3 h = normalize(ldir + v);
+                    float sp = pow(max(dot(n, h), 0.0), spec_pow_e);
+                    spec_acc += lcol * spec_col_e * sp * spec_en_e * atten * ao;
+                }
+            } else {
+                vec3 key_dir = normalize(vec3(0.55, 0.80, 0.68));
+                float sh = (u_env_flags.w > 0.5 ? 0.65 : lm_sun_vis) * sample_shadow(v_world_pos, geom_n, key_dir);
+                float ndotl = max(dot(n, key_dir), 0.0);
+                diff_acc += vec3(0.62, 0.74, 0.90) * ndotl * sh * 0.75;
+                vec3 h = normalize(key_dir + v);
+                spec_acc += spec_col_e * pow(max(dot(n, h), 0.0), spec_pow_e) * spec_en_e * sh;
+            }
+            lit = lin_albedo * diff_acc + spec_acc + emissive;
+        } else {
+            float ao_shade = smoothstep(0.35, 0.85, ao);
+            // Deadlock roughness calibration: painterly satin/matte on cloth/skin (0.50..0.90), crisp on metal/eyes (0.22..0.44)
+            float rough = mix(mix(0.50, 0.90, raw_rough), mix(0.22, 0.44, raw_rough), metallic);
+
+            vec3 shadow_col = pow(max(u_dl_shadow_tint.rgb, vec3(0.02)), vec3(2.2));
+            float ramp_soft = clamp(u_dl_shadow_tint.a, 0.05, 0.90);
+            float rim_int = u_dl_params.x;
+            float spec_cut = clamp(u_dl_params.y, 0.05, 0.95);
+            float outline_str = clamp(u_dl_params.z, 0.0, 1.0);
+
+            float ramp_lo = clamp(0.45 - ramp_soft * 0.5, 0.02, 0.44);
+            float ramp_hi = clamp(0.45 + ramp_soft * 0.5, 0.46, 0.98);
+
+            vec3 diffuse_tint = vec3(0.0);
+            vec3 spec_acc = vec3(0.0);
+            vec3 rim_dir = normalize(vec3(-0.22, 0.68, -0.78));
+            vec3 rim_tint = vec3(0.76, 0.88, 1.0);
+            float key_lit = 0.5;
+
+            float spec_pow = mix(10.0, 44.0, 1.0 - rough);
+            vec3 spec_col = mix(vec3(1.0, 0.96, 0.88), lin_albedo, metallic * 0.72);
+            float spec_energy = mix(0.20, 0.66, metallic) * (1.15 - rough * 0.72);
+
+            if (u_use_custom_lights == 1) {
+                bool set_rim = false;
+                bool used_shadow = false;
+                diffuse_tint += shadow_col * clamp(u_ambient * 0.72, 0.08, 0.35);
+                for (int i = 0; i < 40; ++i) {
+                    if (i >= u_light_count) break;
+                    vec4 pd = u_light_pos_dir[i];
+                    vec4 ci = u_light_col_int[i];
+                    vec3 lcol = ci.rgb * ci.a;
+                    vec3 ldir;
+                    float atten = 1.0;
+                    if (pd.w <= 0.0) {
+                        ldir = normalize(pd.xyz);
+                        if (!used_shadow) {
+                            atten = sample_shadow(v_world_pos, geom_n, ldir);
+                            used_shadow = true;
+                        }
+                    } else {
+                        vec3 diff = pd.xyz - v_world_pos;
+                        float dist = length(diff);
+                        ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
+                        float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
+                        atten = ratio * ratio * ratio;
+                    }
+                    float cam_w = (!set_rim && pd.w <= 0.0) ? 0.22 : 0.0;
+                    float ramp = dl_diffuse_ramp(n, ldir, v, ramp_lo, ramp_hi, cam_w) * atten;
+                    if (!set_rim) {
+                        rim_dir = normalize(vec3(-ldir.x * 0.65, 0.72, -ldir.z * 0.65));
+                        key_lit = ramp;
+                        set_rim = true;
+                    }
+                    if (pd.w <= 0.0) {
+                        diffuse_tint += mix(shadow_col * 0.35, lcol, ramp);
+                    } else {
+                        diffuse_tint += lcol * ramp * 0.64;
+                    }
+                    float sp_band = dl_stepped_spec(n, ldir, v, spec_pow, spec_cut, rough);
+                    spec_acc += lcol * spec_col * sp_band * spec_energy * ao * ramp;
+                }
+            } else {
+                vec3 key_dir = normalize(vec3(0.55, 0.80, 0.68));
+                vec3 key_col = vec3(1.22, 1.10, 0.94); // Warm illustrated key
+                vec3 fill_dir = normalize(vec3(-0.72, 0.35, 0.35));
+
+                float sh = sample_shadow(v_world_pos, geom_n, key_dir);
+                float light_ramp = dl_diffuse_ramp(n, key_dir, v, ramp_lo, ramp_hi, 0.22) * sh;
+                key_lit = light_ramp;
+                diffuse_tint = mix(shadow_col, key_col, light_ramp);
+
+                // Soft cool skylight fill on shadowed side for rich painterly volume
+                float fill_ramp = dl_diffuse_ramp(n, fill_dir, v, 0.32, 0.85, 0.0);
+                diffuse_tint += vec3(0.16, 0.21, 0.31) * fill_ramp * (1.0 - light_ramp * 0.65);
+
+                float sp_band = dl_stepped_spec(n, key_dir, v, spec_pow, spec_cut, rough);
+                spec_acc = key_col * spec_col * sp_band * spec_energy * ao * light_ramp;
+            }
+
+            float hemi_scale = (u_env_flags.y > 0.5) ? 0.45 : 1.0;
+            vec3 hemi = mix(shadow_col * 0.30, vec3(0.18, 0.21, 0.27), n.y * 0.5 + 0.5) * hemi_scale;
+            if (has_lm_uv) {
+                diffuse_tint += lm_gi * 0.85;
+            }
+            vec3 ao_tint = mix(shadow_col * 0.85 + vec3(0.08), vec3(1.0), ao_shade);
+            vec3 shadow_lift = lin_albedo * (shadow_col * 0.07 + vec3(0.012));
+
+            float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
+            float rim_wrap = clamp((dot(n, rim_dir) + 0.50) / 1.50, 0.0, 1.0);
+            float rim_up = mix(0.25, 1.0, smoothstep(-0.15, 0.85, n.y));
+            float rim_mask = smoothstep(0.18, 0.82, rim_wrap) * rim_up * ao;
+            vec3 rim_col = mix(rim_tint, lin_albedo * 1.15 + vec3(0.24), 0.22);
+            vec3 rim = fresnel * rim_mask * rim_col * rim_int * (1.25 - rough * 0.55) * ((u_env_flags.y > 0.5) ? 0.35 : 1.0);
+
+            lit = lin_albedo * (diffuse_tint + hemi) * ao_tint + shadow_lift + spec_acc + rim + emissive;
+
+            if (outline_str > 0.005 && u_mat_pbr.z < 1.5 && u_env_flags.w < 0.5) {
+                float ndotv = clamp(dot(n, v), 0.0, 1.0);
+                float curv = clamp(length(fwidth(n)) * 2.0, 0.0, 1.0);
+                float sil = smoothstep(0.75, 0.91, 1.0 - ndotv) * (0.40 + 0.60 * curv);
+                sil *= (1.0 - clamp(length(rim) * 1.35 + length(emissive), 0.0, 0.92));
+                float ink_weight = mix(0.28, 0.88, 1.0 - key_lit);
+                vec3 ink = lin_albedo * mix(shadow_col, vec3(0.14, 0.13, 0.19), 0.50) * 0.42;
+                lit = mix(lit, ink, sil * outline_str * ink_weight);
+            }
+        }
+
+        if (u_fog_params.w > 0.5) {
+            float dist_cam = length(u_cam_pos - v_world_pos);
+            float fog_t = clamp((dist_cam - u_fog_params.x) / max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+            float fog_f = smoothstep(0.0, 1.0, fog_t) * u_fog_params.z * (u_env_flags.w > 0.5 ? 0.35 : 1.0);
+            lit = mix(lit, u_fog_color, fog_f);
+        }
+
+        frag_color = vec4(agx_tonemap(lit), out_alpha);
+        return;
+    }
+
+    vec3 base = (u_mode == 2) ? vec3(0.72, 0.74, 0.78) : lin_albedo;
+
+    vec3 diff_acc = vec3(0.0);
+    vec3 spec_acc = vec3(0.0);
+
+    if (u_use_custom_lights == 1) {
+        bool used_shadow = false;
+        diff_acc += vec3(u_ambient);
+        for (int i = 0; i < 40; ++i) {
+            if (i >= u_light_count) break;
+            vec4 pd = u_light_pos_dir[i];
+            vec4 ci = u_light_col_int[i];
+            vec3 lcol = ci.rgb * ci.a;
+            vec3 ldir;
+            float atten = 1.0;
+            if (pd.w <= 0.0) {
+                ldir = normalize(pd.xyz);
+                if (!used_shadow) {
+                    atten = sample_shadow(v_world_pos, geom_n, ldir);
+                    used_shadow = true;
+                }
+            } else {
+                vec3 diff = pd.xyz - v_world_pos;
+                float dist = length(diff);
+                ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
+                float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
+                atten = ratio * ratio * ratio;
+            }
+            float ndotl = max(dot(n, ldir), 0.0);
+            diff_acc += lcol * ndotl * atten;
+            if (u_mode == 3) {
+                vec3 h = normalize(ldir + v);
+                float sp = pow(max(dot(n, h), 0.0), 32.0) * 0.45;
+                spec_acc += lcol * sp * atten;
+            }
+        }
+    } else {
+        vec3 key_dir = normalize(vec3(0.6, 0.85, 0.7));
+        vec3 fill_dir = normalize(vec3(-0.7, 0.4, 0.3));
+        vec3 rim_dir = normalize(vec3(0.0, 0.6, -0.8));
+        float sh = sample_shadow(v_world_pos, geom_n, key_dir);
+        float key = max(dot(n, key_dir), 0.0) * sh;
+        float fill = max(dot(n, fill_dir), 0.0) * 0.38;
+        float rim = pow(1.0 - max(dot(n, v), 0.0), 2.5) * max(dot(n, rim_dir) * 0.5 + 0.5, 0.0) * 0.45;
+        diff_acc = vec3(0.22, 0.24, 0.29) + vec3(1.0, 0.96, 0.90) * key + vec3(0.65, 0.78, 1.0) * fill + vec3(0.95, 0.75, 0.5) * rim;
+        if (u_mode == 3) {
+            vec3 half_v = normalize(key_dir + v);
+            float spec = pow(max(dot(n, half_v), 0.0), 36.0) * 0.45;
+            float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.25;
+            spec_acc = vec3(1.0, 0.96, 0.9) * (spec + fres) * sh;
+        }
+    }
+
+    vec3 emissive_std = (u_mode != 2)
+        ? pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.35 + emissive_ov
+        : vec3(0.0);
+    vec3 col = base * diff_acc + spec_acc + emissive_std;
+    if (u_mode == 3) {
+        if (has_lm_uv) {
+            col += base * lm_gi * 0.85;
+        } else {
+            vec3 hemi = mix(vec3(0.04, 0.04, 0.05), vec3(0.11, 0.14, 0.19), n.y * 0.5 + 0.5);
+            col += base * hemi;
+        }
+        if (u_fog_params.w > 0.5) {
+            float dist_cam = length(u_cam_pos - v_world_pos);
+            float fog_t = clamp((dist_cam - u_fog_params.x) / max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
+            float fog_f = smoothstep(0.0, 1.0, fog_t) * u_fog_params.z * (u_env_flags.w > 0.5 ? 0.35 : 1.0);
+            col = mix(col, u_fog_color, fog_f);
+        }
+        col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+    }
+
+    col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+    frag_color = vec4(col, out_alpha);
+}
+"#;
+
+pub(super) const SKYBOX_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pos;
+uniform mat4 u_sky_vp;
+out vec3 v_dir;
+void main() {
+    v_dir = a_pos;
+    vec4 pos = u_sky_vp * vec4(a_pos, 1.0);
+    gl_Position = pos.xyww;
+}
+"#;
+
+pub(super) const SKYBOX_FS: &str = r#"#version 330 core
+in vec3 v_dir;
+uniform samplerCube u_skybox;
+uniform int u_mode;
+out vec4 frag_color;
+void main() {
+    vec3 d = normalize(v_dir);
+    vec3 sample_d = vec3(-d.z, d.y, d.x);
+    vec3 c = texture(u_skybox, sample_d).rgb;
+    float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+    vec3 dusk_grad = mix(vec3(0.030, 0.040, 0.065), vec3(0.014, 0.019, 0.034), smoothstep(0.45, 0.92, h));
+    vec3 lin = pow(max(c, vec3(0.0)), vec3(1.15)) * 2.4 + dusk_grad * 0.85;
+    if (u_mode == 2) {
+        lin = vec3(dot(lin, vec3(0.299, 0.587, 0.114)));
+    }
+    frag_color = vec4(pow(clamp(lin, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
+}
+"#;
+
+pub(super) const PARTICLE_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pos;
+layout(location = 1) in vec4 a_color;
+layout(location = 2) in float a_size;
+
+uniform mat4 u_vp;
+uniform float u_proj_scale;
+
+out vec4 v_color;
+
+void main() {
+    vec4 clip = u_vp * vec4(a_pos, 1.0);
+    gl_Position = clip;
+    gl_PointSize = clamp((a_size * u_proj_scale) / max(clip.w, 0.1), 2.0, 200.0);
+    v_color = a_color;
+}
+"#;
+
+pub(super) const PARTICLE_FS: &str = r#"#version 330 core
+in vec4 v_color;
+uniform sampler2D u_sprite;
+uniform int u_has_tex;
+out vec4 frag_color;
+
+void main() {
+    vec2 uv = gl_PointCoord;
+    float d = length(uv - vec2(0.5)) * 2.0;
+    float radial = clamp(1.0 - d * d, 0.0, 1.0);
+    if (u_has_tex == 1) {
+        vec4 texel = texture(u_sprite, uv);
+        float mask = max(texel.a, dot(texel.rgb, vec3(0.333))) * radial;
+        frag_color = vec4(texel.rgb * v_color.rgb, mask * v_color.a);
+    } else {
+        frag_color = vec4(v_color.rgb, radial * radial * v_color.a);
+    }
+    if (frag_color.a < 0.01) discard;
+}
+"#;
+
+pub(super) const LINE_VS: &str = r#"#version 330 core
+layout(location = 0) in vec3 a_pos;
+uniform mat4 u_vp;
+void main() {
+    gl_Position = u_vp * vec4(a_pos, 1.0);
+}
+"#;
+
+pub(super) const LINE_FS: &str = r#"#version 330 core
+uniform vec4 u_color;
+out vec4 frag_color;
+void main() {
+    frag_color = u_color;
+}
+"#;
+
+pub(super) const QUAD_VS: &str = r#"#version 330 core
+out vec2 v_uv;
+void main() {
+    vec2 pos[6] = vec2[](
+        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+        vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)
+    );
+    vec2 p = pos[gl_VertexID];
+    v_uv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+"#;
+
+pub(super) const BG_QUAD_VS: &str = r#"#version 330 core
+out vec2 v_uv;
+void main() {
+    vec2 pos[6] = vec2[](
+        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+        vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)
+    );
+    vec2 p = pos[gl_VertexID];
+    v_uv = vec2(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5));
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+"#;
+
+pub(super) const QUAD_FS: &str = r#"#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_tex;
+out vec4 frag_color;
+void main() {
+    frag_color = texture(u_tex, v_uv);
+}
+"#;
+
+pub(super) const POST_QUAD_FS: &str = r#"#version 330 core
+in vec2 v_uv;
+uniform sampler2D u_tex;
+uniform int u_fx_active;
+uniform vec2 u_texel;
+uniform vec4 u_grade;    // exposure, contrast, saturation, temperature
+uniform vec4 u_fx;       // bloom, vignette, grain, chromatic_aberration
+uniform vec3 u_frame_fx; // letterbox, fade_alpha, seed
+out vec4 frag_color;
+
+float rand2(vec2 co) {
+    return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+void main() {
+    if (u_fx_active == 0) {
+        frag_color = texture(u_tex, v_uv);
+        return;
+    }
+
+    if (u_frame_fx.x > 0.001 && (v_uv.y < u_frame_fx.x || v_uv.y > 1.0 - u_frame_fx.x)) {
+        frag_color = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
+
+    vec2 centered = v_uv - vec2(0.5);
+    float ca = u_fx.w * 0.007;
+    vec2 ca_off = centered * ca;
+
+    float r = texture(u_tex, v_uv + ca_off).r;
+    float g = texture(u_tex, v_uv).g;
+    float b = texture(u_tex, v_uv - ca_off).b;
+    vec3 col = vec3(r, g, b);
+
+    if (u_fx.x > 0.01) {
+        vec3 glow = vec3(0.0);
+        for (int ox = -1; ox <= 1; ++ox) {
+            for (int oy = -1; oy <= 1; ++oy) {
+                vec3 s = texture(u_tex, v_uv + vec2(ox, oy) * u_texel * 4.5).rgb;
+                float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+                glow += s * smoothstep(0.48, 1.0, lum);
+            }
+        }
+        col += (glow / 9.0) * u_fx.x * 1.15;
+    }
+
+    // Exposure, contrast, saturation, warm/cool temperature
+    col *= pow(2.0, u_grade.x);
+    col = (col - 0.5) * u_grade.y + 0.5;
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = mix(vec3(luma), col, u_grade.z);
+    col += vec3(u_grade.w * 0.08, 0.0, -u_grade.w * 0.08);
+
+    // Vignette
+    if (u_fx.y > 0.001) {
+        float dist = length(centered) * 1.414;
+        col *= 1.0 - smoothstep(0.35, 1.15, dist) * u_fx.y * 0.85;
+    }
+
+    // Film grain
+    if (u_fx.z > 0.001) {
+        float n = (rand2(v_uv * 512.0 + vec2(u_frame_fx.y, u_frame_fx.z)) - 0.5) * u_fx.z;
+        col += vec3(n);
+    }
+
+    col *= u_frame_fx.y;
+    frag_color = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"#;
+
+pub(super) const PICK_FS: &str = r#"#version 330 core
+in vec2 v_uv;
+uniform float u_prim_id;
+out vec4 frag_color;
+void main() {
+    frag_color = vec4(v_uv.x, v_uv.y, u_prim_id, 1.0);
+}
+"#;
+
+pub(super) const SHADOW_FS: &str = r#"#version 330 core
+void main() {}
+"#;
+

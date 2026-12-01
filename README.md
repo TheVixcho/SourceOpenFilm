@@ -152,18 +152,32 @@ cd ..
 
 ## Repository Structure
 
+See [docs/architecture.md](./docs/architecture.md) for a human-readable walkthrough of every module and how VPK extraction, the OpenGL 3D engine, timelines, and Blender baking connect together.
+
 ```text
 SourceOpenFilm/
-├── studio/                       # Native Rust (eframe/egui + OpenGL) application
-│   ├── src/                      # main.rs, viewport3d.rs, editor.rs, animator.rs, composition.rs, icons.rs, theme.rs, i18n.rs
+├── studio/                       # Native Rust (eframe/egui + OpenGL 3.3) application
+│   ├── src/
+│   │   ├── main.rs               # Entrypoint & top-level StudioApp state
+│   │   ├── app/                  # Workspace shell, Viewer UI, VPK/Blender/Export pipelines, Settings
+│   │   ├── viewport3d/           # Real-time 3D engine (shaders, glTF loader, hideout_env, particles, facial rig, GPU paint)
+│   │   ├── editor/               # Multi-channel video-style Editor, left inspector & timeline
+│   │   ├── animator/             # Facial & Body Pose Animator, presets & Dope-Sheet timeline
+│   │   ├── composition.rs        # 2D/3D texture painting studio & per-hero texture library
+│   │   ├── theme.rs              # Studio color palettes & themed widgets
+│   │   ├── icons.rs              # Google Material Symbols loader & icon buttons
+│   │   └── i18n.rs               # English & Spanish UI localization loader
 │   └── icons/                    # App icon (sof_icon.png / sof.ico) & Google Material Symbols (Apache 2.0)
 ├── assets/
 │   ├── default_animations/       # Tracked built-in Deadlock practice dances & animations (.sofanim.json)
 │   ├── heroes/                   # Git-ignored — locally extracted hero .glb models
-│   ├── maps/                     # Git-ignored — locally extracted map .glb/.gltf worlds
+│   ├── maps/                     # Git-ignored — locally extracted map .glb/.gltf worlds, lightmaps & skyboxes
 │   ├── props/                    # Git-ignored — locally extracted props
+│   ├── particles/                # Git-ignored — locally extracted .vpcf particle descriptors & sprites
 │   └── animations/               # Git-ignored — user-created custom .sofanim.json animations
-├── scripts/                      # Cross-platform Python 3 helpers (extract/, blender/, render/)
+├── scripts/                      # Cross-platform Python 3 helpers (extract/, blender/, render/, update/)
+├── docs/
+│   └── architecture.md           # Human-friendly codebase guide & module map
 ├── addon/sourceopenfilm/         # Optional Blender N-panel addon & preview helper
 ├── config/
 │   ├── paths.example.json        # Portable config template (tracked)

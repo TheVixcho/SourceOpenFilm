@@ -138,6 +138,38 @@ def parse_kv3_particle(text: str, vpk_path: str) -> dict:
     }
 
 
+def parse_kv3_children(text: str) -> list[str]:
+    """Return active child `.vpcf_c` paths referenced inside a compound CParticleSystemDefinition."""
+    children: list[str] = []
+    # Match each `{ ... }` block inside m_Children containing m_ChildRef
+    for blk in re.finditer(r"\{[^{}]*?m_ChildRef\s*=\s*resource:\"([^\"]+)\"[^{}]*?\}", text, re.S):
+        block_txt = blk.group(0)
+        if re.search(r"m_bDisableChild\s*=\s*true", block_txt):
+            continue
+        ref = blk.group(1).strip()
+        if not ref:
+            continue
+        if not ref.endswith("_c"):
+            ref += "_c"
+        if ref not in children:
+            children.append(ref)
+    return children
+
+
+def _decompile_vpcf_text(cli: str, vpk: str, vpcf_path: str) -> str | None:
+    proc = subprocess.run(
+        [cli, "-i", vpk, "-f", vpcf_path, "-d", "-o", "-"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return None
+    return proc.stdout
+
+
 def extract_sprite_png(cfg: dict, tex_vpk: str, out_dir: Path) -> str | None:
     cli = cfg["source2viewer_cli"]
     vpk = cfg["deadlock_vpk"]
@@ -156,29 +188,64 @@ def extract_sprite_png(cfg: dict, tex_vpk: str, out_dir: Path) -> str | None:
     return str(pngs[0]) if pngs else None
 
 
-def cmd_extract(cfg: dict, vpcf_path: str) -> int:
+def cmd_extract(cfg: dict, vpcf_path: str, preview: bool = False) -> int:
     cli = cfg["source2viewer_cli"]
     vpk = cfg["deadlock_vpk"]
     root = Path(cfg["project_root"])
 
-    proc = subprocess.run(
-        [cli, "-i", vpk, "-f", vpcf_path, "-d", "-o", "-"],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
-    if proc.returncode != 0 or not proc.stdout.strip():
-        print(proc.stderr or f"Failed decompiling {vpcf_path}", file=sys.stderr)
+    root_text = _decompile_vpcf_text(cli, vpk, vpcf_path)
+    if not root_text:
+        print(f"Failed decompiling {vpcf_path}", file=sys.stderr)
         return 1
 
-    info = parse_kv3_particle(proc.stdout, vpcf_path)
-    tex_png = None
+    info = parse_kv3_particle(root_text, vpcf_path)
+    slug = snake_case(vpcf_path)
+    if preview:
+        dest = root / "assets" / "_raw" / "vpk_preview" / "particles" / slug
+    else:
+        dest = root / "assets" / "particles" / slug
+    dest.mkdir(parents=True, exist_ok=True)
+
     if info["texture_vpk"]:
-        dest = root / "assets" / "particles" / snake_case(vpcf_path)
-        tex_png = extract_sprite_png(cfg, info["texture_vpk"], dest)
-    info["sprite_png"] = tex_png
+        info["sprite_png"] = extract_sprite_png(cfg, info["texture_vpk"], dest)
+    else:
+        info["sprite_png"] = None
+
+    # Expand active child emitters in compound Deadlock VFX (abilities, impacts, beams, etc.).
+    layers: list[dict] = []
+    child_refs = parse_kv3_children(root_text)
+    for c_idx, child_path in enumerate(child_refs[:6]):
+        c_text = _decompile_vpcf_text(cli, vpk, child_path)
+        if not c_text:
+            continue
+        c_info = parse_kv3_particle(c_text, child_path)
+        # Skip empty container nodes with neither particles nor texture unless no other layers exist.
+        if c_info["max_particles"] <= 0 and not c_info["texture_vpk"]:
+            continue
+        if c_info["texture_vpk"]:
+            c_dir = dest / f"layer_{c_idx}_{snake_case(child_path)}"
+            c_info["sprite_png"] = extract_sprite_png(cfg, c_info["texture_vpk"], c_dir)
+        else:
+            c_info["sprite_png"] = None
+        layers.append(c_info)
+
+    if layers:
+        info["layers"] = layers
+        # Promote primary visual attributes so single-layer cards & thumbnails show rich data.
+        primary = next((ly for ly in layers if ly.get("sprite_png")), layers[0])
+        if info["max_particles"] < 6:
+            info["max_particles"] = primary["max_particles"]
+        if not info["sprite_png"] and primary.get("sprite_png"):
+            info["sprite_png"] = primary["sprite_png"]
+            info["texture_vpk"] = primary.get("texture_vpk")
+        if info["color"] == [1.0, 0.72, 0.35]:
+            info["color"] = primary["color"]
+        info["additive"] = any(ly.get("additive", False) for ly in layers)
+    else:
+        info["layers"] = []
+
+    if not preview:
+        (dest / "particle.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     print("PARTICLE_JSON:" + json.dumps(info))
     return 0
 
@@ -192,12 +259,13 @@ def main() -> int:
 
     p_ext = sub.add_parser("extract", help="Decompile .vpcf_c and extract sprite PNG")
     p_ext.add_argument("path", help="Internal VPK .vpcf_c path")
+    p_ext.add_argument("--preview", action="store_true", help="Write temporary preview under assets/_raw/vpk_preview/")
 
     args = parser.parse_args()
     cfg = load_config()
     if args.cmd == "list":
         return cmd_list(cfg, args.filter)
-    return cmd_extract(cfg, args.path)
+    return cmd_extract(cfg, args.path, preview=args.preview)
 
 
 if __name__ == "__main__":

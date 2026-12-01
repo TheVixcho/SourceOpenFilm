@@ -1,0 +1,328 @@
+//! OpenGL GPU resource uploaders: scene textures, 6-face seamless cubemaps, static/skinned
+//! mesh VAOs, viewport helper geometry (grid, contact shadow, skybox), and GLSL compilation.
+
+use super::*;
+
+pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuScene, String> {
+    let mut image_tex_map: HashMap<usize, glow::NativeTexture> = HashMap::new();
+    let mut stub_imgs: HashSet<usize> = HashSet::new();
+    let mut textures: Vec<glow::NativeTexture> = Vec::with_capacity(cpu.textures.len() + 1);
+    for t in cpu.textures {
+        if t.w <= 2 && t.h <= 2 {
+            stub_imgs.insert(t.img_idx);
+        }
+        if let Ok(gl_t) = unsafe { create_rgba_texture(gl, t.w as i32, t.h as i32, &t.rgba) } {
+            image_tex_map.insert(t.img_idx, gl_t);
+            textures.push(gl_t);
+        }
+    }
+
+    let lightmap_irr_tex = cpu.lightmap_irr_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+    let lightmap_sh_tex = cpu.lightmap_sh_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+    let skybox_tex = cpu
+        .skybox_faces
+        .as_deref()
+        .and_then(|faces| unsafe { create_cubemap_texture(gl, faces).ok() });
+    if let Some(st) = skybox_tex {
+        textures.push(st);
+    }
+
+    let mut primitives = Vec::with_capacity(cpu.primitives.len());
+    for p in cpu.primitives {
+        let tex = p.img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let orm_tex = p.orm_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let emissive_tex = p.emissive_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let normal_tex = p.normal_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let world_overlay_tex = p.world_overlay_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let emissive_overlay_tex = p.emissive_overlay_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+        let is_flat_stub = p.img_idx.is_none_or(|i| stub_imgs.contains(&i));
+        if let Ok((vao, vbo, ebo)) = unsafe { upload_primitive(gl, &p.vertices, &p.indices) } {
+            primitives.push(GpuPrimitive {
+                vao,
+                vbo,
+                ebo,
+                index_count: p.indices.len() as i32,
+                node_idx: p.node_idx,
+                is_baked_world: p.is_baked_world,
+                is_flat_stub,
+                is_glass: p.is_glass,
+                is_npr: p.is_npr,
+                vertex_color_strength: p.vertex_color_strength,
+                skin_idx: p.skin_idx,
+                tex,
+                orm_tex,
+                emissive_tex,
+                normal_tex,
+                world_overlay_tex,
+                world_overlay_tiling: p.world_overlay_tiling,
+                emissive_overlay_tex,
+                emissive_overlay_tint: p.emissive_overlay_tint,
+                tex_name: p.tex_name,
+                part_id: p.part_id,
+                node_name: p.node_name,
+                mat_name: p.mat_name,
+                base_color: p.base_color,
+                emissive_factor: p.emissive_factor,
+                roughness_factor: p.roughness_factor,
+                metallic_factor: p.metallic_factor,
+                alpha_mode: p.alpha_mode,
+                alpha_cutoff: p.alpha_cutoff,
+                face_role: p.face_role,
+                default_hidden: p.default_hidden,
+            });
+        }
+    }
+
+    Ok(GpuScene {
+        primitives,
+        textures,
+        nodes: cpu.nodes,
+        node_by_name: cpu.node_by_name,
+        topo_order: cpu.topo_order,
+        skins: cpu.skins,
+        animations: cpu.animations,
+        anim_by_name: cpu.anim_by_name,
+        anim_source: cpu.anim_source,
+        bounds_min: cpu.bounds_min,
+        bounds_max: cpu.bounds_max,
+        bounds_center: cpu.bounds_center,
+        bounds_radius: cpu.bounds_radius,
+        static_world_mats: cpu.static_world_mats,
+        rest_world_rot: cpu.rest_world_rot,
+        rest_parent_rot: cpu.rest_parent_rot,
+        face_cal: cpu.face_cal,
+        map_lights: cpu.map_lights,
+        map_particles: cpu.map_particles,
+        lightmap_irr_tex,
+        lightmap_sh_tex,
+        skybox_tex,
+        map_fog: cpu.map_fog,
+    })
+}
+
+pub(super) unsafe fn upload_primitive(
+    gl: &glow::Context,
+    vertices: &CpuVerts,
+    indices: &[u32],
+) -> Result<(glow::NativeVertexArray, glow::NativeBuffer, glow::NativeBuffer), String> {
+    let vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+    let vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+    let ebo = gl.create_buffer().map_err(|e| e.to_string())?;
+
+    gl.bind_vertex_array(Some(vao));
+    gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+    match vertices {
+        CpuVerts::Skinned(verts) => {
+            let v_bytes = std::slice::from_raw_parts(
+                verts.as_ptr() as *const u8,
+                std::mem::size_of_val(verts.as_slice()),
+            );
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, v_bytes, glow::STATIC_DRAW);
+            let stride = std::mem::size_of::<Vertex>() as i32;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
+            gl.enable_vertex_attrib_array(3);
+            gl.vertex_attrib_pointer_f32(3, 4, glow::FLOAT, false, stride, 32);
+            gl.enable_vertex_attrib_array(4);
+            gl.vertex_attrib_pointer_f32(4, 4, glow::FLOAT, false, stride, 48);
+            gl.vertex_attrib_4_f32(5, 1.0, 1.0, 1.0, 1.0);
+            gl.vertex_attrib_2_f32(6, -1.0, -1.0);
+        }
+        CpuVerts::Static(verts) => {
+            let v_bytes = std::slice::from_raw_parts(
+                verts.as_ptr() as *const u8,
+                std::mem::size_of_val(verts.as_slice()),
+            );
+            gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, v_bytes, glow::STATIC_DRAW);
+            let stride = std::mem::size_of::<StaticVertex>() as i32;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, stride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 3, glow::FLOAT, false, stride, 12);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 2, glow::FLOAT, false, stride, 24);
+            // Locations 3 & 4 stay disabled (unused when u_is_skinned == 0)
+            gl.vertex_attrib_4_f32(3, 0.0, 0.0, 0.0, 0.0);
+            gl.vertex_attrib_4_f32(4, 1.0, 0.0, 0.0, 0.0);
+            gl.enable_vertex_attrib_array(5);
+            gl.vertex_attrib_pointer_f32(5, 4, glow::FLOAT, false, stride, 32);
+            gl.enable_vertex_attrib_array(6);
+            gl.vertex_attrib_pointer_f32(6, 2, glow::FLOAT, false, stride, 48);
+        }
+    }
+
+    gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
+    let i_bytes = std::slice::from_raw_parts(
+        indices.as_ptr() as *const u8,
+        std::mem::size_of_val(indices),
+    );
+    gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, i_bytes, glow::STATIC_DRAW);
+
+    gl.bind_vertex_array(None);
+    Ok((vao, vbo, ebo))
+}
+
+pub(super) unsafe fn create_rgba_texture(
+    gl: &glow::Context,
+    w: i32,
+    h: i32,
+    rgba: &[u8],
+) -> Result<glow::NativeTexture, String> {
+    let tex = gl.create_texture().map_err(|e| e.to_string())?;
+    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
+    gl.tex_image_2d(
+        glow::TEXTURE_2D,
+        0,
+        glow::RGBA8 as i32,
+        w,
+        h,
+        0,
+        glow::RGBA,
+        glow::UNSIGNED_BYTE,
+        Some(rgba),
+    );
+    gl.generate_mipmap(glow::TEXTURE_2D);
+    Ok(tex)
+}
+
+pub(super) unsafe fn create_cubemap_texture(
+    gl: &glow::Context,
+    faces: &[CpuTexture; 6],
+) -> Result<glow::NativeTexture, String> {
+    let tex = gl.create_texture().map_err(|e| e.to_string())?;
+    gl.enable(glow::TEXTURE_CUBE_MAP_SEAMLESS);
+    gl.bind_texture(glow::TEXTURE_CUBE_MAP, Some(tex));
+    let targets = [
+        glow::TEXTURE_CUBE_MAP_POSITIVE_X,
+        glow::TEXTURE_CUBE_MAP_NEGATIVE_X,
+        glow::TEXTURE_CUBE_MAP_POSITIVE_Y,
+        glow::TEXTURE_CUBE_MAP_NEGATIVE_Y,
+        glow::TEXTURE_CUBE_MAP_POSITIVE_Z,
+        glow::TEXTURE_CUBE_MAP_NEGATIVE_Z,
+    ];
+    for (i, target) in targets.iter().enumerate() {
+        let f = &faces[i];
+        gl.tex_image_2d(
+            *target,
+            0,
+            glow::RGBA8 as i32,
+            f.w as i32,
+            f.h as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            Some(&f.rgba),
+        );
+    }
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_WRAP_R, glow::CLAMP_TO_EDGE as i32);
+    gl.bind_texture(glow::TEXTURE_CUBE_MAP, None);
+    Ok(tex)
+}
+
+pub(super) unsafe fn create_skybox_vao(gl: &glow::Context) -> Result<glow::NativeVertexArray, String> {
+    #[rustfmt::skip]
+    let verts: [f32; 108] = [
+        -1.0,  1.0, -1.0,  -1.0, -1.0, -1.0,   1.0, -1.0, -1.0,
+         1.0, -1.0, -1.0,   1.0,  1.0, -1.0,  -1.0,  1.0, -1.0,
+        -1.0, -1.0,  1.0,  -1.0, -1.0, -1.0,  -1.0,  1.0, -1.0,
+        -1.0,  1.0, -1.0,  -1.0,  1.0,  1.0,  -1.0, -1.0,  1.0,
+         1.0, -1.0, -1.0,   1.0, -1.0,  1.0,   1.0,  1.0,  1.0,
+         1.0,  1.0,  1.0,   1.0,  1.0, -1.0,   1.0, -1.0, -1.0,
+        -1.0, -1.0,  1.0,  -1.0,  1.0,  1.0,   1.0,  1.0,  1.0,
+         1.0,  1.0,  1.0,   1.0, -1.0,  1.0,  -1.0, -1.0,  1.0,
+        -1.0,  1.0, -1.0,   1.0,  1.0, -1.0,   1.0,  1.0,  1.0,
+         1.0,  1.0,  1.0,  -1.0,  1.0,  1.0,  -1.0,  1.0, -1.0,
+        -1.0, -1.0, -1.0,  -1.0, -1.0,  1.0,   1.0, -1.0, -1.0,
+         1.0, -1.0, -1.0,  -1.0, -1.0,  1.0,   1.0, -1.0,  1.0,
+    ];
+    let vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+    let vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+    gl.bind_vertex_array(Some(vao));
+    gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+    let bytes = std::slice::from_raw_parts(verts.as_ptr() as *const u8, std::mem::size_of_val(&verts));
+    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+    gl.enable_vertex_attrib_array(0);
+    gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
+    gl.bind_vertex_array(None);
+    Ok(vao)
+}
+
+pub(super) unsafe fn create_grid_vao(gl: &glow::Context) -> Result<(glow::NativeVertexArray, i32), String> {
+    let mut pts: Vec<[f32; 3]> = Vec::new();
+    let half = 6;
+    for i in -half..=half {
+        let f = i as f32 * 0.5;
+        let extent = half as f32 * 0.5;
+        pts.push([f, 0.0, -extent]);
+        pts.push([f, 0.0, extent]);
+        pts.push([-extent, 0.0, f]);
+        pts.push([extent, 0.0, f]);
+    }
+    let vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+    let vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+    gl.bind_vertex_array(Some(vao));
+    gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+    let bytes = std::slice::from_raw_parts(pts.as_ptr() as *const u8, pts.len() * 12);
+    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+    gl.enable_vertex_attrib_array(0);
+    gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
+    gl.bind_vertex_array(None);
+    Ok((vao, pts.len() as i32))
+}
+
+pub(super) unsafe fn create_shadow_disc_vao(gl: &glow::Context) -> Result<(glow::NativeVertexArray, i32), String> {
+    let mut pts: Vec<[f32; 3]> = Vec::new();
+    pts.push([0.0, 0.002, 0.0]);
+    let segs = 32;
+    for i in 0..=segs {
+        let ang = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        pts.push([ang.cos() * 0.85, 0.002, ang.sin() * 0.85]);
+    }
+    let vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+    let vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+    gl.bind_vertex_array(Some(vao));
+    gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+    let bytes = std::slice::from_raw_parts(pts.as_ptr() as *const u8, pts.len() * 12);
+    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STATIC_DRAW);
+    gl.enable_vertex_attrib_array(0);
+    gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
+    gl.bind_vertex_array(None);
+    Ok((vao, pts.len() as i32))
+}
+
+pub(super) unsafe fn compile_program(gl: &glow::Context, vs_src: &str, fs_src: &str) -> Result<glow::NativeProgram, String> {
+    let vs = gl.create_shader(glow::VERTEX_SHADER).map_err(|e| e.to_string())?;
+    gl.shader_source(vs, vs_src);
+    gl.compile_shader(vs);
+    if !gl.get_shader_compile_status(vs) {
+        return Err(format!("VS compile error: {}", gl.get_shader_info_log(vs)));
+    }
+    let fs = gl.create_shader(glow::FRAGMENT_SHADER).map_err(|e| e.to_string())?;
+    gl.shader_source(fs, fs_src);
+    gl.compile_shader(fs);
+    if !gl.get_shader_compile_status(fs) {
+        return Err(format!("FS compile error: {}", gl.get_shader_info_log(fs)));
+    }
+    let prog = gl.create_program().map_err(|e| e.to_string())?;
+    gl.attach_shader(prog, vs);
+    gl.attach_shader(prog, fs);
+    gl.link_program(prog);
+    gl.delete_shader(vs);
+    gl.delete_shader(fs);
+    if !gl.get_program_link_status(prog) {
+        return Err(format!("Program link error: {}", gl.get_program_info_log(prog)));
+    }
+    Ok(prog)
+}

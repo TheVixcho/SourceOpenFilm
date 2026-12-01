@@ -4,8 +4,10 @@
 import argparse
 import datetime
 import json
+import math
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -83,11 +85,13 @@ def snake_case(name: str) -> str:
 
 
 def infer_category(vpk_internal_path: str) -> str:
-    low = vpk_internal_path.lower()
-    if "heroes" in low:
-        return "heroes"
-    if low.endswith(".vmap_c") or low.endswith(".vwrld_c") or "maps/" in low or low.endswith(".vpk"):
+    low = vpk_internal_path.lower().replace("\\", "/")
+    if low.endswith(".vmap_c") or low.endswith(".vwrld_c") or low.startswith("maps/") or "/maps/" in low or low.endswith(".vpk"):
         return "maps"
+    if low.endswith((".vanim_c", ".vagrp_c", ".vseq_c")) or "/animations/" in low:
+        return "animations"
+    if ("/heroes/" in low or "/heroes_" in low or low.startswith("models/heroes")) and "props" not in low:
+        return "heroes"
     return "props"
 
 
@@ -274,7 +278,12 @@ def extract_asset(
             gltf_fmt,
             "--gltf_export_materials",
             "--gltf_textures_adapt",
+            "--threads",
+            "4",
         ]
+        game_dir = deadlock_vpk.parent
+        if game_dir.is_dir():
+            cmd.extend(["--game", str(game_dir)])
         if vpk_filter:
             cmd.extend(["-f", vpk_filter])
         if export_anims:
@@ -401,7 +410,17 @@ def extract_asset(
         return 1
 
     if is_map_vpk:
-        export_map_fx_json(cli, input_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+        sky_vmat, _ = export_map_fx_json(cli, input_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+        export_map_extras(
+            cli=cli,
+            deadlock_vpk=deadlock_vpk,
+            map_vpk=input_vpk,
+            dest_dir=dest_dir,
+            asset_name=asset_name,
+            gltf_path=primary_glb,
+            raw_dir=raw_dir,
+            sky_vmat=sky_vmat,
+        )
 
     emit_progress(1.0, "Done")
     print(f"GLB_OK:{primary_glb}", flush=True)
@@ -418,15 +437,17 @@ def _parse_vec3(raw: str | None) -> list[float] | None:
     return [float(m.group(1)), float(m.group(2)), float(m.group(3))]
 
 
-def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) -> None:
-    """Extract numeric light and particle descriptors from a map's default_ents lump."""
+def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) -> tuple[str | None, dict | None]:
+    """Extract numeric light, fog, sky reference, and particle descriptors from default_ents."""
     vents_dir = raw_dir / "_vents_tmp"
     if vents_dir.exists():
         shutil.rmtree(vents_dir)
     vents_dir.mkdir(parents=True, exist_ok=True)
+    sky_vmat: str | None = None
+    fog_info: dict | None = None
     try:
         proc = subprocess.run(
-            [str(cli), "-i", str(map_vpk), "-f", "default_ents.vents_c", "-o", str(vents_dir), "-d"],
+            [str(cli), "-i", str(map_vpk), "-e", "vents_c", "-o", str(vents_dir), "-d"],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -434,13 +455,14 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
             check=False,
         )
         if proc.returncode != 0:
-            return
+            return None, None
         vents_files = list(vents_dir.rglob("*.vents"))
         if not vents_files:
-            return
+            return None, None
         txt = vents_files[0].read_text(encoding="utf-8", errors="replace")
         lights: list[dict] = []
         particles: list[dict] = []
+        anchors: list[list[float]] = []
         for blk in re.split(r"^====\d+====\s*$", txt, flags=re.M):
             blk = blk.strip()
             if not blk:
@@ -451,33 +473,69 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
                 if m:
                     kv[m.group(1)] = m.group(2).strip()
             cls = kv.get("classname", "").strip('"')
+            if cls == "env_sky" and sky_vmat is None:
+                m_sky = re.search(r'resource_name:"([^"]+)"', kv.get("skyname", ""))
+                if m_sky:
+                    sky_vmat = m_sky.group(1)
+            elif cls == "env_fog_controller" and fog_info is None:
+                fc = _parse_vec3(kv.get("fogcolor")) or [0.0, 9.0, 24.0]
+                try:
+                    fstart = float((kv.get("fogstart") or "1250").strip('"')) * 0.0254
+                    fend = float((kv.get("fogend") or "20000").strip('"')) * 0.0254
+                    fdens = float((kv.get("fogmaxdensity") or "0.85").strip('"'))
+                except ValueError:
+                    fstart, fend, fdens = 30.0, 500.0, 0.75
+                fog_info = {
+                    "color": [round(max(0.0, min(1.0, c / 255.0)), 4) for c in fc],
+                    "start_m": round(max(4.0, fstart), 2),
+                    "end_m": round(max(40.0, fend), 2),
+                    "max_density": round(max(0.0, min(1.0, fdens)), 3),
+                }
             org = _parse_vec3(kv.get("origin"))
             if not org:
                 continue
             pos = [round(org[1] * 0.0254, 3), round(org[2] * 0.0254, 3), round(org[0] * 0.0254, 3)]
+            if cls in ("info_citadel_hideout_interest_point", "info_team_spawn"):
+                anchors.append(pos)
             if cls in ("light_omni2", "light_barn", "light_rect", "light_environment"):
+                if kv.get("enabled", "true").strip('"').lower() == "false":
+                    continue
                 col_v = _parse_vec3(kv.get("color")) or [255.0, 235.0, 200.0]
                 col = [round(max(0.0, min(1.0, c / 255.0)), 3) for c in col_v]
                 try:
                     bright = float((kv.get("brightness") or "0").strip('"'))
                 except ValueError:
                     bright = 0.0
-                intensity = round(max(0.35, min(2.4, (2.0 ** max(-4.0, min(2.0, bright))) * 0.85)), 3)
+                # Calibrated Source 2 EV-to-shader scale so overlapping indoor lights keep moody contrast.
+                intensity = round(max(0.18, min(1.35, (2.0 ** max(-5.0, min(1.5, bright))) * 0.65)), 3)
                 try:
                     rng_in = float((kv.get("range") or "256").strip('"'))
                 except ValueError:
                     rng_in = 256.0
-                rng_m = round(max(2.5, min(36.0, rng_in * 0.0254)), 2)
-                lights.append({
+                rng_m = round(max(2.0, min(28.0, rng_in * 0.0254)), 2)
+                entry = {
                     "name": cls,
                     "kind": "sun" if cls == "light_environment" else "point",
                     "pos": pos,
                     "color": col,
                     "intensity": intensity,
                     "range": rng_m,
-                })
+                }
+                if cls == "light_environment":
+                    ang = _parse_vec3(kv.get("angles"))
+                    if ang:
+                        p_r = math.radians(ang[0])
+                        y_r = math.radians(ang[1])
+                        dx = -math.cos(p_r) * math.sin(y_r)
+                        dy = math.sin(p_r)
+                        dz = -math.cos(p_r) * math.cos(y_r)
+                        if dy < 0.08:
+                            dy = abs(dy) if abs(dy) > 0.08 else 0.35
+                        nrm = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+                        entry["dir"] = [round(dx / nrm, 4), round(dy / nrm, 4), round(dz / nrm, 4)]
+                lights.append(entry)
             elif cls == "info_particle_system":
-                if kv.get("start_active", "true").lower() == "false":
+                if kv.get("start_active", "true").strip('"').lower() == "false":
                     continue
                 fx = kv.get("effect_name", "").lower()
                 if "candle" in fx:
@@ -488,11 +546,342 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
                     particles.append({"name": "Smoke", "pos": pos, "color": [0.60, 0.72, 0.74], "scale": 0.34, "count": 20, "speed": 0.35, "gravity": 0.45, "lifetime": 2.0, "spread": 0.55, "additive": False})
                 elif "fortune" in fx or "findingmatch" in fx or "magic" in fx:
                     particles.append({"name": "Mystic", "pos": pos, "color": [0.22, 0.96, 0.62], "scale": 0.22, "count": 30, "speed": 0.45, "gravity": 0.25, "lifetime": 1.4, "spread": 0.85, "additive": True})
-        if lights or particles:
-            out_json.write_text(json.dumps({"lights": lights[:36], "particles": particles[:48]}, indent=2), encoding="utf-8")
+        if not any(l["kind"] == "sun" for l in lights):
+            lights.insert(0, {
+                "name": "Skylight Sun",
+                "kind": "sun",
+                "pos": [0.0, 12.0, 0.0],
+                "dir": [0.26, 0.84, -0.48],
+                "color": [0.46, 0.62, 0.92],
+                "intensity": 0.65,
+                "range": 48.0,
+            })
+        if anchors and len(lights) > 38:
+            def _min_dist(l: dict) -> float:
+                if l["kind"] == "sun":
+                    return -1.0
+                px, py, pz = l["pos"]
+                return min((px - ax) ** 2 + (py - ay) ** 2 + (pz - az) ** 2 for ax, ay, az in anchors)
+            lights.sort(key=_min_dist)
+        if anchors and len(particles) > 48:
+            def _min_pdist(pt: dict) -> float:
+                px, py, pz = pt["pos"]
+                return min((px - ax) ** 2 + (py - ay) ** 2 + (pz - az) ** 2 for ax, ay, az in anchors)
+            particles.sort(key=_min_pdist)
+        if lights or particles or fog_info:
+            payload: dict = {"lights": lights[:38], "particles": particles[:48]}
+            if fog_info:
+                payload["fog"] = fog_info
+            out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     finally:
         if vents_dir.exists():
             shutil.rmtree(vents_dir, ignore_errors=True)
+    return sky_vmat, fog_info
+
+
+def _read_gltf_material_names(gltf_path: Path) -> list[str]:
+    if gltf_path.suffix.lower() == ".glb":
+        with gltf_path.open("rb") as fp:
+            hdr = fp.read(20)
+            if len(hdr) < 20:
+                return []
+            _magic, _ver, _length, clen, _ctype = struct.unpack("<5I", hdr)
+            j = json.loads(fp.read(clen).decode("utf-8", errors="replace"))
+    else:
+        j = json.loads(gltf_path.read_text(encoding="utf-8", errors="replace"))
+    return sorted({m.get("name", "").strip() for m in j.get("materials", []) if m.get("name", "").strip()})
+
+
+def _vtex_ref_to_compiled(raw_tex: str) -> str:
+    p = raw_tex.strip().strip('"').replace("\\", "/")
+    if not p or p.startswith("["):
+        return ""
+    # .vmat references sometimes omit _c or point to intermediate *_Color1.png names;
+    # resolve via stem hash in VPK when needed.
+    return p
+
+
+def _resize_png_cap(src: Path, dst: Path, max_dim: int) -> bool:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        from PIL import Image
+        with Image.open(src) as im:
+            im_rgba = im.convert("RGBA")
+            if im_rgba.width > max_dim or im_rgba.height > max_dim:
+                resample = getattr(Image, "Resampling", Image).BILINEAR
+                im_rgba.thumbnail((max_dim, max_dim), resample)
+            im_rgba.save(dst, format="PNG")
+        return True
+    except Exception:
+        shutil.copy2(src, dst)
+        return True
+
+
+def export_map_extras(
+    cli: Path,
+    deadlock_vpk: Path,
+    map_vpk: Path,
+    dest_dir: Path,
+    asset_name: str,
+    gltf_path: Path,
+    raw_dir: Path,
+    sky_vmat: str | None = None,
+) -> None:
+    """Extract map lightmaps, cubemap skybox, and missing VMAT overlay/glass/emissive layers."""
+    extras_tmp = raw_dir / "_extras_tmp"
+    if extras_tmp.exists():
+        shutil.rmtree(extras_tmp)
+    extras_tmp.mkdir(parents=True, exist_ok=True)
+
+    try:
+        # 1. Baked Lightmaps from map VPK (converted to fast 2048x2048 LDR PNGs)
+        lm_dir = extras_tmp / "lm"
+        lm_filter = ",".join([
+            f"maps/{asset_name}/lightmaps/directional_irradiance_sh2_dc.vtex_c",
+            f"maps/{asset_name}/lightmaps/direct_light_shadows.vtex_c",
+        ])
+        subprocess.run(
+            [str(cli), "-i", str(map_vpk), "-f", lm_filter, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(lm_dir)],
+            capture_output=True, text=True, errors="replace", check=False,
+        )
+        for src_name, dst_name in [
+            ("directional_irradiance_sh2_dc.png", "lightmap_irradiance.png"),
+            ("direct_light_shadows.png", "lightmap_shadows.png"),
+        ]:
+            hits = list(lm_dir.rglob(src_name))
+            if hits:
+                _resize_png_cap(hits[0], dest_dir / dst_name, 2048)
+
+        # 2. Skybox 6-face cubemap from env_sky material
+        if deadlock_vpk.is_file():
+            sky_tex_vtex = None
+            if sky_vmat:
+                sky_vmat_c = sky_vmat if sky_vmat.endswith(".vmat_c") else f"{sky_vmat}_c"
+                r = subprocess.run(
+                    [str(cli), "-i", str(deadlock_vpk), "-f", sky_vmat_c, "-d", "-o", "-"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                )
+                m = re.search(r'"(?:g_tSkyTexture|SkyTexture)"\s+"([^"]+)"', r.stdout)
+                if m:
+                    tref = m.group(1).strip().replace("\\", "/")
+                    tref_clean = re.sub(r"_SkyTexture\.[a-zA-Z0-9]+$", "", tref, flags=re.I)
+                    if tref_clean.lower().endswith((".vtex", ".exr", ".png", ".tga", ".psd")):
+                        tref_clean = tref_clean.rsplit(".", 1)[0]
+                    sky_tex_vtex = tref_clean if tref_clean.endswith(".vtex_c") else f"{tref_clean}.vtex_c"
+            if sky_tex_vtex:
+                sky_tmp = extras_tmp / "sky"
+                subprocess.run(
+                    [str(cli), "-i", str(deadlock_vpk), "-f", sky_tex_vtex, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(sky_tmp)],
+                    capture_output=True, text=True, errors="replace", check=False,
+                )
+                for face in ("ft", "bk", "lf", "rt", "up", "dn"):
+                    fhits = list(sky_tmp.rglob(f"*_{face}.png"))
+                    if fhits:
+                        _resize_png_cap(fhits[0], dest_dir / f"skybox_{face}.png", 1024)
+
+            # 3. Material recipes (F_GLASS, F_USE_NPR_LIGHTING, g_fVertexColorStrength1,
+            #    TextureColorWorldOverlay, TextureColor2 / SelfIllumMask2 on layered shaders)
+            mat_names = _read_gltf_material_names(gltf_path)
+            if mat_names:
+                lst_vmat = subprocess.run(
+                    [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vmat_c"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                )
+                vmat_by_stem: dict[str, str] = {}
+                for line in lst_vmat.stdout.splitlines():
+                    p = line.split(" CRC:", 1)[0].strip()
+                    if p.endswith(".vmat_c"):
+                        stem = Path(p).name[:-7].lower()
+                        vmat_by_stem.setdefault(stem, p)
+                matched_vmats = sorted({vmat_by_stem[n.lower()] for n in mat_names if n.lower() in vmat_by_stem})
+                if matched_vmats:
+                    vmat_tmp = extras_tmp / "vmats"
+                    for i in range(0, len(matched_vmats), 40):
+                        chunk = ",".join(matched_vmats[i : i + 40])
+                        subprocess.run(
+                            [str(cli), "-i", str(deadlock_vpk), "-f", chunk, "-d", "--threads", "4", "-o", str(vmat_tmp)],
+                            capture_output=True, text=True, errors="replace", check=False,
+                        )
+                    # Build lookup of all .vtex_c in pak01_dir once so *.png hints in .vmat map cleanly to .vtex_c
+                    lst_vtex = subprocess.run(
+                        [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vtex_c"],
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+                    )
+                    vtex_by_key: dict[str, str] = {}
+                    for line in lst_vtex.stdout.splitlines():
+                        vp = line.split(" CRC:", 1)[0].strip()
+                        if vp.endswith(".vtex_c"):
+                            vtex_by_key.setdefault(vp[:-7].lower(), vp)
+
+                    def _resolve_vtex(raw_ref: str) -> str | None:
+                        if not raw_ref or raw_ref.startswith("["):
+                            return None
+                        # e.g. "materials/brick/_source/overlay_world_brick_02_psd_813e30eb_ColorWorldOverlay.png"
+                        # -> vtex_c path "materials/brick/_source/overlay_world_brick_02_psd_813e30eb.vtex_c"
+                        base = raw_ref.strip().replace("\\", "/")
+                        low = base.lower()
+                        stem_key = re.sub(
+                            r"_(?:colorworldoverlay|color2|color3|selfillummask2|layer3selfillummask|revealmask2|tintmask1)\.[a-z0-9]+$",
+                            "",
+                            low,
+                        )
+                        if stem_key in vtex_by_key:
+                            return vtex_by_key[stem_key]
+                        if "." in low:
+                            stem_key = low.rsplit(".", 1)[0]
+                            if stem_key in vtex_by_key:
+                                return vtex_by_key[stem_key]
+                        return None
+
+                    needed_vtex: set[str] = set()
+                    recipes: dict[str, dict] = {}
+                    for vf in vmat_tmp.rglob("*.vmat"):
+                        mname = vf.stem
+                        txt = vf.read_text(encoding="utf-8", errors="replace")
+                        kv: dict[str, str] = {}
+                        for m_kv in re.finditer(r'^\s*"([^"]+)"\s+"([^"]*)"', txt, flags=re.M):
+                            kv[m_kv.group(1)] = m_kv.group(2)
+
+                        shader = kv.get("shader", "")
+                        is_glass = kv.get("F_GLASS") == "1" or "glass_structure_trans" in mname.lower() or "displaycase_glass" in mname.lower()
+                        is_npr = kv.get("F_USE_NPR_LIGHTING") == "1"
+                        vcs = float(kv.get("g_fVertexColorStrength1", "1.0") or "1.0")
+                        rec: dict = {
+                            "shader": shader,
+                            "is_glass": is_glass,
+                            "is_npr": is_npr,
+                            "vertex_color_strength": round(vcs, 3),
+                        }
+                        if kv.get("F_WORLD_OVERLAY") == "1":
+                            wo_vtex = _resolve_vtex(kv.get("TextureColorWorldOverlay", ""))
+                            if wo_vtex:
+                                needed_vtex.add(wo_vtex)
+                                try:
+                                    tiling_in = float(kv.get("g_flWorldOverlayTiling", "640.0"))
+                                except ValueError:
+                                    tiling_in = 640.0
+                                rec["world_overlay_tex"] = f"map_tex/{Path(wo_vtex).stem}.png"
+                                rec["world_overlay_tiling"] = round(max(1.0, tiling_in * 0.0254), 2)
+
+                        # Lit windows / secondary emissive layer on backdrop skyscrapers & windows
+                        em2_ref = kv.get("TextureColor2", "")
+                        if "environment_parallax_layered" in shader:
+                            em2_vtex = _resolve_vtex(em2_ref) or _resolve_vtex(kv.get("TextureColor3", ""))
+                            if em2_vtex:
+                                needed_vtex.add(em2_vtex)
+                                rec["emissive_overlay_tex"] = f"map_tex/{Path(em2_vtex).stem}.png"
+                                etint = _parse_vec3(kv.get("g_vEmissiveTint2")) or [1.0, 0.80, 0.65]
+                                rec["emissive_overlay_tint"] = [round(c, 3) for c in etint]
+                        elif "environment_blend" in shader and kv.get("TextureColor1", "").startswith("["):
+                            # Material whose Layer 1 is a flat color vector (1x1 stub in GLB): grab Layer 2 texture!
+                            l2_vtex = _resolve_vtex(em2_ref)
+                            if l2_vtex and "default_color" not in l2_vtex.lower():
+                                needed_vtex.add(l2_vtex)
+                                rec["layer2_tex"] = f"map_tex/{Path(l2_vtex).stem}.png"
+
+                        if is_glass or is_npr or vcs < 0.99 or "world_overlay_tex" in rec or "emissive_overlay_tex" in rec or "layer2_tex" in rec:
+                            recipes[mname] = rec
+
+                    if needed_vtex:
+                        tex_tmp = extras_tmp / "vtex"
+                        vlist = sorted(needed_vtex)
+                        for i in range(0, len(vlist), 30):
+                            chunk = ",".join(vlist[i : i + 30])
+                            subprocess.run(
+                                [str(cli), "-i", str(deadlock_vpk), "-f", chunk, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(tex_tmp)],
+                                capture_output=True, text=True, errors="replace", check=False,
+                            )
+                        for png in tex_tmp.rglob("*.png"):
+                            _resize_png_cap(png, dest_dir / "map_tex" / f"{png.stem}.png", 1024)
+
+                    if recipes:
+                        (dest_dir / f"{asset_name}.map_materials.json").write_text(
+                            json.dumps(recipes, indent=2), encoding="utf-8"
+                        )
+    finally:
+        if extras_tmp.exists():
+            shutil.rmtree(extras_tmp, ignore_errors=True)
+
+
+def refresh_map_extras(cfg: dict, glb_path_str: str) -> int:
+    """Refresh lightmaps, skybox cubemap, entities FX, and VMAT recipes for an already-extracted map."""
+    project_root = Path(cfg["project_root"])
+    cli = Path(cfg["source2viewer_cli"])
+    deadlock_vpk = Path(cfg["deadlock_vpk"])
+    glb_path = Path(glb_path_str).expanduser().resolve()
+    if not glb_path.is_file():
+        print(f"Map GLB not found: {glb_path}", file=sys.stderr)
+        return 1
+    asset_name = glb_path.stem
+    dest_dir = glb_path.parent
+    map_vpk = deadlock_vpk.parent / "maps" / f"{asset_name}.vpk"
+    if not map_vpk.is_file():
+        print(f"Map VPK not found: {map_vpk}", file=sys.stderr)
+        return 1
+    raw_dir = ensure_safe_output(project_root / "assets" / "_raw" / f"_refresh_{asset_name}", project_root)
+    sky_vmat, _ = export_map_fx_json(cli, map_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+    export_map_extras(
+        cli=cli,
+        deadlock_vpk=deadlock_vpk,
+        map_vpk=map_vpk,
+        dest_dir=dest_dir,
+        asset_name=asset_name,
+        gltf_path=glb_path,
+        raw_dir=raw_dir,
+        sky_vmat=sky_vmat,
+    )
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir, ignore_errors=True)
+    print(f"REFRESH_OK:{dest_dir}", flush=True)
+    return 0
+
+
+def preview_model(cfg: dict, internal_path: str) -> int:
+    """Fast lightweight GLB export into assets/_raw/vpk_preview/ for right-pane VPK preview."""
+    project_root = Path(cfg["project_root"])
+    cli = Path(cfg["source2viewer_cli"])
+    deadlock_vpk = Path(cfg["deadlock_vpk"])
+    if not cli.is_file():
+        print(f"Source2Viewer-CLI not found at: {cli}", file=sys.stderr)
+        return 1
+
+    asset_name = snake_case(internal_path)
+    preview_root = ensure_safe_output(project_root / "assets" / "_raw" / "vpk_preview" / "models" / asset_name, project_root)
+    raw_dir = ensure_safe_output(project_root / "assets" / "_raw" / "vpk_preview" / "_work" / asset_name, project_root)
+    cached_glb = preview_root / f"{asset_name}.glb"
+    if cached_glb.is_file():
+        print(f"PREVIEW_GLB_OK:{cached_glb}", flush=True)
+        return 0
+
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        str(cli),
+        "-i",
+        str(deadlock_vpk),
+        "-o",
+        str(raw_dir),
+        "-f",
+        internal_path,
+        "--gltf_export_format",
+        "glb",
+        "--gltf_export_materials",
+        "--gltf_textures_adapt",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    if proc.returncode != 0:
+        print(proc.stderr or proc.stdout, file=sys.stderr)
+        return proc.returncode
+
+    primary_glb = organize_export(raw_dir, preview_root, asset_name)
+    if raw_dir.exists():
+        shutil.rmtree(raw_dir, ignore_errors=True)
+    if primary_glb is None:
+        print(f"No preview GLB generated for {internal_path}", file=sys.stderr)
+        return 1
+    print(f"PREVIEW_GLB_OK:{primary_glb}", flush=True)
+    return 0
 
 
 def main() -> int:
@@ -509,11 +898,21 @@ def main() -> int:
     p_ext.add_argument("--name", default=None, help="Target snake_case folder/file name")
     p_ext.add_argument("--no-animations", action="store_true", help="Skip exporting animations")
 
+    p_prev = sub.add_parser("preview", help="Fast cached GLB preview inside assets/_raw/vpk_preview/")
+    p_prev.add_argument("path", help="Internal VPK .vmdl_c path")
+
+    p_ref = sub.add_parser("refresh-map", help="Refresh lightmaps, skybox, and VMAT layers for an extracted map GLB")
+    p_ref.add_argument("glb", help="Path to existing extracted map .glb/.gltf")
+
     args = parser.parse_args()
     cfg = load_config()
 
     if args.cmd == "list":
         return list_vpk(cfg, filter_text=args.filter, extensions=args.ext)
+    if args.cmd == "preview":
+        return preview_model(cfg, internal_path=args.path)
+    if args.cmd == "refresh-map":
+        return refresh_map_extras(cfg, glb_path_str=args.glb)
     return extract_asset(
         cfg,
         internal_path=args.path,

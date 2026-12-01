@@ -122,36 +122,91 @@ def ensure_deadlock_group() -> bpy.types.NodeTree:
 
     # Organising frame so the graph reads cleanly.
     frame = nodes.new("NodeFrame")
-    frame.label = "Deadlock Rim / Shadow Tint"
+    frame.label = "Deadlock Stylized Rim & Bounce"
     frame.location = (-300, 220)
 
+    # ── Upward hemisphere mask: rims pop along upper shoulders/head/collar
+    #    rather than glowing underneath feet; shadow bounce concentrates below. ──
+    sep_n = nodes.new("ShaderNodeSeparateXYZ")
+    sep_n.location = (-960, 140)
+    sep_n.parent = frame
+    links.new(gin.outputs["Normal"], sep_n.inputs["Vector"])
+
+    up_ramp = nodes.new("ShaderNodeMapRange")
+    up_ramp.clamp = True
+    up_ramp.location = (-760, 80)
+    up_ramp.parent = frame
+    up_ramp.inputs["From Min"].default_value = -0.15
+    up_ramp.inputs["From Max"].default_value = 0.85
+    up_ramp.inputs["To Min"].default_value = 0.18
+    up_ramp.inputs["To Max"].default_value = 1.0
+    links.new(sep_n.outputs["Z"], up_ramp.inputs["Value"])
+
+    down_ramp = nodes.new("ShaderNodeMapRange")
+    down_ramp.clamp = True
+    down_ramp.location = (-760, -140)
+    down_ramp.parent = frame
+    down_ramp.inputs["From Min"].default_value = -0.80
+    down_ramp.inputs["From Max"].default_value = 0.80
+    down_ramp.inputs["To Min"].default_value = 1.0
+    down_ramp.inputs["To Max"].default_value = 0.35
+    links.new(sep_n.outputs["Z"], down_ramp.inputs["Value"])
+
     # ── Edge mask: Fresnel gives ~0 facing the camera and ~1 at grazing angles.
-    #    Raising it to Rim Width keeps the rim a thin silhouette band. ──
+    #    Raising it to Rim Width keeps the rim a crisp silhouette band. ──
     fresnel = nodes.new("ShaderNodeFresnel")
-    fresnel.location = (-760, 300)
+    fresnel.location = (-760, 320)
     fresnel.parent = frame
     links.new(gin.outputs["Normal"], fresnel.inputs["Normal"])
 
     edge = nodes.new("ShaderNodeMath")          # sharpen edge (Rim Width)
     edge.operation = "POWER"
-    edge.location = (-560, 300)
+    edge.location = (-560, 320)
     edge.parent = frame
     links.new(fresnel.outputs["Fac"], edge.inputs[0])
     links.new(gin.outputs["Rim Width"], edge.inputs[1])
 
-    # ── Rim light: edge mask * Rim Strength, tinted by Rim Color, as emission. ──
+    rim_masked = nodes.new("ShaderNodeMath")    # weight rim toward upward facing planes
+    rim_masked.operation = "MULTIPLY"
+    rim_masked.location = (-360, 320)
+    rim_masked.parent = frame
+    links.new(edge.outputs["Value"], rim_masked.inputs[0])
+    links.new(up_ramp.outputs["Result"], rim_masked.inputs[1])
+
+    # ── Rim light: harmonize Rim Color slightly with Base Color (78/22 split) ──
+    rim_tint_a = nodes.new("ShaderNodeVectorMath")
+    rim_tint_a.operation = "SCALE"
+    rim_tint_a.location = (-360, 500)
+    rim_tint_a.parent = frame
+    links.new(gin.outputs["Rim Color"], rim_tint_a.inputs[0])
+    rim_tint_a.inputs["Scale"].default_value = 0.78
+
+    rim_tint_b = nodes.new("ShaderNodeVectorMath")
+    rim_tint_b.operation = "SCALE"
+    rim_tint_b.location = (-360, 620)
+    rim_tint_b.parent = frame
+    links.new(gin.outputs["Base Color"], rim_tint_b.inputs[0])
+    rim_tint_b.inputs["Scale"].default_value = 0.22
+
+    rim_col = nodes.new("ShaderNodeVectorMath")
+    rim_col.operation = "ADD"
+    rim_col.location = (-160, 540)
+    rim_col.parent = frame
+    links.new(rim_tint_a.outputs["Vector"], rim_col.inputs[0])
+    links.new(rim_tint_b.outputs["Vector"], rim_col.inputs[1])
+
     rim_amt = nodes.new("ShaderNodeMath")
     rim_amt.operation = "MULTIPLY"
-    rim_amt.location = (-360, 360)
+    rim_amt.location = (-160, 340)
     rim_amt.parent = frame
-    links.new(edge.outputs["Value"], rim_amt.inputs[0])
+    links.new(rim_masked.outputs["Value"], rim_amt.inputs[0])
     links.new(gin.outputs["Rim Strength"], rim_amt.inputs[1])
 
-    rim_rgb = nodes.new("ShaderNodeVectorMath")  # scale Rim Color by edge amount
+    rim_rgb = nodes.new("ShaderNodeVectorMath")  # scale harmonized Rim Color
     rim_rgb.operation = "SCALE"
-    rim_rgb.location = (-140, 360)
+    rim_rgb.location = (60, 360)
     rim_rgb.parent = frame
-    links.new(gin.outputs["Rim Color"], rim_rgb.inputs[0])
+    links.new(rim_col.outputs["Vector"], rim_rgb.inputs[0])
     links.new(rim_amt.outputs["Value"], rim_rgb.inputs["Scale"])
 
     rim_emit = nodes.new("ShaderNodeEmission")
@@ -159,18 +214,25 @@ def ensure_deadlock_group() -> bpy.types.NodeTree:
     links.new(rim_rgb.outputs["Vector"], rim_emit.inputs["Color"])
     rim_emit.inputs["Strength"].default_value = 1.0
 
-    # ── Shadow tint: a faint cool emission, also confined to the edge mask (so it
-    #    never brightens the lit front) and scaled by Shadow Amount. ──
+    # ── Cool Shadow Bounce: focused on lower/shadow grazing angles so dark
+    #    jackets and creases hold readable cool skylight volume. ──
+    tint_masked = nodes.new("ShaderNodeMath")
+    tint_masked.operation = "MULTIPLY"
+    tint_masked.location = (-360, 20)
+    tint_masked.parent = frame
+    links.new(edge.outputs["Value"], tint_masked.inputs[0])
+    links.new(down_ramp.outputs["Result"], tint_masked.inputs[1])
+
     tint_amt = nodes.new("ShaderNodeMath")
     tint_amt.operation = "MULTIPLY"
-    tint_amt.location = (-360, 40)
+    tint_amt.location = (-160, 20)
     tint_amt.parent = frame
-    links.new(edge.outputs["Value"], tint_amt.inputs[0])
+    links.new(tint_masked.outputs["Value"], tint_amt.inputs[0])
     links.new(gin.outputs["Shadow Amount"], tint_amt.inputs[1])
 
     tint_rgb = nodes.new("ShaderNodeVectorMath")
     tint_rgb.operation = "SCALE"
-    tint_rgb.location = (-140, 40)
+    tint_rgb.location = (60, 40)
     tint_rgb.parent = frame
     links.new(gin.outputs["Shadow Tint"], tint_rgb.inputs[0])
     links.new(tint_amt.outputs["Value"], tint_rgb.inputs["Scale"])
@@ -271,10 +333,44 @@ def apply_deadlock_look_to_material(mat: bpy.types.Material) -> bool:
     if norm is not None and norm.is_linked:
         nt.links.new(norm.links[0].from_socket, gnode.inputs["Normal"])
 
-    # Tame the raw specular highlight to the Deadlock default (editable later).
+    # Tame specular & remap non-gloss materials into Deadlock's painted satin/matte band.
     spec = bsdf.inputs.get("Specular IOR Level")
     if spec is not None and not spec.is_linked:
         spec.default_value = DEFAULT_SPECULAR
+
+    mat_lower = mat.name.lower()
+    is_gloss = any(k in mat_lower for k in ("eye", "glass", "cornea", "lens", "visor", "metal"))
+    rough_in = bsdf.inputs.get("Roughness")
+    if rough_in is not None and not is_gloss:
+        if rough_in.is_linked:
+            src_socket = rough_in.links[0].from_socket
+            if rough_in.links[0].from_node.name != "SOF_RoughnessRemap":
+                remap = nt.nodes.new("ShaderNodeMapRange")
+                remap.name = "SOF_RoughnessRemap"
+                remap.label = "Deadlock Roughness"
+                remap.clamp = True
+                remap.location = (bsdf.location.x - 190, bsdf.location.y - 120)
+                remap.inputs["From Min"].default_value = 0.0
+                remap.inputs["From Max"].default_value = 1.0
+                remap.inputs["To Min"].default_value = 0.34
+                remap.inputs["To Max"].default_value = 0.90
+                nt.links.new(src_socket, remap.inputs["Value"])
+                nt.links.new(remap.outputs["Result"], rough_in)
+        else:
+            rough_in.default_value = max(0.45, rough_in.default_value * 0.65 + 0.30)
+
+    # Subtle painted subsurface scatter on organic/skin materials (prevents plastic look).
+    if any(k in mat_lower for k in ("skin", "face", "head", "ear", "hand", "neck")):
+        sss = bsdf.inputs.get("Subsurface Weight")
+        if sss is not None and not sss.is_linked and sss.default_value == 0.0:
+            sss.default_value = 0.12
+        sss_scale = bsdf.inputs.get("Subsurface Scale")
+        if sss_scale is not None and not sss_scale.is_linked:
+            sss_scale.default_value = 0.015
+
+    # Broader Deadlock-calibrated rim falloff & shadow bounce balance.
+    gnode.inputs["Rim Strength"].default_value = 0.95
+    gnode.inputs["Rim Width"].default_value = 2.6
 
     # Auto-seed emission from a self-illum texture, if the hero has one.
     illum = _find_self_illum_image(mat)
@@ -305,7 +401,25 @@ def apply_deadlock_look(specular: bool = True) -> int:
     return count
 
 
-# ── Scene lighting (tutorial recommendations) ──────────────────────────────────
+# ── Scene lighting (tutorial + Deadlock studio light-rig principles) ─────────
+
+def _ensure_fill_lights() -> None:
+    """Create shadowless cool-fill & rim-kick point lights when none exist yet."""
+    if any(o.type == "LIGHT" and o.data.type == "POINT" for o in bpy.data.objects):
+        return
+    rigs = [
+        ("Deadlock_Fill", (-2.6, -2.0, 1.8), (0.58, 0.72, 1.0), 18.0),
+        ("Deadlock_RimKick", (0.8, 2.8, 2.3), (0.90, 0.95, 1.0), 26.0),
+    ]
+    for name, loc, col, energy in rigs:
+        ldata = bpy.data.lights.new(name=name, type="POINT")
+        ldata.color = col
+        ldata.energy = energy
+        ldata.use_shadow = False
+        obj = bpy.data.objects.new(name, ldata)
+        obj.location = loc
+        bpy.context.scene.collection.objects.link(obj)
+
 
 def configure_point_lights() -> None:
     """Disable shadows on every point light and expose soft falloff controls.
@@ -364,8 +478,32 @@ def configure_world(color=(0.016, 0.019, 0.027), strength: float = 0.35) -> None
     bg.inputs["Strength"].default_value = strength
 
 
+def configure_color_management() -> None:
+    """Apply AgX/Filmic highlight roll-off and safe view settings when supported."""
+    vs = bpy.context.scene.view_settings
+    available = {item.identifier for item in vs.bl_rna.properties["view_transform"].enum_items}
+    for candidate in ("AgX", "Filmic"):
+        if candidate in available:
+            try:
+                vs.view_transform = candidate
+                break
+            except Exception:
+                pass
+    looks = {item.identifier for item in vs.bl_rna.properties["look"].enum_items}
+    for look_name in ("AgX - Medium High Contrast", "Medium High Contrast"):
+        if look_name in looks:
+            try:
+                vs.look = look_name
+                break
+            except Exception:
+                pass
+    vs.exposure = 0.15
+
+
 def setup_deadlock_scene(sun_strength: float = 5.0) -> None:
-    """Apply all tutorial lighting recommendations in one call."""
+    """Apply all Deadlock lighting & color management recommendations in one call."""
+    _ensure_fill_lights()
     configure_point_lights()
     configure_sun(sun_strength)
     configure_world()
+    configure_color_management()

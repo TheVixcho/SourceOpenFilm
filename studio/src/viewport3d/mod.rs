@@ -1,0 +1,1583 @@
+//! Real-time OpenGL 3.3 3D viewport engine for SourceOpenFilm.
+//!
+//! Submodules:
+//! - [`hideout_env`]: `dl_hideout` Lobby framing, lightmaps, skybox cubemaps, fog & VMAT recipes
+//! - [`particles`]: `.vpcf` multi-layer VFX assets & 3D billboard particle simulation
+//! - [`facial_rig`]: 13-pin anatomical facial solver, `FacialPose`, and `.sofanim` types
+//! - [`skeletal_anim`]: skeletal hierarchy evaluation & custom animation compilation
+//! - [`gltf_loader`]: zero-copy glTF/GLB loader & static world material batching
+//! - [`gpu_upload`]: OpenGL VAO/VBO/texture/cubemap builders & shader compiler
+//! - [`shaders`]: GLSL 330 core vertex & fragment shaders
+//! - [`paint_gpu`]: GPU UV-pick 3D texture painting & undo stack
+//! - [`render_pass`]: main multi-pass 3D frame draw & offscreen capture
+
+use eframe::glow::{self, HasContext};
+use glam::{EulerRot, Mat4, Quat, Vec3};
+use gltf::animation::util::ReadOutputs;
+use gltf::Gltf;
+use image::imageops::FilterType;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+pub const MAX_SCENE_LIGHTS: usize = 16;
+pub const MAX_SHADER_LIGHTS: usize = 40;
+
+
+pub mod hideout_env;
+mod facial_rig;
+mod fbo_uniforms;
+mod gltf_loader;
+mod gpu_upload;
+mod paint_gpu;
+mod particles;
+mod render_pass;
+mod shaders;
+mod skeletal_anim;
+
+pub use facial_rig::*;
+pub use hideout_env::*;
+pub use paint_gpu::{CaptureRequest, PaintRequest};
+pub use particles::{scan_local_particles, LocalParticleAsset, ParticleEmitter};
+pub use skeletal_anim::{eval_bone_delta, eval_bone_delta_eased, eval_facial_pose};
+
+use gltf_loader::*;
+use gpu_upload::*;
+use paint_gpu::*;
+use particles::*;
+use shaders::*;
+use skeletal_anim::*;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum RenderMode {
+    Unlit,
+    Shaded,
+    Clay,
+    RaytracedLook,
+    Deadlock,
+}
+
+/// Global stylized rendering controls for the authentic Valve / Deadlock NPR look
+/// (Half-Lambert² + soft cel ramp + cool/warm shadow tint + directional Fresnel rim
+/// + clean broad specular + selective dark-albedo contour + subtle AgX bloom).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct DeadlockStyle {
+    /// Cool desaturated shadow color (RGB 0..1).
+    pub shadow_tint: [f32; 3],
+    /// Smoothstep transition width between cool shadow and warm key light (0.05..0.90).
+    pub ramp_softness: f32,
+    /// Directional Fresnel rim light strength (0.0..2.0).
+    pub rim_intensity: f32,
+    /// Stylized specular smoothstep cutoff (0.05..0.95).
+    pub spec_cutoff: f32,
+    /// Subtle dark-albedo selective silhouette contour strength (0.0..1.0).
+    pub outline_strength: f32,
+    /// Subtle soft bloom strength for emissives and highlights (0.0..0.8).
+    pub bloom_strength: f32,
+}
+
+impl Default for DeadlockStyle {
+    fn default() -> Self {
+        Self {
+            shadow_tint: [0.28, 0.31, 0.44],
+            ramp_softness: 0.40,
+            rim_intensity: 0.78,
+            spec_cutoff: 0.45,
+            outline_strength: 0.30,
+            bloom_strength: 0.22,
+        }
+    }
+}
+
+impl DeadlockStyle {
+    pub fn preset(id: &str) -> Self {
+        match id {
+            "hideout_warm" => Self {
+                shadow_tint: [0.30, 0.24, 0.34],
+                ramp_softness: 0.46,
+                rim_intensity: 0.90,
+                spec_cutoff: 0.42,
+                outline_strength: 0.25,
+                bloom_strength: 0.28,
+            },
+            "noir_comic" => Self {
+                shadow_tint: [0.16, 0.20, 0.34],
+                ramp_softness: 0.22,
+                rim_intensity: 1.15,
+                spec_cutoff: 0.55,
+                outline_strength: 0.62,
+                bloom_strength: 0.26,
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Per-material customization applied at draw time for a 3D model's material slot.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MaterialOverride {
+    /// Multiplier on `baseColorFactor` RGB (`[1, 1, 1]` = original).
+    pub tint_rgb: [f32; 3],
+    /// Multiplier on material roughness (`1.0` = original; `<1.0` glossy, `>1.0` matte).
+    pub roughness_scale: f32,
+    /// Additive metallic shift (`0.0..=1.0`).
+    pub metallic_add: f32,
+    /// Additive self-illumination color (`[0, 0, 0]` = original).
+    pub emissive_boost: [f32; 3],
+}
+
+impl Default for MaterialOverride {
+    fn default() -> Self {
+        Self {
+            tint_rgb: [1.0, 1.0, 1.0],
+            roughness_scale: 1.0,
+            metallic_add: 0.0,
+            emissive_boost: [0.0, 0.0, 0.0],
+        }
+    }
+}
+
+impl MaterialOverride {
+    pub fn is_identity(&self) -> bool {
+        (self.tint_rgb[0] - 1.0).abs() < 1e-3
+            && (self.tint_rgb[1] - 1.0).abs() < 1e-3
+            && (self.tint_rgb[2] - 1.0).abs() < 1e-3
+            && (self.roughness_scale - 1.0).abs() < 1e-3
+            && self.metallic_add.abs() < 1e-3
+            && self.emissive_boost.iter().all(|v| v.abs() < 1e-3)
+    }
+
+    pub fn preset(id: &str) -> Self {
+        match id {
+            "matte_cloth" => Self {
+                tint_rgb: [1.0, 1.0, 1.0],
+                roughness_scale: 1.45,
+                metallic_add: 0.0,
+                emissive_boost: [0.0, 0.0, 0.0],
+            },
+            "polished_metal" => Self {
+                tint_rgb: [1.0, 1.0, 1.0],
+                roughness_scale: 0.30,
+                metallic_add: 0.85,
+                emissive_boost: [0.0, 0.0, 0.0],
+            },
+            "wet_leather" => Self {
+                tint_rgb: [0.92, 0.92, 0.96],
+                roughness_scale: 0.35,
+                metallic_add: 0.15,
+                emissive_boost: [0.0, 0.0, 0.0],
+            },
+            "neon_glow" => Self {
+                tint_rgb: [1.0, 1.0, 1.0],
+                roughness_scale: 0.55,
+                metallic_add: 0.10,
+                emissive_boost: [0.25, 0.95, 0.72],
+            },
+            _ => Self::default(),
+        }
+    }
+}
+
+/// Summary of one unique material slot discovered on a loaded model.
+#[derive(Clone, Debug)]
+pub struct SceneMaterialInfo {
+    pub mat_name: String,
+    pub roughness_factor: f32,
+    pub metallic_factor: f32,
+    pub part_count: usize,
+    pub has_orm: bool,
+    pub has_emissive: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum BackgroundKind {
+    None,
+    Image,
+    Env3D,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum LightKind {
+    Sun,
+    Point,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SceneLight {
+    pub name: String,
+    pub kind: LightKind,
+    pub enabled: bool,
+    pub color: [f32; 3],
+    pub intensity: f32,
+    pub pos: [f32; 3],
+    pub azimuth_deg: f32,
+    pub elevation_deg: f32,
+    pub range: f32,
+}
+
+impl SceneLight {
+    pub fn default_sun() -> Self {
+        Self {
+            name: "Sun Key".to_string(),
+            kind: LightKind::Sun,
+            enabled: true,
+            color: [1.0, 0.95, 0.88],
+            intensity: 1.3,
+            pos: [0.0, 5.0, 0.0],
+            azimuth_deg: 35.0,
+            elevation_deg: 48.0,
+            range: 20.0,
+        }
+    }
+
+    pub fn default_point(idx: usize) -> Self {
+        Self {
+            name: format!("Point Light {}", idx),
+            kind: LightKind::Point,
+            enabled: true,
+            color: [0.55, 0.78, 1.0],
+            intensity: 2.5,
+            pos: [-1.8, 2.0, 1.6],
+            azimuth_deg: 0.0,
+            elevation_deg: 45.0,
+            range: 8.0,
+        }
+    }
+
+    pub fn sun_direction(&self) -> Vec3 {
+        let az = self.azimuth_deg.to_radians();
+        let el = self.elevation_deg.to_radians();
+        Vec3::new(el.cos() * az.sin(), el.sin(), el.cos() * az.cos()).normalize()
+    }
+}
+
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct VideoPostFx {
+    pub exposure: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub temperature: f32,
+    pub bloom: f32,
+    pub vignette: f32,
+    pub grain: f32,
+    pub chromatic_aberration: f32,
+    pub letterbox: f32,
+    pub fade_in_frames: i32,
+    pub fade_out_frames: i32,
+}
+
+impl Default for VideoPostFx {
+    fn default() -> Self {
+        Self {
+            exposure: 0.0,
+            contrast: 1.0,
+            saturation: 1.0,
+            temperature: 0.0,
+            bloom: 0.0,
+            vignette: 0.0,
+            grain: 0.0,
+            chromatic_aberration: 0.0,
+            letterbox: 0.0,
+            fade_in_frames: 0,
+            fade_out_frames: 0,
+        }
+    }
+}
+
+
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct Vertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    joints: [f32; 4],
+    weights: [f32; 4],
+}
+
+/// Compact 56-byte vertex layout for static/unskinned meshes with `COLOR_0` and baked lightmap `TEXCOORD_2/1`.
+#[derive(Clone, Copy)]
+#[repr(C)]
+struct StaticVertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    color: [f32; 4],
+    uv1: [f32; 2],
+}
+
+
+enum CpuVerts {
+    Skinned(Vec<Vertex>),
+    Static(Vec<StaticVertex>),
+}
+
+
+#[derive(Clone)]
+enum ChannelData {
+    Translation(Vec<Vec3>),
+    Rotation(Vec<Quat>),
+    Scale(Vec<Vec3>),
+}
+
+#[derive(Clone)]
+struct AnimChannel {
+    node: usize,
+    timestamps: Vec<f32>,
+    interpolation: gltf::animation::Interpolation,
+    data: ChannelData,
+}
+
+struct LazyAnimSource {
+    doc: Gltf,
+    /// Only populated for external `.gltf` URI buffers; `None` for `.glb` binary chunks
+    /// so we borrow `doc.blob` with zero copy.
+    uri_buffers: Vec<Option<Vec<u8>>>,
+}
+
+impl LazyAnimSource {
+    fn buffer_slice(&self, idx: usize) -> Option<&[u8]> {
+        if let Some(Some(ref v)) = self.uri_buffers.get(idx) {
+            return Some(v.as_slice());
+        }
+        self.doc.blob.as_deref()
+    }
+}
+
+#[derive(Clone)]
+pub struct LoadedAnim {
+    pub name: String,
+    pub duration: f32,
+    gltf_anim_idx: Option<usize>,
+    channels: Option<Vec<AnimChannel>>,
+    /// Optional facial expression track for custom `.sofanim.json` clips: `(keyframes, easing, fps)`.
+    facial_track: Option<(BTreeMap<i32, FacialPose>, AnimEasing, f32)>,
+}
+
+struct CpuTexture {
+    img_idx: usize,
+    w: u32,
+    h: u32,
+    rgba: Vec<u8>,
+}
+
+struct CpuPrimitive {
+    vertices: CpuVerts,
+    indices: Vec<u32>,
+    node_idx: usize,
+    is_baked_world: bool,
+    is_glass: bool,
+    is_npr: bool,
+    vertex_color_strength: f32,
+    skin_idx: Option<usize>,
+    img_idx: Option<usize>,
+    orm_img_idx: Option<usize>,
+    emissive_img_idx: Option<usize>,
+    normal_img_idx: Option<usize>,
+    world_overlay_img_idx: Option<usize>,
+    world_overlay_tiling: f32,
+    emissive_overlay_img_idx: Option<usize>,
+    emissive_overlay_tint: [f32; 3],
+    tex_name: Option<String>,
+    part_id: String,
+    node_name: String,
+    mat_name: String,
+    base_color: [f32; 4],
+    emissive_factor: [f32; 3],
+    roughness_factor: f32,
+    metallic_factor: f32,
+    alpha_mode: i32,
+    alpha_cutoff: f32,
+    face_role: FacePrimRole,
+    default_hidden: bool,
+}
+
+struct CpuScene {
+    textures: Vec<CpuTexture>,
+    primitives: Vec<CpuPrimitive>,
+    nodes: Vec<NodeData>,
+    node_by_name: HashMap<String, usize>,
+    topo_order: Vec<usize>,
+    skins: Vec<SkinData>,
+    animations: Vec<LoadedAnim>,
+    anim_by_name: HashMap<String, usize>,
+    anim_source: Option<LazyAnimSource>,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+    bounds_center: Vec3,
+    bounds_radius: f32,
+    static_world_mats: Vec<Mat4>,
+    rest_world_rot: Vec<Quat>,
+    rest_parent_rot: Vec<Quat>,
+    face_cal: FaceCalibration,
+    map_lights: Vec<SceneLight>,
+    map_particles: Vec<ParticleEmitter>,
+    lightmap_irr_img_idx: Option<usize>,
+    lightmap_sh_img_idx: Option<usize>,
+    skybox_faces: Option<Box<[CpuTexture; 6]>>,
+    map_fog: Option<MapFog>,
+}
+
+#[derive(Clone)]
+struct NodeData {
+    name: String,
+    parent: Option<usize>,
+    base_t: Vec3,
+    base_r: Quat,
+    base_s: Vec3,
+}
+
+#[derive(Clone)]
+struct SkinData {
+    joints: Vec<usize>,
+    inv_bind: Vec<Mat4>,
+}
+
+/// One individually hideable sub-part (mesh primitive) of a loaded model.
+#[derive(Clone, Debug)]
+pub struct ScenePart {
+    /// Stable unique identifier (`"<node_name>::<mat_name>"`).
+    pub id: String,
+    pub mat_name: String,
+}
+
+/// Mesh node group containing one or more sub-parts (primitives).
+#[derive(Clone, Debug)]
+pub struct ScenePartGroup {
+    pub node_name: String,
+    pub parts: Vec<ScenePart>,
+}
+
+struct GpuPrimitive {
+    vao: glow::NativeVertexArray,
+    vbo: glow::NativeBuffer,
+    ebo: glow::NativeBuffer,
+    index_count: i32,
+    node_idx: usize,
+    is_baked_world: bool,
+    is_flat_stub: bool,
+    is_glass: bool,
+    is_npr: bool,
+    vertex_color_strength: f32,
+    skin_idx: Option<usize>,
+    tex: Option<glow::NativeTexture>,
+    orm_tex: Option<glow::NativeTexture>,
+    emissive_tex: Option<glow::NativeTexture>,
+    normal_tex: Option<glow::NativeTexture>,
+    world_overlay_tex: Option<glow::NativeTexture>,
+    world_overlay_tiling: f32,
+    emissive_overlay_tex: Option<glow::NativeTexture>,
+    emissive_overlay_tint: [f32; 3],
+    tex_name: Option<String>,
+    part_id: String,
+    node_name: String,
+    mat_name: String,
+    base_color: [f32; 4],
+    emissive_factor: [f32; 3],
+    roughness_factor: f32,
+    metallic_factor: f32,
+    alpha_mode: i32,
+    alpha_cutoff: f32,
+    face_role: FacePrimRole,
+    default_hidden: bool,
+}
+
+struct GpuScene {
+    primitives: Vec<GpuPrimitive>,
+    textures: Vec<glow::NativeTexture>,
+    nodes: Vec<NodeData>,
+    node_by_name: HashMap<String, usize>,
+    topo_order: Vec<usize>,
+    skins: Vec<SkinData>,
+    animations: Vec<LoadedAnim>,
+    anim_by_name: HashMap<String, usize>,
+    anim_source: Option<LazyAnimSource>,
+    bounds_min: Vec3,
+    bounds_max: Vec3,
+    bounds_center: Vec3,
+    bounds_radius: f32,
+    static_world_mats: Vec<Mat4>,
+    rest_world_rot: Vec<Quat>,
+    rest_parent_rot: Vec<Quat>,
+    face_cal: FaceCalibration,
+    map_lights: Vec<SceneLight>,
+    map_particles: Vec<ParticleEmitter>,
+    lightmap_irr_tex: Option<glow::NativeTexture>,
+    lightmap_sh_tex: Option<glow::NativeTexture>,
+    skybox_tex: Option<glow::NativeTexture>,
+    map_fog: Option<MapFog>,
+}
+
+impl GpuScene {
+    /// Decode one animation's keyframe channels on first use (lazy loading avoids
+    /// allocating hundreds of thousands of channels for unused animations on load).
+    fn ensure_anim_loaded(&mut self, anim_idx: usize) {
+        let Some(anim_entry) = self.animations.get(anim_idx) else {
+            return;
+        };
+        if anim_entry.channels.is_some() {
+            return;
+        }
+        let Some(gltf_idx) = anim_entry.gltf_anim_idx else {
+            return;
+        };
+        let Some(ref src) = self.anim_source else {
+            return;
+        };
+        let Some(anim) = src.doc.animations().nth(gltf_idx) else {
+            return;
+        };
+        let mut channels = Vec::new();
+        let mut duration = anim_entry.duration;
+        for ch in anim.channels() {
+            let reader = ch.reader(|b| src.buffer_slice(b.index()));
+            let Some(inputs) = reader.read_inputs() else {
+                continue;
+            };
+            let timestamps: Vec<f32> = inputs.collect();
+            if let Some(&last_t) = timestamps.last() {
+                duration = duration.max(last_t);
+            }
+            let Some(outputs) = reader.read_outputs() else {
+                continue;
+            };
+            let data = match outputs {
+                ReadOutputs::Translations(it) => {
+                    ChannelData::Translation(it.map(Vec3::from).collect())
+                }
+                ReadOutputs::Rotations(it) => {
+                    ChannelData::Rotation(it.into_f32().map(safe_quat).collect())
+                }
+                ReadOutputs::Scales(it) => ChannelData::Scale(it.map(Vec3::from).collect()),
+                ReadOutputs::MorphTargetWeights(_) => continue,
+            };
+            channels.push(AnimChannel {
+                node: ch.target().node().index(),
+                timestamps,
+                interpolation: ch.sampler().interpolation(),
+                data,
+            });
+        }
+        if let Some(entry) = self.animations.get_mut(anim_idx) {
+            entry.duration = duration;
+            entry.channels = Some(channels);
+        }
+    }
+}
+
+pub struct ViewportSettings {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub pan_x: f32,
+    pub pan_y: f32,
+    pub pan_z: f32,
+    pub fov_deg: f32,
+    pub auto_rotate: bool,
+    pub playing: bool,
+    pub speed: f32,
+    pub current_time: f32,
+    pub show_grid: bool,
+    pub show_skeleton: bool,
+    pub render_mode: RenderMode,
+    pub active_anim_name: Option<String>,
+    pub loaded_glb: Option<PathBuf>,
+    /// Path currently being decoded on a background thread, if any.
+    pub loading_glb: Option<PathBuf>,
+    pub anim_duration: f32,
+    pub load_error: Option<String>,
+    pub selected_bone: Option<String>,
+    pub bone_keyframes: HashMap<String, BTreeMap<i32, BonePoseDelta>>,
+    pub bone_easing: AnimEasing,
+    pub facial_keyframes: BTreeMap<i32, FacialPose>,
+    pub use_facial_overrides: bool,
+    pub editor_fps: f32,
+    pub editor_frame: f32,
+    pub editor_total_frames: i32,
+    pub use_bone_overrides: bool,
+    // Character root placement
+    pub char_pos: [f32; 3],
+    pub char_rot_deg: [f32; 3],
+    pub char_scale: f32,
+    // Background / Environment
+    pub bg_kind: BackgroundKind,
+    pub bg_path: Option<PathBuf>,
+    pub loading_env: Option<PathBuf>,
+    pub env_pos: [f32; 3],
+    pub env_rot_y: f32,
+    pub env_scale: f32,
+    // Custom Lights
+    pub use_custom_lights: bool,
+    pub use_map_lights: bool,
+    pub lights: Vec<SceneLight>,
+    pub ambient_strength: f32,
+    pub show_light_gizmos: bool,
+    // Particles & Video Post-FX
+    pub particles: Vec<ParticleEmitter>,
+    pub post_fx: VideoPostFx,
+    pub use_post_fx: bool,
+    /// Hidden sub-parts (`part_id`s) of the primary model.
+    pub hidden_parts: BTreeSet<String>,
+    /// When false (default), overlapping alternate bodygroups (`*_hero_picker`, `*_ui_grim`)
+    /// are automatically hidden so faces render cleanly without Z-fighting.
+    pub show_alt_bodygroups: bool,
+    /// Optional per-character Face Editor landmark calibration offset.
+    pub face_cal_offset: FaceCalOffset,
+    /// Stylized Valve / Deadlock visual shader settings (`RenderMode::Deadlock`).
+    pub deadlock_style: DeadlockStyle,
+    /// When true (Editor + Editor Export), renders the persistent multi-channel GPU
+    /// pool (`editor_channels`) keyed by stable channel ID instead of single `scene`.
+    /// Switching active channels NEVER reloads GPU buffers or resets the camera.
+    pub use_editor_channels: bool,
+    /// Stable `ModelChannel.id` currently selected in the Editor.
+    pub active_channel_id: Option<u64>,
+    /// Per-frame render states for every channel in the Editor.
+    pub editor_channels: Vec<ChannelRenderState>,
+}
+
+/// Per-frame render state for one persistent model channel in the Editor.
+#[derive(Clone, Debug)]
+pub struct ChannelRenderState {
+    pub id: u64,
+    pub name: String,
+    pub visible: bool,
+    pub pos: [f32; 3],
+    pub rot_deg: [f32; 3],
+    pub scale: f32,
+    pub anim_name: Option<String>,
+    pub current_time: f32,
+    pub bone_keyframes: HashMap<String, BTreeMap<i32, BonePoseDelta>>,
+    pub facial_keyframes: BTreeMap<i32, FacialPose>,
+    pub hidden_parts: BTreeSet<String>,
+    pub material_overrides: HashMap<String, MaterialOverride>,
+    pub selected_bone: Option<String>,
+}
+
+/// Screen-space bounding box & pivot projected for a visible Editor channel,
+/// used for instant click-to-select and direct drag-to-move in the 3D viewport.
+#[derive(Clone, Debug)]
+pub struct ProjectedChannelGizmo {
+    pub id: u64,
+    pub name: String,
+    pub is_large_env: bool,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub depth: f32,
+}
+
+struct EditorChannelGpu {
+    path: PathBuf,
+    load_gen: u64,
+    loading: bool,
+    scene: Option<GpuScene>,
+}
+
+impl Default for ViewportSettings {
+    fn default() -> Self {
+        Self {
+            yaw: 0.45,
+            pitch: 0.18,
+            distance: 3.2,
+            pan_x: 0.0,
+            pan_y: 0.0,
+            pan_z: 0.0,
+            fov_deg: 42.0,
+            auto_rotate: false,
+            playing: true,
+            speed: 1.0,
+            current_time: 0.0,
+            show_grid: true,
+            show_skeleton: false,
+            render_mode: RenderMode::Deadlock,
+            active_anim_name: None,
+            loaded_glb: None,
+            loading_glb: None,
+            anim_duration: 1.0,
+            load_error: None,
+            selected_bone: None,
+            bone_keyframes: HashMap::new(),
+            bone_easing: AnimEasing::Linear,
+            facial_keyframes: BTreeMap::new(),
+            use_facial_overrides: false,
+            editor_fps: 30.0,
+            editor_frame: 1.0,
+            editor_total_frames: 240,
+            use_bone_overrides: false,
+            char_pos: [0.0, 0.0, 0.0],
+            char_rot_deg: [0.0, 0.0, 0.0],
+            char_scale: 1.0,
+            bg_kind: BackgroundKind::None,
+            bg_path: None,
+            loading_env: None,
+            env_pos: [0.0, 0.0, 0.0],
+            env_rot_y: 0.0,
+            env_scale: 1.0,
+            use_custom_lights: false,
+            use_map_lights: true,
+            lights: vec![SceneLight::default_sun(), SceneLight::default_point(1)],
+            ambient_strength: 0.25,
+            show_light_gizmos: true,
+            particles: Vec::new(),
+            post_fx: VideoPostFx::default(),
+            use_post_fx: false,
+            hidden_parts: BTreeSet::new(),
+            show_alt_bodygroups: false,
+            face_cal_offset: FaceCalOffset::default(),
+            deadlock_style: DeadlockStyle::default(),
+            use_editor_channels: false,
+            active_channel_id: None,
+            editor_channels: Vec::new(),
+        }
+    }
+}
+
+pub struct ViewportRenderer {
+    program: glow::NativeProgram,
+    shadow_program: glow::NativeProgram,
+    pick_program: glow::NativeProgram,
+    line_program: glow::NativeProgram,
+    particle_program: glow::NativeProgram,
+    quad_program: glow::NativeProgram,
+    bg_quad_program: glow::NativeProgram,
+    skybox_program: glow::NativeProgram,
+    quad_vao: glow::NativeVertexArray,
+    skybox_vao: glow::NativeVertexArray,
+    grid_vao: glow::NativeVertexArray,
+    grid_vertex_count: i32,
+    shadow_vao: glow::NativeVertexArray,
+    shadow_vertex_count: i32,
+    skel_vao: glow::NativeVertexArray,
+    skel_vbo: glow::NativeBuffer,
+    part_vao: glow::NativeVertexArray,
+    part_vbo: glow::NativeBuffer,
+    joint_tex: glow::NativeTexture,
+    white_tex: glow::NativeTexture,
+    black_tex: glow::NativeTexture,
+    default_orm_tex: glow::NativeTexture,
+    default_normal_tex: glow::NativeTexture,
+    shadow_fbo: Option<glow::NativeFramebuffer>,
+    shadow_tex: Option<glow::NativeTexture>,
+    particle_tex_cache: HashMap<String, glow::NativeTexture>,
+    tex_overrides: HashMap<String, PathBuf>,
+    override_gl_cache: HashMap<String, (PathBuf, Option<std::time::SystemTime>, u64, glow::NativeTexture)>,
+    stale_gl_textures: Vec<glow::NativeTexture>,
+    paint_session: Option<PaintSession>,
+    fbo: Option<glow::NativeFramebuffer>,
+    fbo_color: Option<glow::NativeTexture>,
+    fbo_depth: Option<glow::NativeRenderbuffer>,
+    fbo_size: (i32, i32),
+    /// Offscreen RGBA32F FBO storing `(u, v, prim_id + 1, 1.0)` for GPU 3D paint picking.
+    pick_fbo: Option<glow::NativeFramebuffer>,
+    pick_tex: Option<glow::NativeTexture>,
+    pick_depth: Option<glow::NativeRenderbuffer>,
+    pick_size: (i32, i32),
+    /// Offscreen FBO used to capture frames for Export (image/video).
+    capture_fbo: Option<glow::NativeFramebuffer>,
+    capture_tex: Option<glow::NativeTexture>,
+    capture_size: (i32, i32),
+    /// Pending capture-to-file requests, drained on the GL thread in `paint`.
+    capture_queue: std::collections::VecDeque<CaptureRequest>,
+    /// Number of capture requests completed so far (polled by the app).
+    capture_done: u64,
+    scene: Option<GpuScene>,
+    /// Persistent multi-channel GPU scenes keyed by stable `ModelChannel.id`.
+    /// Switching channels never frees or reloads GPU buffers.
+    editor_channel_scenes: HashMap<u64, EditorChannelGpu>,
+    /// Latest desired `(channel_id, Option<glb_path>)` list synced from Editor.
+    desired_channel_specs: Vec<(u64, Option<PathBuf>)>,
+    channel_specs_dirty: bool,
+    channel_load_gen: u64,
+    async_channel_results: Arc<Mutex<Vec<(u64, u64, PathBuf, Result<CpuScene, String>)>>>,
+    editor_camera_initialized: bool,
+    env_scene: Option<GpuScene>,
+    bg_image_tex: Option<glow::NativeTexture>,
+    load_gen: u64,
+    async_load_result: Arc<Mutex<Option<(u64, PathBuf, Result<CpuScene, String>)>>>,
+    bg_load_gen: u64,
+    async_bg_result: Arc<Mutex<Option<(u64, PathBuf, Result<CpuScene, String>)>>>,
+    /// Request to unload the primary scene (empty active channel).
+    pending_clear: bool,
+    pending_merge_anims: Option<PathBuf>,
+    pending_bg: Option<(BackgroundKind, Option<PathBuf>)>,
+    /// Saved custom animations from `assets/animations/*.sofanim.json` injected into scenes.
+    custom_anims: Vec<CustomAnimation>,
+    /// Projected screen-space joint positions from the most recent rendered frame.
+    last_projected_bones: Vec<ProjectedBone>,
+    /// Projected 3D facial control handles for the interactive Face Editor overlay.
+    last_projected_face_pins: Vec<ProjectedFacePin>,
+    /// Screen-space head basis for camera-aware Face Editor pin dragging.
+    last_face_screen_basis: FaceScreenBasis,
+    /// Projected 2D bounding boxes / pivots for every visible Editor channel.
+    last_projected_channels: Vec<ProjectedChannelGizmo>,
+    /// World-space bone positions (in character-local coordinates relative to bounds_center).
+    last_bone_local_offsets: HashMap<String, Vec3>,
+    created_at: std::time::Instant,
+    pub settings: Arc<Mutex<ViewportSettings>>,
+}
+
+impl ViewportRenderer {
+    pub fn new(gl: &glow::Context, settings: Arc<Mutex<ViewportSettings>>) -> Result<Self, String> {
+        unsafe {
+            let program = compile_program(gl, MESH_VS, MESH_FS)?;
+            let shadow_program = compile_program(gl, MESH_VS, SHADOW_FS)?;
+            let pick_program = compile_program(gl, MESH_VS, PICK_FS)?;
+            let line_program = compile_program(gl, LINE_VS, LINE_FS)?;
+            let particle_program = compile_program(gl, PARTICLE_VS, PARTICLE_FS)?;
+            let quad_program = compile_program(gl, QUAD_VS, POST_QUAD_FS)?;
+            let bg_quad_program = compile_program(gl, BG_QUAD_VS, QUAD_FS)?;
+            let skybox_program = compile_program(gl, SKYBOX_VS, SKYBOX_FS)?;
+
+            let quad_vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+            let skybox_vao = create_skybox_vao(gl)?;
+            let (grid_vao, grid_vertex_count) = create_grid_vao(gl)?;
+            let (shadow_vao, shadow_vertex_count) = create_shadow_disc_vao(gl)?;
+
+            let skel_vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+            let skel_vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+            gl.bind_vertex_array(Some(skel_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(skel_vbo));
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, 12, 0);
+            gl.bind_vertex_array(None);
+
+            let part_vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
+            let part_vbo = gl.create_buffer().map_err(|e| e.to_string())?;
+            gl.bind_vertex_array(Some(part_vao));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(part_vbo));
+            let pstride = std::mem::size_of::<ParticleVertex>() as i32;
+            gl.enable_vertex_attrib_array(0);
+            gl.vertex_attrib_pointer_f32(0, 3, glow::FLOAT, false, pstride, 0);
+            gl.enable_vertex_attrib_array(1);
+            gl.vertex_attrib_pointer_f32(1, 4, glow::FLOAT, false, pstride, 12);
+            gl.enable_vertex_attrib_array(2);
+            gl.vertex_attrib_pointer_f32(2, 1, glow::FLOAT, false, pstride, 28);
+            gl.bind_vertex_array(None);
+
+            let joint_tex = gl.create_texture().map_err(|e| e.to_string())?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(joint_tex));
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+
+            let white_tex = create_rgba_texture(gl, 1, 1, &[255, 255, 255, 255])?;
+            let black_tex = create_rgba_texture(gl, 1, 1, &[0, 0, 0, 255])?;
+            // Default ORM: R=255 (AO=1.0), G=196 (Roughness≈0.77), B=0 (Metallic=0.0)
+            let default_orm_tex = create_rgba_texture(gl, 1, 1, &[255, 196, 0, 255])?;
+            // Default neutral tangent normal (0, 0, 1) -> [128, 128, 255, 255]
+            let default_normal_tex = create_rgba_texture(gl, 1, 1, &[128, 128, 255, 255])?;
+
+            Ok(Self {
+                program,
+                shadow_program,
+                pick_program,
+                line_program,
+                particle_program,
+                quad_program,
+                bg_quad_program,
+                skybox_program,
+                quad_vao,
+                skybox_vao,
+                grid_vao,
+                grid_vertex_count,
+                shadow_vao,
+                shadow_vertex_count,
+                skel_vao,
+                skel_vbo,
+                part_vao,
+                part_vbo,
+                joint_tex,
+                white_tex,
+                black_tex,
+                default_orm_tex,
+                default_normal_tex,
+                shadow_fbo: None,
+                shadow_tex: None,
+                particle_tex_cache: HashMap::new(),
+                tex_overrides: HashMap::new(),
+                override_gl_cache: HashMap::new(),
+                stale_gl_textures: Vec::new(),
+                paint_session: None,
+                fbo: None,
+                fbo_color: None,
+                fbo_depth: None,
+                fbo_size: (0, 0),
+                pick_fbo: None,
+                pick_tex: None,
+                pick_depth: None,
+                pick_size: (0, 0),
+                capture_fbo: None,
+                capture_tex: None,
+                capture_size: (0, 0),
+                capture_queue: std::collections::VecDeque::new(),
+                capture_done: 0,
+                scene: None,
+                editor_channel_scenes: HashMap::new(),
+                desired_channel_specs: Vec::new(),
+                channel_specs_dirty: false,
+                channel_load_gen: 0,
+                async_channel_results: Arc::new(Mutex::new(Vec::new())),
+                editor_camera_initialized: false,
+                env_scene: None,
+                bg_image_tex: None,
+                load_gen: 0,
+                async_load_result: Arc::new(Mutex::new(None)),
+                bg_load_gen: 0,
+                async_bg_result: Arc::new(Mutex::new(None)),
+                pending_clear: false,
+                pending_merge_anims: None,
+                pending_bg: None,
+                custom_anims: Vec::new(),
+                last_projected_bones: Vec::new(),
+                last_projected_face_pins: Vec::new(),
+                last_face_screen_basis: FaceScreenBasis::default(),
+                last_projected_channels: Vec::new(),
+                last_bone_local_offsets: HashMap::new(),
+                created_at: std::time::Instant::now(),
+                settings,
+            })
+        }
+    }
+
+    pub fn request_load(&mut self, glb_path: PathBuf) {
+        self.load_gen = self.load_gen.wrapping_add(1);
+        let gen = self.load_gen;
+        self.pending_clear = false;
+        self.cancel_paint();
+        {
+            let mut g = self.settings.lock().unwrap();
+            g.loading_glb = Some(glb_path.clone());
+            g.load_error = None;
+        }
+        let slot = Arc::clone(&self.async_load_result);
+        std::thread::spawn(move || {
+            let res = load_cpu_scene(&glb_path, 1024, true);
+            if let Ok(mut guard) = slot.lock() {
+                // Only write if newer or slot empty.
+                let replace = guard.as_ref().map(|(g, _, _)| gen >= *g).unwrap_or(true);
+                if replace {
+                    *guard = Some((gen, glb_path, res));
+                }
+            }
+        });
+    }
+
+    /// Request clearing the primary model (e.g. pure particle preview).
+    pub fn request_clear_scene(&mut self) {
+        self.load_gen = self.load_gen.wrapping_add(1);
+        self.pending_clear = true;
+        if let Ok(mut g) = self.settings.lock() {
+            g.loading_glb = None;
+            g.load_error = None;
+        }
+        if let Ok(mut r) = self.async_load_result.lock() {
+            *r = None;
+        }
+    }
+
+    /// Synchronize the persistent multi-channel GPU pool with the Editor's
+    /// `(channel_id, Option<glb_path>)` list. Unchanged `(id, path)` entries are
+    /// NEVER reloaded or freed — switching active channels is instant (0 I/O).
+    pub fn sync_editor_channel_models(&mut self, desired: &[(u64, Option<PathBuf>)]) {
+        if self.desired_channel_specs.as_slice() != desired {
+            self.desired_channel_specs = desired.to_vec();
+            self.channel_specs_dirty = true;
+        }
+    }
+
+    /// True if any Editor channel is currently decoding asynchronously.
+    pub fn any_channel_loading(&self) -> bool {
+        self.channel_specs_dirty
+            || self.editor_channel_scenes.values().any(|e| e.loading)
+    }
+
+    /// Filenames of Editor channels currently decoding asynchronously.
+    pub fn loading_channel_names(&self) -> Vec<String> {
+        self.editor_channel_scenes
+            .values()
+            .filter(|e| e.loading)
+            .filter_map(|e| e.path.file_name().and_then(|s| s.to_str()).map(ToString::to_string))
+            .collect()
+    }
+
+    /// True when the active Editor channel's GPU scene is resident and not loading.
+    pub fn is_active_channel_loaded(&self) -> bool {
+        let active_id = self
+            .settings
+            .lock()
+            .ok()
+            .and_then(|g| g.active_channel_id);
+        let Some(id) = active_id else {
+            return false;
+        };
+        self.editor_channel_scenes
+            .get(&id)
+            .map(|e| !e.loading && e.scene.is_some())
+            .unwrap_or(false)
+    }
+
+    /// Screen-space bounding boxes & pivots for visible Editor channels (for click-to-select & move).
+    pub fn projected_channel_gizmos(&self) -> Vec<ProjectedChannelGizmo> {
+        self.last_projected_channels.clone()
+    }
+
+    /// Local bounding center & radius for a channel (or sensible character defaults).
+    pub fn channel_local_bounds(&self, id: u64) -> (Vec3, f32) {
+        if let Some(sc) = self.editor_channel_scenes.get(&id).and_then(|e| e.scene.as_ref()) {
+            (sc.bounds_center, sc.bounds_radius.max(0.25))
+        } else {
+            (Vec3::new(0.0, 1.0, 0.0), 1.2)
+        }
+    }
+
+    /// World-space center and bounding radius for a channel (used by the Editor "Focus" button).
+    pub fn channel_world_center_and_radius(&self, id: u64, pos: [f32; 3], scale: f32) -> (Vec3, f32) {
+        let scl = scale.max(0.02);
+        let (local_c, local_r) = self.channel_local_bounds(id);
+        (Vec3::from(pos) + local_c * scl, (local_r * scl).max(0.5))
+    }
+
+    fn active_scene_ref(&self) -> Option<&GpuScene> {
+        if let Ok(g) = self.settings.lock() {
+            if g.use_editor_channels {
+                return g
+                    .active_channel_id
+                    .and_then(|id| self.editor_channel_scenes.get(&id))
+                    .and_then(|e| e.scene.as_ref());
+            }
+        }
+        self.scene.as_ref()
+    }
+
+    pub fn request_merge_animations(&mut self, glb_path: PathBuf) {
+        self.pending_merge_anims = Some(glb_path);
+    }
+
+    pub fn request_background(&mut self, kind: BackgroundKind, path: Option<PathBuf>) {
+        self.pending_bg = Some((kind, path));
+    }
+
+    pub fn set_texture_overrides(&mut self, table: HashMap<String, PathBuf>) {
+        self.tex_overrides = table;
+    }
+
+    /// Deduplicated, sorted list of albedo (`base_color_texture`) filenames bound to
+    /// primitives of the currently loaded scene. Only these can be 3D-painted.
+    pub fn paintable_tex_names(&self) -> Vec<String> {
+        let Some(s) = self.active_scene_ref() else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = s
+            .primitives
+            .iter()
+            .filter_map(|p| p.tex_name.clone())
+            .collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// Mesh nodes and their sub-parts (primitives) for the currently loaded scene,
+    /// preserving scene order so users can hide/show accessories and body parts.
+    pub fn scene_part_groups(&self) -> Vec<ScenePartGroup> {
+        let Some(s) = self.active_scene_ref() else {
+            return Vec::new();
+        };
+        let mut groups: Vec<ScenePartGroup> = Vec::new();
+        let mut index_by_node: HashMap<String, usize> = HashMap::new();
+        for p in &s.primitives {
+            let part = ScenePart {
+                id: p.part_id.clone(),
+                mat_name: p.mat_name.clone(),
+            };
+            if let Some(&gi) = index_by_node.get(&p.node_name) {
+                groups[gi].parts.push(part);
+            } else {
+                index_by_node.insert(p.node_name.clone(), groups.len());
+                groups.push(ScenePartGroup {
+                    node_name: p.node_name.clone(),
+                    parts: vec![part],
+                });
+            }
+        }
+        groups
+    }
+
+    /// Unique materials on the active scene (in draw order) for the Editor Shaders tab.
+    pub fn active_channel_materials(&self) -> Vec<SceneMaterialInfo> {
+        let Some(s) = self.active_scene_ref() else {
+            return Vec::new();
+        };
+        let mut list: Vec<SceneMaterialInfo> = Vec::new();
+        let mut idx_by_name: HashMap<String, usize> = HashMap::new();
+        for p in &s.primitives {
+            if let Some(&idx) = idx_by_name.get(&p.mat_name) {
+                let entry = &mut list[idx];
+                entry.part_count += 1;
+                entry.has_orm |= p.orm_tex.is_some();
+                entry.has_emissive |= p.emissive_tex.is_some();
+            } else {
+                idx_by_name.insert(p.mat_name.clone(), list.len());
+                list.push(SceneMaterialInfo {
+                    mat_name: p.mat_name.clone(),
+                    roughness_factor: p.roughness_factor,
+                    metallic_factor: p.metallic_factor,
+                    part_count: 1,
+                    has_orm: p.orm_tex.is_some(),
+                    has_emissive: p.emissive_tex.is_some(),
+                });
+            }
+        }
+        list
+    }
+
+
+    pub fn character_center(&self) -> Vec3 {
+        self.active_scene_ref()
+            .map(|s| s.bounds_center)
+            .unwrap_or(Vec3::new(0.0, 1.0, 0.0))
+    }
+
+    pub fn set_custom_animations(&mut self, anims: Vec<CustomAnimation>) {
+        self.custom_anims = anims;
+        if let Some(ref mut scene) = self.scene {
+            inject_custom_animations(scene, &self.custom_anims);
+        }
+        for entry in self.editor_channel_scenes.values_mut() {
+            if let Some(ref mut sc) = entry.scene {
+                inject_custom_animations(sc, &self.custom_anims);
+            }
+        }
+    }
+
+    pub fn projected_bones(&self) -> Vec<ProjectedBone> {
+        self.last_projected_bones.clone()
+    }
+
+    pub fn projected_face_pins(&self) -> Vec<ProjectedFacePin> {
+        self.last_projected_face_pins.clone()
+    }
+
+    pub fn face_screen_basis(&self) -> FaceScreenBasis {
+        self.last_face_screen_basis
+    }
+
+    pub fn bone_local_offset(&self, bone_name: &str) -> Option<Vec3> {
+        self.last_bone_local_offsets.get(bone_name).copied()
+    }
+
+    /// Optimal camera target offset (relative to bounds_center) to frame the character's
+    /// eyes/nose dead-center in the Face Editor regardless of hero height or proportions.
+    pub fn face_focus_offset(&self) -> Option<(Vec3, f32)> {
+        let s = self.active_scene_ref()?;
+        let head_off = self
+            .last_bone_local_offsets
+            .get("head")
+            .copied()
+            .unwrap_or(s.face_cal.head_origin - s.bounds_center);
+        let mid_y = (s.face_cal.eye_y() + s.face_cal.mouth_pos.y) * 0.5;
+        let front_z = s.face_cal.nose_pos.z * 0.45;
+        let focus = head_off + Vec3::new(0.0, mid_y, front_z);
+        let dist = (0.58 * s.face_cal.face_scale.clamp(0.75, 1.45)).clamp(0.46, 0.88);
+        Some((focus, dist))
+    }
+
+    /// Number of auto-hidden alternate bodygroup primitives in the loaded scene
+    /// (e.g. `necro.head_ui_grim`, `chessmaster.chessmaster_hero_picker`).
+    pub fn alt_bodygroup_count(&self) -> usize {
+        self.active_scene_ref()
+            .map(|s| s.primitives.iter().filter(|p| p.default_hidden).count())
+            .unwrap_or(0)
+    }
+
+    pub fn bone_rest_basis(&self) -> HashMap<String, (Quat, Quat)> {
+        let Some(s) = self.active_scene_ref() else {
+            return HashMap::new();
+        };
+        if s.skins.is_empty() && s.nodes.len() > 256 {
+            return HashMap::new();
+        }
+        let mut map = HashMap::with_capacity(s.nodes.len());
+        for (i, nd) in s.nodes.iter().enumerate() {
+            if !nd.name.is_empty() {
+                map.insert(nd.name.clone(), (s.rest_world_rot[i], s.rest_parent_rot[i]));
+            }
+        }
+        map
+    }
+
+    pub fn face_calibration(&self) -> Option<FaceCalibration> {
+        self.active_scene_ref().map(|s| s.face_cal)
+    }
+
+    pub fn loaded_anim_names(&self) -> Vec<(String, f32)> {
+        self.active_scene_ref()
+            .map(|s| {
+                s.animations
+                    .iter()
+                    .map(|a| (a.name.clone(), a.duration))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn scene_bone_names(&self) -> Vec<String> {
+        let Some(s) = self.active_scene_ref() else {
+            return Vec::new();
+        };
+        if s.skins.is_empty() && s.nodes.len() > 256 {
+            return Vec::new();
+        }
+        let mut names: Vec<String> = if let Some(skin) = s.skins.first() {
+            skin.joints
+                .iter()
+                .filter_map(|&idx| {
+                    let nm = &s.nodes[idx].name;
+                    if nm.is_empty() {
+                        None
+                    } else {
+                        Some(nm.clone())
+                    }
+                })
+                .collect()
+        } else {
+            s.nodes
+                .iter()
+                .filter(|n| !n.name.is_empty())
+                .map(|n| n.name.clone())
+                .collect()
+        };
+        names.sort();
+        names.dedup();
+        names
+    }
+
+}
+
+#[cfg(test)]
+mod face_calibration_tests {
+    use super::*;
+
+    #[test]
+    fn auto_calibrates_necro_chessmaster_and_haze_glbs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+
+        let necro_path = root.join("assets/heroes/necro/necro.glb");
+        if necro_path.is_file() {
+            let cpu = load_cpu_scene(&necro_path, 64, false).expect("load necro.glb");
+            // Alternate head_ui_grim must be hidden by default
+            assert!(
+                cpu.primitives
+                    .iter()
+                    .any(|p| p.node_name.contains("head_ui_grim") && p.default_hidden),
+                "necro.head_ui_grim should be default_hidden"
+            );
+            // Eye bones are weighted, jaw_0 has 0 weighted verts -> shader TMJ jaw takes over!
+            assert!(cpu.face_cal.has_eye_bones);
+            assert!(!cpu.face_cal.has_jaw_bone, "necro jaw_0 has 0 skinned verts");
+            assert!(cpu.face_cal.has_eyeball_mesh);
+            // Eyebrows/lashes strip classified as BrowsLashes; outer hair stays None!
+            assert!(cpu.primitives.iter().any(|p| !p.default_hidden && p.face_role == FacePrimRole::BrowsLashes));
+            assert!(cpu.primitives.iter().any(|p| p.node_name == "necro.necro" && p.mat_name == "necro_hair" && p.face_role == FacePrimRole::None));
+            // True anatomical landmarks
+            assert!((cpu.face_cal.eye_y() - 0.038).abs() < 0.012, "necro eye_y={}", cpu.face_cal.eye_y());
+            assert!((cpu.face_cal.mouth_pos.y - (-0.045)).abs() < 0.015, "necro mouth_y={}", cpu.face_cal.mouth_pos.y);
+            assert!((cpu.face_cal.brow_y - 0.064).abs() < 0.015, "necro brow_y={}", cpu.face_cal.brow_y);
+        }
+
+        let chess_path = root.join("assets/heroes/chessmaster/chessmaster.glb");
+        if chess_path.is_file() {
+            let cpu = load_cpu_scene(&chess_path, 64, false).expect("load chessmaster.glb");
+            // Duplicate hero_picker bodygroup must be hidden by default
+            assert!(
+                cpu.primitives
+                    .iter()
+                    .any(|p| p.node_name.contains("hero_picker") && p.default_hidden),
+                "chessmaster_hero_picker should be default_hidden"
+            );
+            // Glasses and outer hair MUST stay rigid (FacePrimRole::None); eyes MUST be Eyeball!
+            assert!(cpu.primitives.iter().any(|p| !p.default_hidden && p.mat_name == "chessmaster_glasses" && p.face_role == FacePrimRole::None));
+            assert!(cpu.primitives.iter().any(|p| !p.default_hidden && p.mat_name == "chessmaster_vc_hair" && p.face_role == FacePrimRole::None));
+            assert!(cpu.primitives.iter().any(|p| !p.default_hidden && p.mat_name == "chessmaster_eyes" && p.face_role == FacePrimRole::Eyeball));
+            assert!(cpu.primitives.iter().any(|p| !p.default_hidden && p.mat_name == "chessmaster_head" && p.face_role == FacePrimRole::Skin));
+            assert!(!cpu.face_cal.has_eye_bones);
+            assert!(cpu.face_cal.has_eyeball_mesh);
+            // True anatomical landmarks (high eyes at +0.074, mouth at -0.017, brows at +0.098!)
+            assert!((cpu.face_cal.eye_y() - 0.074).abs() < 0.010, "chess eye_y={}", cpu.face_cal.eye_y());
+            assert!((cpu.face_cal.brow_y - 0.098).abs() < 0.012, "chess brow_y={}", cpu.face_cal.brow_y);
+            assert!((cpu.face_cal.mouth_pos.y - (-0.016)).abs() < 0.015, "chess mouth_y={}", cpu.face_cal.mouth_pos.y);
+            // Verify Deadlock PBR maps: ORM AO/Roughness/Metallic, emissive, and alpha blend on glasses!
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "chessmaster_head" && p.orm_img_idx.is_some()));
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "chessmaster_glasses" && p.alpha_mode == 2 && p.emissive_img_idx.is_some()));
+        }
+
+        let haze_path = root.join("assets/heroes/haze/haze.glb");
+        if haze_path.is_file() {
+            let cpu = load_cpu_scene(&haze_path, 64, false).expect("load haze.glb");
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "hazev2_head" && p.face_role == FacePrimRole::Skin && p.orm_img_idx.is_some()));
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "hazev2_headsmoke" && p.face_role == FacePrimRole::None && p.alpha_mode == 1));
+            assert!(!cpu.face_cal.has_eyeball_mesh);
+            assert!((cpu.face_cal.eye_y() - 0.058).abs() < 0.015, "haze eye_y={}", cpu.face_cal.eye_y());
+            assert!((cpu.face_cal.mouth_pos.y - (-0.030)).abs() < 0.015, "haze mouth_y={}", cpu.face_cal.mouth_pos.y);
+        }
+    }
+
+    #[test]
+    fn deadlock_style_defaults_and_presets_valid() {
+        let def = DeadlockStyle::default();
+        assert!((def.ramp_softness - 0.40).abs() < 1e-4);
+        assert!(def.rim_intensity > 0.5 && def.spec_cutoff > 0.2);
+        let noir = DeadlockStyle::preset("noir_comic");
+        assert!(noir.outline_strength > def.outline_strength);
+        assert!(noir.ramp_softness < def.ramp_softness);
+    }
+
+    #[test]
+    #[ignore]
+    fn benchmark_load_dl_midtown_gltf() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let map_path = root.join("assets/maps/dl_midtown/dl_midtown.gltf");
+        if !map_path.is_file() {
+            println!("dl_midtown.gltf not present, skipping");
+            return;
+        }
+        let t0 = std::time::Instant::now();
+        let cpu = load_cpu_scene(&map_path, 512, false).expect("load dl_midtown.gltf");
+        let elapsed = t0.elapsed();
+        let total_verts: usize = cpu.primitives.iter().map(|p| match &p.vertices {
+            CpuVerts::Skinned(v) => v.len(),
+            CpuVerts::Static(v) => v.len(),
+        }).sum();
+        let total_idx: usize = cpu.primitives.iter().map(|p| p.indices.len()).sum();
+        let total_tex_bytes: usize = cpu.textures.iter().map(|t| t.rgba.len()).sum();
+        let baked_count = cpu.primitives.iter().filter(|p| p.is_baked_world).count();
+        println!(
+            "dl_midtown loaded in {:.2}s: {} batched prims ({} baked), {} verts, {} indices, {} decoded textures ({:.1} MB RGBA), bounds_min={:?}, bounds_max={:?}, bounds_center={:?}, bounds_radius={:.1}",
+            elapsed.as_secs_f32(),
+            cpu.primitives.len(),
+            baked_count,
+            total_verts,
+            total_idx,
+            cpu.textures.len(),
+            total_tex_bytes as f64 / (1024.0 * 1024.0),
+            cpu.bounds_min,
+            cpu.bounds_max,
+            cpu.bounds_center,
+            cpu.bounds_radius
+        );
+        assert!(!cpu.primitives.is_empty());
+        assert!(cpu.primitives.len() < 4000, "should be batched down from 30,173 prims, got {}", cpu.primitives.len());
+        assert!(baked_count > 100, "static map prims should be batched with is_baked_world=true");
+        assert!(cpu.anim_source.is_none(), "giant 2.46GB .bin buffers should be dropped");
+    }
+
+    #[test]
+    #[ignore]
+    fn diagnose_load_dl_hideout_glb() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let map_path = root.join("assets/maps/dl_hideout/dl_hideout.glb");
+        if !map_path.is_file() {
+            println!("dl_hideout.glb not present, skipping");
+            return;
+        }
+        let cpu = load_cpu_scene(&map_path, 512, false).expect("load dl_hideout.glb");
+        let total_verts: usize = cpu.primitives.iter().map(|p| match &p.vertices {
+            CpuVerts::Skinned(v) => v.len(),
+            CpuVerts::Static(v) => v.len(),
+        }).sum();
+        let with_tex = cpu.primitives.iter().filter(|p| p.img_idx.is_some()).count();
+        let without_tex = cpu.primitives.len() - with_tex;
+        let glass_cnt = cpu.primitives.iter().filter(|p| p.is_glass).count();
+        let npr_cnt = cpu.primitives.iter().filter(|p| p.is_npr).count();
+        let ov_cnt = cpu.primitives.iter().filter(|p| p.world_overlay_img_idx.is_some()).count();
+        let em_ov_cnt = cpu.primitives.iter().filter(|p| p.emissive_overlay_img_idx.is_some()).count();
+        let lm_verts: usize = cpu
+            .primitives
+            .iter()
+            .filter_map(|p| match &p.vertices {
+                CpuVerts::Static(v) => Some(v.iter().filter(|vx| vx.uv1[0] >= 0.0).count()),
+                _ => None,
+            })
+            .sum();
+        println!(
+            "dl_hideout: {} prims ({} with albedo tex, {} without), {} verts ({} with lm uv1), {} decoded textures, glass={}, npr={}, world_ov={}, emissive_ov={}, lm_irr={}, lm_sh={}, skybox_faces={}, fog={}, bounds_center={:?}, bounds_radius={:.1}",
+            cpu.primitives.len(),
+            with_tex,
+            without_tex,
+            total_verts,
+            lm_verts,
+            cpu.textures.len(),
+            glass_cnt,
+            npr_cnt,
+            ov_cnt,
+            em_ov_cnt,
+            cpu.lightmap_irr_img_idx.is_some(),
+            cpu.lightmap_sh_img_idx.is_some(),
+            cpu.skybox_faces.is_some(),
+            cpu.map_fog.is_some(),
+            cpu.bounds_center,
+            cpu.bounds_radius,
+        );
+        assert!(cpu.lightmap_irr_img_idx.is_some(), "expected lightmap_irradiance.png");
+        assert!(cpu.lightmap_sh_img_idx.is_some(), "expected lightmap_shadows.png");
+        assert!(cpu.skybox_faces.is_some(), "expected 6 skybox_*.png faces");
+        assert!(glass_cnt > 0, "expected F_GLASS window primitives");
+        assert!(em_ov_cnt > 0, "expected emissive skyscraper overlay primitives");
+        assert!(lm_verts > 10_000, "expected baked lightmap UV vertices");
+        // Report img_idx values that failed to resolve to a decoded texture slot.
+        let decoded: std::collections::BTreeSet<usize> = cpu.textures.iter().map(|t| t.img_idx).collect();
+        let mut missing = std::collections::BTreeSet::new();
+        for p in &cpu.primitives {
+            if let Some(i) = p.img_idx {
+                if !decoded.contains(&i) {
+                    missing.insert(i);
+                }
+            }
+        }
+        println!("albedo img_idx referenced-but-not-decoded: {}", missing.len());
+        assert!(!cpu.primitives.is_empty());
+    }
+
+    #[test]
+    fn env_reframe_target_matches_env_transform() {
+        // The camera-reframe math used when an Env3D map loads must place the
+        // orbit target at the same world point the renderer puts the map's
+        // bounds center, for any env scale / rotation / position the user set.
+        let env_center = Vec3::new(-134.0, 59.0, -94.0);
+        for &(scl, rot_deg, pos) in &[
+            (1.0_f32, 0.0_f32, [0.0_f32, 0.0, 0.0]),
+            (0.5, 90.0, [10.0, -2.0, 5.0]),
+            (2.0, -45.0, [-3.0, 1.0, -7.0]),
+        ] {
+            // Reference: exactly what the render applies.
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scl.max(0.005)),
+                Quat::from_rotation_y(rot_deg.to_radians()),
+                Vec3::from(pos),
+            );
+            let expected = m.transform_point3(env_center);
+
+            // Reproduce the reframe formula from the Env3D load handler.
+            let s = scl.max(0.005);
+            let yaw = rot_deg.to_radians();
+            let (sy, cy) = yaw.sin_cos();
+            let cx = env_center.x * cy + env_center.z * sy;
+            let cz = -env_center.x * sy + env_center.z * cy;
+            let got = Vec3::new(cx * s + pos[0], env_center.y * s + pos[1], cz * s + pos[2]);
+
+            assert!(
+                (got - expected).length() < 1e-3,
+                "scl={scl} rot={rot_deg} pos={pos:?}: got {got:?} expected {expected:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hideout_lobby_origin_maps_fortune_teller_area_to_zero() {
+        for &(scl, rot_deg) in &[(1.0_f32, 0.0_f32), (0.5, 90.0), (1.5, -35.0)] {
+            let origin = hideout_lobby_env_origin(scl, rot_deg);
+            let m = Mat4::from_scale_rotation_translation(
+                Vec3::splat(scl),
+                Quat::from_rotation_y(rot_deg.to_radians()),
+                Vec3::from(origin),
+            );
+            let mapped = m.transform_point3(Vec3::from(HIDEOUT_LOBBY_LOCAL));
+            assert!(
+                mapped.length() < 1e-3,
+                "lobby local must land at origin (got {mapped:?})"
+            );
+        }
+    }
+
+    #[test]
+    fn hideout_lobby_fx_provides_lights_and_particles() {
+        let (lights, particles) = build_hideout_lobby_fx();
+        assert!(lights.len() >= 10 && lights.len() <= MAX_SHADER_LIGHTS);
+        assert!(particles.len() >= 10);
+        // Crystal ball light sits near fortune_teller_table [-154.64, -7.25, 285.15]
+        assert!(lights.iter().any(|l| (Vec3::from(l.pos) - Vec3::from(HIDEOUT_LOBBY_LOCAL)).length() < 8.0));
+    }
+
+    #[test]
+    fn acc_view_reads_normalized_u8_color0() {
+        let bytes = [171u8, 154, 128, 255, 255, 0, 128, 0];
+        let view = AccView {
+            data: &bytes,
+            offset: 0,
+            stride: 4,
+            count: 2,
+            ctype: gltf::accessor::DataType::U8,
+            normalized: true,
+        };
+        let c0 = view.read_color4(0, 4);
+        assert!((c0[0] - 171.0 / 255.0).abs() < 1e-4);
+        assert!((c0[1] - 154.0 / 255.0).abs() < 1e-4);
+        assert!((c0[2] - 128.0 / 255.0).abs() < 1e-4);
+        let c1 = view.read_color4(1, 3);
+        assert!((c1[0] - 1.0).abs() < 1e-4);
+        assert!((c1[3] - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn normalize_vertex_color0_handles_source2_unpainted_and_blend_zero() {
+        assert!(is_blend_or_layer_material("concrete_indus_01_blend"));
+        assert!(is_blend_or_layer_material("wood_rough_01_layer"));
+        assert!(is_blend_or_layer_material("stone_block_01_tintable"));
+        assert!(!is_blend_or_layer_material("hideout_vertex_color"));
+
+        // Unpainted (0, 0, 0, 0) sentinel must normalize to white regardless of blend flag.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 0.0], false), [1.0, 1.0, 1.0, 1.0]);
+        // Blend/layer/tintable materials use (0, 0, 0, a) as blend weight 0 -> normalize to white.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 1.0], true), [1.0, 1.0, 1.0, 1.0]);
+        // Non-blend materials with intentional dark tint and alpha=1 keep their painted color.
+        assert_eq!(normalize_vertex_color0([0.0, 0.0, 0.0, 1.0], false), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(normalize_vertex_color0([0.25, 0.5, 0.75, 1.0], true), [0.25, 0.5, 0.75, 1.0]);
+    }
+
+    #[test]
+    fn material_override_defaults_and_presets_work() {
+        let def = MaterialOverride::default();
+        assert!(def.is_identity());
+
+        let metal = MaterialOverride::preset("polished_metal");
+        assert!(!metal.is_identity());
+        assert!(metal.metallic_add > 0.5);
+        assert!(metal.roughness_scale < 0.5);
+
+        let neon = MaterialOverride::preset("neon_glow");
+        assert!(neon.emissive_boost.iter().any(|&v| v > 0.5));
+    }
+
+    #[test]
+    fn compound_local_particle_asset_expands_all_child_layers_to_emitters() {
+        let val = serde_json::json!({
+            "name": "abrams_charge",
+            "vpk_path": "particles/abilities/abrams/abrams_charge.vpcf_c",
+            "max_particles": 64,
+            "color": [0.1, 0.45, 0.85],
+            "radius": 0.14,
+            "additive": true,
+            "rate": 24.0,
+            "lifetime": 1.6,
+            "gravity": 0.45,
+            "layers": [
+                {"name": "abrams_charge_base", "max_particles": 16, "color": [0.2, 0.6, 1.0], "radius": 0.4, "additive": true},
+                {"name": "abrams_charge_streaks", "max_particles": 32, "color": [0.8, 0.9, 1.0], "radius": 0.14, "additive": true}
+            ]
+        });
+        let asset = LocalParticleAsset::parse_from_json(&val, "fallback", PathBuf::from("/tmp/none"));
+        assert_eq!(asset.layers.len(), 2);
+        let emitters = asset.to_emitters([1.0, 2.0, 3.0], 120);
+        assert_eq!(emitters.len(), 2);
+        assert_eq!(emitters[0].name, "abrams_charge_base");
+        assert_eq!(emitters[1].name, "abrams_charge_streaks");
+        assert_eq!(emitters[0].pos, [1.0, 2.0, 3.0]);
+        assert_eq!(emitters[0].end_frame, 120);
+    }
+}
