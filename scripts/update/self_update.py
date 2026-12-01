@@ -27,7 +27,7 @@ import zipfile
 from pathlib import Path
 
 DEFAULT_REPO = "TheVixcho/SourceOpenFilm"
-USER_AGENT = "SourceOpenFilm-Updater/0.1.1"
+USER_AGENT = "SourceOpenFilm-Updater/0.1.2"
 
 
 def emit_progress(frac: float, label: str) -> None:
@@ -400,7 +400,7 @@ def main() -> int:
         p = sub.add_parser(name)
         p.add_argument("--root", required=True)
         p.add_argument("--channel", default="release")
-        p.add_argument("--current-version", default="0.1.1")
+        p.add_argument("--current-version", default="0.1.2")
         p.add_argument("--repo", default=DEFAULT_REPO)
         p.add_argument("--exe-path", default="")
     args = parser.parse_args()

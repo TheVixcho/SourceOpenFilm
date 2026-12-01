@@ -626,7 +626,18 @@ impl StudioApp {
         );
         ui.add_space(8.0);
 
-        let versions: [(&str, &str, &[&str]); 2] = [
+        let versions: [(&str, &str, &[&str]); 3] = [
+            (
+                "v0.1.2",
+                "pn_v012_title",
+                &[
+                    "pn_v012_item1",
+                    "pn_v012_item2",
+                    "pn_v012_item3",
+                    "pn_v012_item4",
+                    "pn_v012_item5",
+                ],
+            ),
             (
                 "v0.1.1",
                 "pn_v011_title",

@@ -27,7 +27,7 @@ jobs:
           es = json.loads((root / "config/i18n/es.json").read_text(encoding="utf-8"))
           assert set(en) == set(es), f"i18n mismatch: {set(en) ^ set(es)}"
           used = set()
-          for rs in (root / "studio/src").glob("*.rs"):
+          for rs in (root / "studio/src").rglob("*.rs"):
               for m in re.finditer(r'i18n\.tf?\(\s*"([^"]+)"', rs.read_text(encoding="utf-8")):
                   used.add(m.group(1))
           missing = sorted(used - set(en))
@@ -204,7 +204,7 @@ jobs:
         if: github.ref == 'refs/heads/beta'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: beta
+          tag_name: beta-latest
           name: "SourceOpenFilm v${{ steps.meta.outputs.version }}-beta (${{ steps.meta.outputs.short_sha }})"
           prerelease: true
           make_latest: false

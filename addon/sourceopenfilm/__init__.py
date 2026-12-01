@@ -1,7 +1,7 @@
 bl_info = {
     "name": "SourceOpenFilm — Deadlock Cinematics",
     "author": "SourceOpenFilm",
-    "version": (0, 1, 0),
+    "version": (0, 1, 2),
     "blender": (5, 0, 0),
     "location": "View3D > Sidebar (N) > SourceOpenFilm",
     "description": "One-click Deadlock animation switcher & GLB animation importer for Blender",
