@@ -487,6 +487,19 @@ pub(crate) fn load_app_icon_texture(ctx: &egui::Context) -> Option<egui::Texture
     Some(ctx.load_texture("sof_app_icon", color_image, egui::TextureOptions::LINEAR))
 }
 
+/// Development aid: `SOF_START_PAGE=editor|animator|composition|color|export`
+/// opens the app on that page (default: Viewer).
+fn start_page_from_env() -> WorkspacePage {
+    match std::env::var("SOF_START_PAGE").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "editor" => WorkspacePage::Editor,
+        "animator" => WorkspacePage::Animator,
+        "composition" => WorkspacePage::Composition,
+        "color" => WorkspacePage::Color,
+        "export" => WorkspacePage::Export,
+        _ => WorkspacePage::Viewer,
+    }
+}
+
 pub(crate) fn init_studio_renderer(
     gl: Option<&Arc<eframe::glow::Context>>,
     render_mode: RenderMode,
@@ -608,7 +621,7 @@ impl StudioApp {
             render_fps: cfg.default_fps,
             cfg,
             i18n,
-            page: WorkspacePage::Viewer,
+            page: start_page_from_env(),
             viewer_tab: ViewerTab::Library,
             show_settings: false,
             settings_cat: SettingsCategory::General,

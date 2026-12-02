@@ -732,6 +732,30 @@ impl ViewportRenderer {
                 style.bloom_strength.clamp(0.0, 1.0),
             );
         }
+        if let Some(loc) = gl.get_uniform_location(program, "u_dl_params2") {
+            gl.uniform_4_f32(
+                Some(&loc),
+                style.light_wrap.clamp(0.5, 1.0),
+                style.diffuse_pbr_blend.clamp(0.0, 1.0),
+                style.spec_steps.round().clamp(1.0, 6.0),
+                style.spec_strength.clamp(0.0, 1.0),
+            );
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_dl_params3") {
+            gl.uniform_4_f32(
+                Some(&loc),
+                style.spec_tint.clamp(0.0, 1.0),
+                style.ambient_level.clamp(0.0, 3.0),
+                style.ao_strength.clamp(0.0, 1.0),
+                style.exposure_ev.clamp(-3.0, 3.0),
+            );
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_dl_filmic") {
+            gl.uniform_1_i32(Some(&loc), i32::from(style.filmic_tonemap));
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_dl_use_mat") {
+            gl.uniform_1_i32(Some(&loc), i32::from(style.use_material_params));
+        }
     }
 
     pub(super) unsafe fn bind_scene_env_maps(
@@ -850,6 +874,24 @@ impl ViewportRenderer {
                 if prim.emissive_overlay_tex.is_some() { 1.0 } else { 0.0 },
             );
         }
+        // Per-material Deadlock NPR inputs (w of u_npr0 = 1 when the .vmat values are known).
+        let npr = prim.npr;
+        if let Some(loc) = gl.get_uniform_location(program, "u_npr0") {
+            match npr {
+                Some(n) => gl.uniform_4_f32(Some(&loc), n.transmissive[0], n.transmissive[1], n.transmissive[2], 1.0),
+                None => gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 0.0, 0.0),
+            }
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_npr1") {
+            let (csb, rim) = npr.map_or(([1.0; 3], 1.0), |n| (n.albedo_csb, n.rim_mask));
+            gl.uniform_4_f32(Some(&loc), csb[0], csb[1], csb[2], rim.clamp(0.0, 1.0));
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_npr2") {
+            match npr.and_then(|n| n.outline) {
+                Some((t, mask)) => gl.uniform_4_f32(Some(&loc), t[0], t[1], t[2], mask.clamp(0.0, 1.0)),
+                None => gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 0.0, -1.0),
+            }
+        }
         if let Some(loc) = gl.get_uniform_location(program, "u_emissive_overlay_tint") {
             gl.uniform_3_f32(
                 Some(&loc),
@@ -911,6 +953,13 @@ impl ViewportRenderer {
                 let wp = mat.transform_point3(Vec3::from(l.pos));
                 out.pos = wp.to_array();
                 out.range = (l.range * scale.max(0.05)).max(0.5);
+                if let Some(mut cone) = l.spot {
+                    let d = mat.transform_vector3(Vec3::from(cone.dir)).normalize_or_zero();
+                    if d.length_squared() > 1e-6 {
+                        cone.dir = d.to_array();
+                    }
+                    out.spot = Some(cone);
+                }
             }
             LightKind::Sun => {
                 let d = mat.transform_vector3(l.sun_direction()).normalize_or_zero();
@@ -944,6 +993,9 @@ impl ViewportRenderer {
 
         let mut pos_dir = [0.0_f32; MAX_SHADER_LIGHTS * 4];
         let mut col_int = [0.0_f32; MAX_SHADER_LIGHTS * 4];
+        // xyz = spot direction, w = cos(outer half angle); w = -2 marks an omni light.
+        let mut spot = [0.0_f32; MAX_SHADER_LIGHTS * 4];
+        let mut spot_inner = [1.0_f32; MAX_SHADER_LIGHTS];
         let mut count: i32 = 0;
 
         let mut push_light = |l: &SceneLight| {
@@ -970,6 +1022,21 @@ impl ViewportRenderer {
             col_int[i * 4 + 1] = l.color[1];
             col_int[i * 4 + 2] = l.color[2];
             col_int[i * 4 + 3] = l.intensity.max(0.0);
+            match (l.kind, l.spot) {
+                (LightKind::Point, Some(c)) => {
+                    let d = Vec3::from(c.dir).normalize_or_zero();
+                    let outer = c.outer_deg.clamp(1.0, 179.0);
+                    let inner = c.inner_deg.clamp(0.0, outer - 0.5);
+                    spot[i * 4] = d.x;
+                    spot[i * 4 + 1] = d.y;
+                    spot[i * 4 + 2] = d.z;
+                    spot[i * 4 + 3] = outer.to_radians().cos();
+                    spot_inner[i] = inner.to_radians().cos();
+                }
+                _ => {
+                    spot[i * 4 + 3] = -2.0;
+                }
+            }
             count += 1;
         };
 
@@ -980,6 +1047,7 @@ impl ViewportRenderer {
         } else if !map_lights.iter().any(|l| l.kind == LightKind::Sun) {
             let fill_key = SceneLight {
                 cast_shadows: false,
+                spot: None,
                 name: "Key Fill".to_string(),
                 kind: LightKind::Sun,
                 enabled: true,
@@ -996,6 +1064,12 @@ impl ViewportRenderer {
             push_light(l);
         }
 
+        if let Some(loc) = gl.get_uniform_location(self.program, "u_light_spot") {
+            gl.uniform_4_f32_slice(Some(&loc), &spot);
+        }
+        if let Some(loc) = gl.get_uniform_location(self.program, "u_light_spot_inner") {
+            gl.uniform_1_f32_slice(Some(&loc), &spot_inner);
+        }
         if let Some(loc) = gl.get_uniform_location(self.program, "u_light_count") {
             gl.uniform_1_i32(Some(&loc), count);
         }

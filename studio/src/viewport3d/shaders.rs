@@ -410,12 +410,31 @@ uniform int u_key_shadow_light;
 uniform int u_use_custom_lights;
 uniform float u_ambient;
 uniform int u_light_count;
-uniform vec4 u_light_pos_dir[40];
-uniform vec4 u_light_col_int[40];
+uniform vec4 u_light_pos_dir[64];
+uniform vec4 u_light_col_int[64];
+// Spot cones: xyz = direction the light points to, w = cos(outer); w < -1.5 = omni.
+uniform vec4 u_light_spot[64];
+uniform float u_light_spot_inner[64];
+
+// Soft spot-cone falloff for light `i`; `ldir` points from the surface to the light.
+float spot_cone(int i, vec3 ldir) {
+    vec4 s = u_light_spot[i];
+    if (s.w < -1.5) return 1.0;
+    float cd = dot(-ldir, normalize(s.xyz));
+    return smoothstep(s.w, max(u_light_spot_inner[i], s.w + 0.001), cd);
+}
 
 // Valve / Deadlock stylized NPR global parameters (u_mode == 4)
 uniform vec4 u_dl_shadow_tint;    // rgb = cool shadow tint, a = ramp_softness
 uniform vec4 u_dl_params;         // x = rim_intensity, y = spec_cutoff, z = outline_strength, w = bloom
+uniform vec4 u_dl_params2;        // x = light_wrap, y = diffuse_pbr_blend, z = spec_steps, w = spec_reflectance
+uniform vec4 u_dl_params3;        // x = spec_tint, y = ambient_level, z = ao_strength, w = exposure EV
+uniform int u_dl_filmic;          // 1 = Deadlock filmic tonemapper (basepostprocess_deadlock.vpost), 0 = AgX
+uniform int u_dl_use_mat;         // 1 = use per-material .vmat NPR values below when present
+// Per-material NPR values from <model>.npr_materials.json (see npr_material.rs).
+uniform vec4 u_npr0;              // rgb = transmissive colour (sRGB), w = 1 when known
+uniform vec4 u_npr1;              // xyz = albedo contrast / saturation / brightness, w = rim mask
+uniform vec4 u_npr2;              // rgb = solid outline tint (sRGB), w = outline mask (-1 = no outline)
 // Stylized ink-drawing look (u_mode == 5): x = cel bands, y = paper wash
 uniform vec4 u_st_params;
 
@@ -447,28 +466,85 @@ vec3 agx_tonemap(vec3 x) {
     return clamp(agx_mat_inv * val, 0.0, 1.0);
 }
 
-// High-wrap diffuse + 75/25 NPR-to-PBR hybrid blend with optional camera pull.
-float dl_diffuse_ramp(vec3 n, vec3 ldir, vec3 v, float ramp_lo, float ramp_hi, float cam_weight) {
-    vec3 l_eff = (cam_weight > 0.001) ? normalize(mix(ldir, v, cam_weight)) : ldir;
-    float wrap = clamp((dot(n, l_eff) + 0.85) / 1.85, 0.0, 1.0);
-    float stepped = smoothstep(ramp_lo, ramp_hi, wrap * wrap);
-    return mix(stepped, wrap, 0.25);
+// Deadlock filmic curve: CToneMappingLayer of postprocessing/basepostprocess_deadlock.vpost
+// (shoulder 0.3538, linear 0.3258, angle 0.2528, toe 0.6966 / 0.0 / 0.7819, white 3.9996,
+// exposure bias 0.8992). Returns linear; caller encodes to display gamma.
+vec3 dl_filmic_curve(vec3 x) {
+    const float A = 0.3538;
+    const float B = 0.3258;
+    const float C = 0.2528;
+    const float D = 0.6966;
+    const float E = 0.0;
+    const float F = 0.7819;
+    return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
 }
 
-// 3-band stepped stylized specular with full-roughness suppression.
-float dl_stepped_spec(vec3 n, vec3 ldir, vec3 v, float spec_pow, float spec_cut, float rough) {
-    float gloss_gate = 1.0 - smoothstep(0.76, 0.96, rough);
-    if (gloss_gate <= 0.001) return 0.0;
-    vec3 h = normalize(ldir + v);
-    float raw_sp = pow(max(dot(n, h), 0.0), spec_pow);
-    float lo = spec_cut * 0.45;
-    float norm_sp = clamp((raw_sp - lo) / max(1.0 - lo, 0.08), 0.0, 1.0);
-    float bands = (
-        smoothstep(0.08, 0.16, norm_sp) +
-        smoothstep(0.38, 0.48, norm_sp) +
-        smoothstep(0.72, 0.82, norm_sp)
-    ) / 3.0;
-    return bands * gloss_gate;
+vec3 dl_tonemap(vec3 lit) {
+    float ev = exp2(u_dl_params3.w);
+    if (u_dl_filmic == 1) {
+        // 3.0 = viewport auto-exposure stand-in, calibrated so lightmapped mid-grey
+        // lands where the AgX path put it.
+        vec3 x = max(lit, vec3(0.0)) * (3.0 * 0.8992 * ev);
+        const float W = 3.9996;
+        vec3 white = dl_filmic_curve(vec3(W));
+        vec3 lin = clamp(dl_filmic_curve(x) / white, 0.0, 1.0);
+        return pow(lin, vec3(1.0 / 2.2));
+    }
+    return agx_tonemap(lit * ev);
+}
+
+// Symmetric S-curve "step" used by Deadlock NPR for diffuse and specular bands:
+// x in [0,1], sharp_exp >= 1 (1 = linear, larger = harder edge at 0.5).
+float dl_step_curve(float x, float sharp_exp) {
+    bool upper = x > 0.5;
+    float m = upper ? 1.0 - x : x;
+    float y = pow(0.5, 1.0 - sharp_exp) * pow(max(m, 0.0), sharp_exp);
+    return upper ? 1.0 - y : y;
+}
+
+// Staircase of `steps` bands, each smoothed by dl_step_curve.
+float dl_stair(float x, float sharp_exp) {
+    float f = fract(x);
+    return (x - f) + dl_step_curve(f, sharp_exp);
+}
+
+// Stepped, wrapped NPR direct diffuse for one light (g_bNPRDirectDiffuse).
+float dl_npr_diffuse(float ndl, float wrap, float sharp, float pbr_blend) {
+    float t = clamp(2.0 * ndl + 2.0 * wrap - 1.5, 0.0, 1.0);
+    float stepped = dl_step_curve(t, 1.0 / (1.0 - sharp));
+    return mix(stepped, ndl, pbr_blend);
+}
+
+// Quantized GGX specular (g_bNPRDirectSpecular). Returns the scalar band energy.
+float dl_npr_specular(vec3 n, vec3 l, vec3 v, float ndl, float rough, float steps, float sharp) {
+    float r = max(rough * (1.0 - 0.2), 0.03); // g_fNPRSpecularRoughnessBias
+    float a = r * r;
+    float a2 = a * a;
+    vec3 h = normalize(l + v);
+    float ndh = dot(h, n);
+    float ndv = clamp(dot(n, v), 0.0, 1.0);
+    float dd = (ndh * a2 - ndh) * ndh + 1.0;
+    float D = a2 / max(1e-8, dd * dd);
+    float vis = 0.5 / max(1e-5, ndl * (ndv * (1.0 - a) + a) + ndv * (ndl * (1.0 - a) + a));
+    float spec = D * vis * ndl;
+    float x = clamp(spec, 0.0, 1.0) * steps;
+    float sharp_exp = 1.0 / (0.01 - rough * (sharp - 0.99));
+    float band = dl_stair(x, sharp_exp) / steps;
+    return band * (0.5 / (1.0 - exp2(-3.32193 * r * r)));
+}
+
+// Multi-bounce AO (Jimenez GTAO fit), as pbr.vfx applies it to the bounce term.
+vec3 dl_multibounce_ao(float vis, vec3 albedo) {
+    vec3 a = 2.0404 * albedo - 0.3324;
+    vec3 b = -4.7951 * albedo + 0.6417;
+    vec3 c = 2.7552 * albedo + 0.6903;
+    return max(vec3(vis), ((vis * a + b) * vis + c) * vis);
+}
+
+// Ambient cube lookup with squared-component weights (Source 2 style), Y-up.
+vec3 dl_amb_cube(vec3 d, vec3 ground, vec3 horizon, vec3 sky) {
+    float y2 = d.y * d.y;
+    return horizon * (1.0 - y2) + (d.y > 0.0 ? sky : ground) * y2;
 }
 
 vec3 perturb_normal(vec3 n, vec3 pos, vec2 uv) {
@@ -572,6 +648,20 @@ void shade_main() {
     vec3 v_col_eff = mix(vec3(1.0), v_col_lin, clamp(u_mat_extra.z, 0.0, 1.0));
     vec3 lin_factor = max(u_base_color.rgb * v_col_eff, vec3(0.0));
     vec3 lin_albedo = pow(max(albedo_tex.rgb, vec3(0.0)), vec3(2.2)) * lin_factor;
+    bool has_npr_mat = (u_dl_use_mat == 1) && (u_npr0.w > 0.5);
+    if (has_npr_mat) {
+        // g_vAlbedoContrastSaturationBrightness1 (g_mAlbedoColorCorrect), in linear space.
+        float l = dot(lin_albedo, vec3(0.2125, 0.7154, 0.0721));
+        lin_albedo = max(mix(vec3(l), lin_albedo, u_npr1.y), vec3(0.0));
+        lin_albedo = max((lin_albedo - 0.214) * u_npr1.x + 0.214, vec3(0.0));
+        lin_albedo *= u_npr1.z;
+    }
+    // alpha_mode 3: additive unlit card (Source 2 F_ADDITIVE_BLEND + F_UNLIT), w = brightness scale.
+    if (u_mat_pbr.z > 2.5) {
+        vec3 glow_col = lin_albedo * u_mat_pbr.w * albedo_tex.a;
+        frag_color = vec4(pow(clamp(glow_col, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
+        return;
+    }
 
     vec3 geom_n = normalize(v_normal);
     if (u_mat_extra.y > 0.5 && u_env_flags.y > 0.5) {
@@ -641,7 +731,7 @@ void shade_main() {
 
             if (u_use_custom_lights == 1) {
                 bool used_shadow = false;
-                for (int i = 0; i < 40; ++i) {
+                for (int i = 0; i < 64; ++i) {
                     if (i >= u_light_count) break;
                     vec4 pd = u_light_pos_dir[i];
                     vec4 ci = u_light_col_int[i];
@@ -660,7 +750,7 @@ void shade_main() {
                         float dist = length(diff);
                         ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                         float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
-                        atten = ratio * ratio * ratio;
+                        atten = ratio * ratio * ratio * spot_cone(i, ldir);
                         if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
                     }
                     float ndotl = max(dot(n, ldir), 0.0);
@@ -678,36 +768,65 @@ void shade_main() {
                 vec3 h = normalize(key_dir + v);
                 spec_acc += spec_col_e * pow(max(dot(n, h), 0.0), spec_pow_e) * spec_en_e * sh;
             }
+            // Distant backdrops (city, the hideout tower) are lit by the sky in
+            // Source 2; the LDR lightmap misses that, so add sky-coloured ambient
+            // and let their lit windows carry through the haze.
+            if (u_fog_params.w > 0.5) {
+                float far_k = smoothstep(120.0, 420.0, length(u_cam_pos - v_world_pos));
+                diff_acc += u_fog_color * 1.8 * far_k;
+                emissive += emissive_ov * 2.0 * far_k;
+            }
             lit = lin_albedo * diff_acc + spec_acc + emissive;
         } else {
-            float ao_shade = smoothstep(0.35, 0.85, ao);
-            // Deadlock roughness calibration: painterly satin/matte on cloth/skin (0.50..0.90), crisp on metal/eyes (0.22..0.44)
-            float rough = mix(mix(0.50, 0.90, raw_rough), mix(0.22, 0.44, raw_rough), metallic);
-
-            vec3 shadow_col = pow(max(u_dl_shadow_tint.rgb, vec3(0.02)), vec3(2.2));
-            float ramp_soft = clamp(u_dl_shadow_tint.a, 0.05, 0.90);
+            // ---- Deadlock pbr.vfx NPR lighting (heroes, NPCs, interactive props) ----
+            float ao_n = mix(1.0, orm.r, clamp(u_dl_params3.z, 0.0, 1.0));
+            float rough = raw_rough;
+            float diff_sharp = clamp(1.0 - u_dl_shadow_tint.a, 0.0, 0.95);
+            float wrap = u_dl_params2.x;
+            float pbr_blend = u_dl_params2.y;
+            float spec_steps = max(u_dl_params2.z, 1.0);
+            float spec_refl = u_dl_params2.w;
+            float spec_tint_k = u_dl_params3.x;
+            float spec_sharp = clamp(u_dl_params.y, 0.05, 0.95);
             float rim_int = u_dl_params.x;
-            float spec_cut = clamp(u_dl_params.y, 0.05, 0.95);
             float outline_str = clamp(u_dl_params.z, 0.0, 1.0);
+            vec3 transmissive = pow(max(has_npr_mat ? u_npr0.rgb : u_dl_shadow_tint.rgb, vec3(0.0)), vec3(2.2));
+            // No specular at full roughness (F_NO_SPECULAR_AT_FULL_ROUGHNESS).
+            float spec_gate = clamp((raw_rough - 0.99608) * -255.0 + 1.0, 0.0, 1.0);
 
-            float ramp_lo = clamp(0.45 - ramp_soft * 0.5, 0.02, 0.44);
-            float ramp_hi = clamp(0.45 + ramp_soft * 0.5, 0.46, 0.98);
+            // Ambient cube stand-in for the light-probe volume: sky above, warm ground below.
+            float amb_lvl = (u_use_custom_lights == 1 ? max(u_ambient, 0.04) : 0.30) * u_dl_params3.y;
+            vec3 sky_amb = vec3(0.60, 0.68, 0.82);
+            if (u_fog_params.w > 0.5) {
+                sky_amb = mix(sky_amb, u_fog_color / max(max(u_fog_color.r, max(u_fog_color.g, u_fog_color.b)), 0.05) * 0.75, 0.45);
+            }
+            sky_amb *= amb_lvl;
+            vec3 ground_amb = mix(vec3(0.30, 0.27, 0.25), transmissive * 1.6, 0.35) * amb_lvl;
+            vec3 horizon_amb = mix(ground_amb, sky_amb, 0.55);
+            if (has_lm_uv) {
+                sky_amb += lm_gi;
+                horizon_amb += lm_gi;
+                ground_amb += lm_gi * 0.6;
+            }
 
-            vec3 diffuse_tint = vec3(0.0);
+            // Dielectric specular colour: luminance-normalized tinted albedo * reflectance.
+            float alb_lum = dot(lin_albedo, vec3(0.2125, 0.7154, 0.0721));
+            vec3 spec_tinted = mix(vec3(alb_lum), lin_albedo, spec_tint_k);
+            float st_lum = dot(spec_tinted, vec3(0.2125, 0.7154, 0.0721));
+            vec3 spec_diel = st_lum > 1e-4 ? spec_tinted * (spec_refl / st_lum) : spec_tinted;
+            vec3 spec_col = mix(spec_diel, lin_albedo, metallic);
+
+            vec3 direct = vec3(0.0);
             vec3 spec_acc = vec3(0.0);
-            vec3 rim_dir = normalize(vec3(-0.22, 0.68, -0.78));
-            vec3 rim_tint = vec3(0.76, 0.88, 1.0);
+            vec3 primary_dir = normalize(vec3(0.55, 0.80, 0.68));
+            float primary_shadow = 1.0;
             float key_lit = 0.5;
 
-            float spec_pow = mix(10.0, 44.0, 1.0 - rough);
-            vec3 spec_col = mix(vec3(1.0, 0.96, 0.88), lin_albedo, metallic * 0.72);
-            float spec_energy = mix(0.20, 0.66, metallic) * (1.15 - rough * 0.72);
-
             if (u_use_custom_lights == 1) {
-                bool set_rim = false;
                 bool used_shadow = false;
-                diffuse_tint += shadow_col * clamp(u_ambient * 0.72, 0.08, 0.35);
-                for (int i = 0; i < 40; ++i) {
+                bool have_primary = false;
+                float best_w = -1.0;
+                for (int i = 0; i < 64; ++i) {
                     if (i >= u_light_count) break;
                     vec4 pd = u_light_pos_dir[i];
                     vec4 ci = u_light_col_int[i];
@@ -725,66 +844,92 @@ void shade_main() {
                         float dist = length(diff);
                         ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                         float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
-                        atten = ratio * ratio * ratio;
+                        atten = ratio * ratio * ratio * spot_cone(i, ldir);
                         if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
                     }
-                    float cam_w = (!set_rim && pd.w <= 0.0) ? 0.22 : 0.0;
-                    float ramp = dl_diffuse_ramp(n, ldir, v, ramp_lo, ramp_hi, cam_w) * atten;
-                    if (!set_rim) {
-                        rim_dir = normalize(vec3(-ldir.x * 0.65, 0.72, -ldir.z * 0.65));
-                        key_lit = ramp;
-                        set_rim = true;
+                    if (atten <= 0.0001) continue;
+                    float ndl = clamp(dot(n, ldir), 0.0, 1.0);
+                    float d = dl_npr_diffuse(ndl, wrap, diff_sharp, pbr_blend);
+                    direct += lcol * d * atten;
+                    if (ndl > 0.0) {
+                        float sp = dl_npr_specular(n, ldir, v, ndl, rough, spec_steps, spec_sharp);
+                        spec_acc += lcol * spec_col * sp * atten * spec_gate;
                     }
-                    if (pd.w <= 0.0) {
-                        diffuse_tint += mix(shadow_col * 0.35, lcol, ramp);
-                    } else {
-                        diffuse_tint += lcol * ramp * 0.64;
+                    // Primary NPR light = strongest contribution at this point.
+                    float w = dot(lcol, vec3(0.2126, 0.7152, 0.0722)) * (pd.w <= 0.0 ? 1.0 : atten);
+                    if (w > best_w) {
+                        best_w = w;
+                        primary_dir = ldir;
+                        primary_shadow = pd.w <= 0.0 ? atten : 1.0;
+                        key_lit = d * atten;
+                        have_primary = true;
                     }
-                    float sp_band = dl_stepped_spec(n, ldir, v, spec_pow, spec_cut, rough);
-                    spec_acc += lcol * spec_col * sp_band * spec_energy * ao * ramp;
                 }
+                if (!have_primary) key_lit = 0.0;
             } else {
-                vec3 key_dir = normalize(vec3(0.55, 0.80, 0.68));
-                vec3 key_col = vec3(1.22, 1.10, 0.94); // Warm illustrated key
-                vec3 fill_dir = normalize(vec3(-0.72, 0.35, 0.35));
-
-                float sh = sample_shadow(v_world_pos, geom_n, key_dir);
-                float light_ramp = dl_diffuse_ramp(n, key_dir, v, ramp_lo, ramp_hi, 0.22) * sh;
-                key_lit = light_ramp;
-                diffuse_tint = mix(shadow_col, key_col, light_ramp);
-
-                // Soft cool skylight fill on shadowed side for rich painterly volume
-                float fill_ramp = dl_diffuse_ramp(n, fill_dir, v, 0.32, 0.85, 0.0);
-                diffuse_tint += vec3(0.16, 0.21, 0.31) * fill_ramp * (1.0 - light_ramp * 0.65);
-
-                float sp_band = dl_stepped_spec(n, key_dir, v, spec_pow, spec_cut, rough);
-                spec_acc = key_col * spec_col * sp_band * spec_energy * ao * light_ramp;
+                vec3 key_col = vec3(0.86, 0.80, 0.72);
+                float sh = sample_shadow(v_world_pos, geom_n, primary_dir);
+                float ndl = clamp(dot(n, primary_dir), 0.0, 1.0);
+                float d = dl_npr_diffuse(ndl, wrap, diff_sharp, pbr_blend);
+                direct = key_col * d * sh;
+                key_lit = d * sh;
+                primary_shadow = sh;
+                if (ndl > 0.0) {
+                    spec_acc = key_col * spec_col * dl_npr_specular(n, primary_dir, v, ndl, rough, spec_steps, spec_sharp) * sh * spec_gate;
+                }
             }
 
-            float hemi_scale = (u_env_flags.y > 0.5) ? 0.45 : 1.0;
-            vec3 hemi = mix(shadow_col * 0.30, vec3(0.18, 0.21, 0.27), n.y * 0.5 + 0.5) * hemi_scale;
-            if (has_lm_uv) {
-                diffuse_tint += lm_gi * 0.85;
+            // Bounce diffuse (g_bNPRBounceDiffuse): the ambient is sampled along a direction
+            // that steps from "ground" through "horizon facing camera" to "sky" with the
+            // half-Lambert of the primary light, pulled down by AO; the shadowed half also
+            // receives sky light filtered through the transmissive colour.
+            float hl = 0.5 + 0.5 * dot(primary_dir, n);
+            if (hl > 0.5) hl = mix(0.5, hl, primary_shadow);
+            float bx = clamp(hl * ao_n * 2.0 - 0.5, 0.0, 1.0);
+            float bs = dl_stair(bx, 1.0 / (1.0 - diff_sharp));
+            float bq = bs + 0.5;
+            float band = bq * 0.5;
+            vec3 vh = vec3(v.x, 0.0, v.z);
+            vh = dot(vh, vh) > 1e-6 ? normalize(vh) : vec3(0.0, 0.0, 1.0);
+            vec3 bdir = band < 0.5
+                ? mix(vec3(0.0, -1.0, 0.0), vh, bq)        // 45 deg below -> horizon
+                : mix(vh, vec3(0.0, 1.0, 0.0), bs - 0.5);  // horizon -> 45 deg above
+            vec3 bounce_amb = dl_amb_cube(normalize(bdir), ground_amb, horizon_amb, sky_amb);
+            vec3 bounce = bounce_amb + sky_amb * transmissive * (1.0 - band);
+
+            vec3 mb_ao = mix(vec3(1.0), dl_multibounce_ao(ao_n, lin_albedo), pbr_blend);
+            vec3 diffuse_lit = (direct + bounce * mb_ao) * lin_albedo * (1.0 - metallic);
+
+            // Environment specular stand-in (metals need something to reflect).
+            vec3 f0 = mix(vec3(0.04), lin_albedo, metallic);
+            vec3 r_dir = reflect(-v, n);
+            vec3 env_amb = dl_amb_cube(r_dir, ground_amb, horizon_amb, sky_amb);
+            float ndv = clamp(dot(n, v), 0.0, 1.0);
+            vec3 env_spec = env_amb * f0 * (1.0 - rough * 0.75) * ao_n * spec_gate
+                * clamp(pow(ndv + ao_n, rough * rough) - 1.0 + ao_n, 0.0, 1.0);
+
+            // Rim light (g_bNPRRimLighting): lit by the light already reaching the surface,
+            // strongest at silhouettes and on upward-facing normals.
+            const float rim_wrap = 1.0;
+            const float rim_falloff = 2.0;
+            float rim_k = pow(clamp((dot(n, -v) + rim_wrap) / ((1.0 + rim_wrap) * (1.0 + rim_wrap)), 0.0, 1.0), rim_falloff);
+            rim_k *= clamp((n.y + 0.25) / 0.85, 0.0, 1.0) * rim_int * 8.0 * ao_n;
+            if (has_npr_mat) rim_k *= u_npr1.w; // TextureRimLightMask1
+            vec3 rim = (direct + bounce) * rim_k;
+
+            lit = diffuse_lit + rim + spec_acc + env_spec + emissive;
+
+            vec3 ink = lin_albedo * transmissive * 0.35;
+            if (has_npr_mat) {
+                // F_SOLID_COLOR_OUTLINE: the material's own outline colour, or none at all.
+                outline_str *= max(u_npr2.w, 0.0);
+                ink = pow(max(u_npr2.rgb, vec3(0.0)), vec3(2.2));
             }
-            vec3 ao_tint = mix(shadow_col * 0.85 + vec3(0.08), vec3(1.0), ao_shade);
-            vec3 shadow_lift = lin_albedo * (shadow_col * 0.07 + vec3(0.012));
-
-            float fresnel = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-            float rim_wrap = clamp((dot(n, rim_dir) + 0.50) / 1.50, 0.0, 1.0);
-            float rim_up = mix(0.25, 1.0, smoothstep(-0.15, 0.85, n.y));
-            float rim_mask = smoothstep(0.18, 0.82, rim_wrap) * rim_up * ao;
-            vec3 rim_col = mix(rim_tint, lin_albedo * 1.15 + vec3(0.24), 0.22);
-            vec3 rim = fresnel * rim_mask * rim_col * rim_int * (1.25 - rough * 0.55) * ((u_env_flags.y > 0.5) ? 0.35 : 1.0);
-
-            lit = lin_albedo * (diffuse_tint + hemi) * ao_tint + shadow_lift + spec_acc + rim + emissive;
-
             if (outline_str > 0.005 && u_mat_pbr.z < 1.5 && u_env_flags.w < 0.5) {
                 float ndotv = clamp(dot(n, v), 0.0, 1.0);
                 float curv = clamp(length(fwidth(n)) * 2.0, 0.0, 1.0);
-                float sil = smoothstep(0.75, 0.91, 1.0 - ndotv) * (0.40 + 0.60 * curv);
-                sil *= (1.0 - clamp(length(rim) * 1.35 + length(emissive), 0.0, 0.92));
-                float ink_weight = mix(0.28, 0.88, 1.0 - key_lit);
-                vec3 ink = lin_albedo * mix(shadow_col, vec3(0.14, 0.13, 0.19), 0.50) * 0.42;
+                float sil = smoothstep(0.78, 0.93, 1.0 - ndotv) * (0.40 + 0.60 * curv);
+                float ink_weight = mix(0.35, 0.85, 1.0 - clamp(key_lit, 0.0, 1.0));
                 lit = mix(lit, ink, sil * outline_str * ink_weight);
             }
         }
@@ -796,7 +941,7 @@ void shade_main() {
             lit = mix(lit, u_fog_color, fog_f);
         }
 
-        frag_color = vec4(agx_tonemap(lit), out_alpha);
+        frag_color = vec4(dl_tonemap(lit), out_alpha);
         return;
     }
 
@@ -809,7 +954,7 @@ void shade_main() {
         if (u_use_custom_lights == 1) {
             bool used_shadow = false;
             float acc = u_ambient * 0.5;
-            for (int i = 0; i < 40; ++i) {
+            for (int i = 0; i < 64; ++i) {
                 if (i >= u_light_count) break;
                 vec4 pd = u_light_pos_dir[i];
                 vec4 ci = u_light_col_int[i];
@@ -827,7 +972,7 @@ void shade_main() {
                     float dist = length(diff);
                     ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                     float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
-                    atten = ratio * ratio * ratio;
+                    atten = ratio * ratio * ratio * spot_cone(i, ldir);
                     if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
                 }
                 acc += lum * max(dot(n, ldir) * 0.5 + 0.5, 0.0) * atten;
@@ -864,7 +1009,7 @@ void shade_main() {
     if (u_use_custom_lights == 1) {
         bool used_shadow = false;
         diff_acc += vec3(u_ambient);
-        for (int i = 0; i < 40; ++i) {
+        for (int i = 0; i < 64; ++i) {
             if (i >= u_light_count) break;
             vec4 pd = u_light_pos_dir[i];
             vec4 ci = u_light_col_int[i];
@@ -882,7 +1027,7 @@ void shade_main() {
                 float dist = length(diff);
                 ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
                 float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
-                atten = ratio * ratio * ratio;
+                atten = ratio * ratio * ratio * spot_cone(i, ldir);
                         if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
             }
             float ndotl = max(dot(n, ldir), 0.0);
@@ -1107,6 +1252,9 @@ uniform vec4 u_ink;      // x = active, y = line width px, z = strength, w = det
 uniform vec3 u_ink_color;
 uniform vec2 u_near_far;
 uniform sampler2D u_depth;
+// Screen-space ambient occlusion (Deadlock look): x = active, y = radius (m),
+// z = strength, w = projection scale (pixels per metre at 1 m).
+uniform vec4 u_ssao;
 out vec4 frag_color;
 
 // 1 / linear view depth. Affine in screen space across planar surfaces, so its
@@ -1119,6 +1267,44 @@ float inv_depth(vec2 uv) {
     float f = u_near_far.y;
     float lin = (2.0 * n * f) / (f + n - z * (f - n));
     return 1.0 / max(lin, 1e-4);
+}
+
+float lin_depth(vec2 uv) {
+    return 1.0 / inv_depth(uv);
+}
+
+// Crease-only SSAO from the depth buffer. Each tap is paired with its mirror: on a
+// plane 1/z is affine in screen space, so the pair's harmonic mean equals the centre
+// depth and flat or grazing surfaces never self-occlude; concave corners (where the
+// pair sits in front of the centre) do.
+float ssao_factor() {
+    float raw = texture(u_depth, v_uv).r;
+    if (raw >= 0.99999) return 1.0;
+    float zc = lin_depth(v_uv);
+    float radius = u_ssao.y;
+    float r_px = clamp(radius * u_ssao.w / max(zc, 1e-3), 3.0, 80.0);
+    // 4x4 interleaved rotation so the pattern does not band.
+    vec2 ip = mod(floor(gl_FragCoord.xy), 4.0);
+    float rot = (ip.x * 4.0 + ip.y) * 0.3927 + 0.15;
+    float occ = 0.0;
+    float wsum = 0.0;
+    const int N = 8;
+    for (int i = 0; i < N; ++i) {
+        float t = (float(i) + 0.5) / float(N);
+        float ang = rot + float(i) * 2.39996;
+        float rr = r_px * mix(0.25, 1.0, t);
+        vec2 off = vec2(cos(ang), sin(ang)) * rr * u_texel;
+        float za = lin_depth(v_uv + off);
+        float zb = lin_depth(v_uv - off);
+        float z_plane = 2.0 / (1.0 / max(za, 1e-4) + 1.0 / max(zb, 1e-4));
+        float crease = zc - z_plane;               // > 0: neighbours in front of us
+        float near_gap = zc - min(za, zb);
+        float range = clamp(radius * 1.5 / max(near_gap, 1e-4), 0.0, 1.0);
+        occ += clamp((crease - 0.02 * radius) / (radius * 0.35), 0.0, 1.0) * range;
+        wsum += 1.0;
+    }
+    float ao = 1.0 - occ / wsum;
+    return clamp(1.0 - (1.0 - ao) * u_ssao.z, 0.0, 1.0);
 }
 
 float luma_at(vec2 uv) {
@@ -1254,7 +1440,8 @@ vec3 color_stage(vec3 col) {
 
 void main() {
     bool ink_on = u_ink.x > 0.5;
-    if (u_fx_active == 0 && u_cg_on == 0 && !ink_on) {
+    bool ssao_on = u_ssao.x > 0.5;
+    if (u_fx_active == 0 && u_cg_on == 0 && !ink_on && !ssao_on) {
         frag_color = texture(u_tex, v_uv);
         return;
     }
@@ -1264,6 +1451,9 @@ void main() {
     }
 
     vec3 col = u_fx_active == 1 ? editor_stage() : texture(u_tex, v_uv).rgb;
+    if (ssao_on) {
+        col *= ssao_factor();
+    }
     if (ink_on) {
         // Ink goes down before grading so Color page / Post-FX treat it like part of the drawing.
         col = mix(col, u_ink_color, ink_mask());

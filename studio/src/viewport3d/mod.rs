@@ -20,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-pub const MAX_SCENE_LIGHTS: usize = 40;
-pub const MAX_SHADER_LIGHTS: usize = 40;
+pub const MAX_SCENE_LIGHTS: usize = 64;
+pub const MAX_SHADER_LIGHTS: usize = 64;
 
 
 pub mod hideout_env;
@@ -31,6 +31,7 @@ mod facial_rig;
 mod fbo_uniforms;
 mod gltf_loader;
 mod gpu_upload;
+mod npr_material;
 mod paint_gpu;
 mod particles;
 mod render_pass;
@@ -196,48 +197,95 @@ impl Default for StylizedStyle {
     }
 }
 
-/// Global stylized rendering controls for the authentic Valve / Deadlock NPR look
-/// (Half-Lambert² + soft cel ramp + cool/warm shadow tint + directional Fresnel rim
-/// + clean broad specular + selective dark-albedo contour + subtle AgX bloom).
+/// Global controls for the Deadlock look. The hero path is a port of the NPR branch of
+/// Deadlock's own `pbr.vfx` (`F_USE_NPR_LIGHTING`): stepped wrapped direct diffuse,
+/// "bounce" ambient sampled along a stepped direction, quantized GGX specular, rim
+/// light lit by the incoming light, multi-bounce AO, then the filmic tonemapper of
+/// `postprocessing/basepostprocess_deadlock.vpost`.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct DeadlockStyle {
-    /// Cool desaturated shadow color (RGB 0..1).
+    /// NPR transmissive / bounce tint that fills the shadowed side (`TextureNprTramsissiveColor1`).
     pub shadow_tint: [f32; 3],
-    /// Smoothstep transition width between cool shadow and warm key light (0.05..0.90).
+    /// Softness of the diffuse light/shadow step (0.05..0.90); `1 - softness` = `g_flNPRDiffuseStepSharpness`.
     pub ramp_softness: f32,
-    /// Directional Fresnel rim light strength (0.0..2.0).
+    /// Rim light strength (0.0..2.0), scales `g_flNPRRimLightStrength`.
     pub rim_intensity: f32,
-    /// Stylized specular smoothstep cutoff (0.05..0.95).
+    /// Specular band sharpness (0.05..0.95), `g_flNPRSpecularStepSharpness`.
     pub spec_cutoff: f32,
-    /// Subtle dark-albedo selective silhouette contour strength (0.0..1.0).
+    /// Optional dark silhouette contour (0.0..1.0).
     pub outline_strength: f32,
-    /// Subtle soft bloom strength for emissives and highlights (0.0..0.8).
+    /// Soft bloom for emissives and highlights (0.0..0.8).
     pub bloom_strength: f32,
+    /// Direct light wrap (0.5..1.0), `g_flNPRDirectLightWrap`. Higher = terminator further around.
+    pub light_wrap: f32,
+    /// Blend of the stepped NPR diffuse towards physical N·L (0..1), `g_flNPRDiffusePbrBlend`.
+    pub diffuse_pbr_blend: f32,
+    /// Number of specular bands (1..6), `g_nNPRSpecularSteps`.
+    pub spec_steps: f32,
+    /// Dielectric specular reflectance (0..1), `g_flNPRSpecularReflectance`.
+    pub spec_strength: f32,
+    /// How much the specular takes the albedo hue (0..1), `g_flNPRSpecularTint`.
+    pub spec_tint: f32,
+    /// Ambient (bounce) light multiplier on characters and props (0..3).
+    pub ambient_level: f32,
+    /// Material ambient-occlusion texture strength (0..1).
+    pub ao_strength: f32,
+    /// Screen-space ambient occlusion on the whole frame.
+    pub ssao_enabled: bool,
+    /// SSAO sampling radius in metres (0.05..2.0).
+    pub ssao_radius: f32,
+    /// SSAO darkening strength (0..2).
+    pub ssao_strength: f32,
+    /// Exposure compensation in EV (-3..3).
+    pub exposure_ev: f32,
+    /// `true` = Deadlock filmic tonemapper, `false` = legacy AgX.
+    pub filmic_tonemap: bool,
+    /// Use each hero material's own `.vmat` NPR values (transmissive, albedo
+    /// contrast/saturation/brightness, rim mask, outline tint) when extracted.
+    pub use_material_params: bool,
 }
 
 impl Default for DeadlockStyle {
     fn default() -> Self {
         Self {
-            shadow_tint: [0.28, 0.31, 0.44],
+            shadow_tint: [0.12, 0.08, 0.06],
             ramp_softness: 0.40,
             rim_intensity: 0.78,
             spec_cutoff: 0.45,
-            outline_strength: 0.30,
+            outline_strength: 0.10,
             bloom_strength: 0.22,
+            light_wrap: 0.70,
+            diffuse_pbr_blend: 0.20,
+            spec_steps: 3.0,
+            spec_strength: 0.35,
+            spec_tint: 0.50,
+            ambient_level: 1.0,
+            ao_strength: 1.0,
+            ssao_enabled: true,
+            ssao_radius: 0.35,
+            ssao_strength: 0.85,
+            exposure_ev: 0.0,
+            filmic_tonemap: true,
+            use_material_params: true,
         }
     }
 }
 
 impl DeadlockStyle {
     pub fn preset(id: &str) -> Self {
+        let base = Self::default();
         match id {
             "hideout_warm" => Self {
-                shadow_tint: [0.30, 0.24, 0.34],
+                shadow_tint: [0.40, 0.24, 0.16],
                 ramp_softness: 0.46,
                 rim_intensity: 0.90,
                 spec_cutoff: 0.42,
-                outline_strength: 0.25,
+                outline_strength: 0.08,
                 bloom_strength: 0.28,
+                ambient_level: 1.15,
+                exposure_ev: 0.15,
+                ..base
             },
             "noir_comic" => Self {
                 shadow_tint: [0.16, 0.20, 0.34],
@@ -246,8 +294,13 @@ impl DeadlockStyle {
                 spec_cutoff: 0.55,
                 outline_strength: 0.62,
                 bloom_strength: 0.26,
+                light_wrap: 0.60,
+                diffuse_pbr_blend: 0.05,
+                ambient_level: 0.75,
+                ssao_strength: 1.2,
+                ..base
             },
-            _ => Self::default(),
+            _ => base,
         }
     }
 }
@@ -356,12 +409,25 @@ pub struct SceneLight {
     /// This light renders a shadow map (one key point light + the sun).
     #[serde(default)]
     pub cast_shadows: bool,
+    /// Spot cone for point lights (Source 2 `light_omni2` with an outer angle,
+    /// `light_barn`, `light_rect`). `None` = omnidirectional.
+    #[serde(default)]
+    pub spot: Option<SpotCone>,
+}
+
+/// Cone of a spot light: direction the light points to, inner / outer half angles.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct SpotCone {
+    pub dir: [f32; 3],
+    pub inner_deg: f32,
+    pub outer_deg: f32,
 }
 
 impl SceneLight {
     pub fn default_sun() -> Self {
         Self {
             cast_shadows: false,
+            spot: None,
             name: "Sun Key".to_string(),
             kind: LightKind::Sun,
             enabled: true,
@@ -377,6 +443,7 @@ impl SceneLight {
     pub fn default_point(idx: usize) -> Self {
         Self {
             cast_shadows: false,
+            spot: None,
             name: format!("Point Light {}", idx),
             kind: LightKind::Point,
             enabled: true,
@@ -565,6 +632,8 @@ struct CpuScene {
     lightmap_sh_img_idx: Option<usize>,
     skybox_faces: Option<Box<[CpuTexture; 6]>>,
     map_fog: Option<MapFog>,
+    /// Per-material NPR parameters (lowercase material name), from `<model>.npr_materials.json`.
+    npr_mats: HashMap<String, npr_material::NprMaterial>,
 }
 
 #[derive(Clone)]
@@ -629,6 +698,8 @@ struct GpuPrimitive {
     alpha_cutoff: f32,
     face_role: FacePrimRole,
     default_hidden: bool,
+    /// Deadlock NPR parameters of this primitive's `.vmat`, when known.
+    npr: Option<npr_material::NprMaterial>,
 }
 
 struct GpuScene {
@@ -1608,6 +1679,21 @@ mod face_calibration_tests {
         let noir = DeadlockStyle::preset("noir_comic");
         assert!(noir.outline_strength > def.outline_strength);
         assert!(noir.ramp_softness < def.ramp_softness);
+        assert!(def.filmic_tonemap && def.ssao_enabled);
+        assert!((0.5..=1.0).contains(&def.light_wrap));
+        assert_eq!(def.spec_steps, 3.0);
+    }
+
+    #[test]
+    fn deadlock_style_loads_projects_saved_before_graphics_options() {
+        // Older .sofedit.json files only stored the six original fields.
+        let old = r#"{"shadow_tint":[0.3,0.3,0.4],"ramp_softness":0.5,"rim_intensity":1.0,
+            "spec_cutoff":0.4,"outline_strength":0.2,"bloom_strength":0.1}"#;
+        let st: DeadlockStyle = serde_json::from_str(old).expect("old style must load");
+        assert!((st.ramp_softness - 0.5).abs() < 1e-6);
+        assert_eq!(st.ssao_enabled, DeadlockStyle::default().ssao_enabled);
+        assert_eq!(st.exposure_ev, 0.0);
+        assert!(st.use_material_params);
     }
 
     #[test]
@@ -2049,5 +2135,28 @@ mod map_entities_tests {
         let moved_b = moving_at(1.9);
         eprintln!("default_ents: {} anims, nodes moved {moved_a} / {moved_b}", anims.len());
         assert!(moved_a > 20 && moved_b > 20, "entity animations must move many nodes");
+    }
+}
+
+#[cfg(test)]
+mod hideout_tower_probe {
+    use super::*;
+
+    /// Diagnostic (ignored): does the backdrop tower (y > 300 m) survive loading?
+    #[test]
+    #[ignore]
+    fn probe_hideout_tower() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let map_path = root.join("assets/maps/dl_hideout/dl_hideout.glb");
+        let cpu = load_cpu_scene(&map_path, 256, false).expect("load");
+        for p in &cpu.primitives {
+            if let CpuVerts::Static(v) = &p.vertices {
+                let ymax = v.iter().map(|x| x.pos[1]).fold(f32::MIN, f32::max);
+                let used_max = p.indices.iter().map(|&i| v[i as usize].pos[1]).fold(f32::MIN, f32::max);
+                if ymax > 150.0 || p.mat_name.contains("backdrop_building") {
+                    println!("{} baked={} verts={} idx={} ymax={:.0} used_ymax={:.0} alpha={} img={:?}", p.mat_name, p.is_baked_world, v.len(), p.indices.len(), ymax, used_max, p.alpha_mode, p.img_idx);
+                }
+            }
+        }
     }
 }

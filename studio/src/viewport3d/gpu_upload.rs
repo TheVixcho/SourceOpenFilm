@@ -27,8 +27,14 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         textures.push(st);
     }
 
+    let npr_mats = cpu.npr_mats;
     let mut primitives = Vec::with_capacity(cpu.primitives.len());
     for p in cpu.primitives {
+        let npr = if npr_mats.is_empty() {
+            None
+        } else {
+            npr_mats.get(&p.mat_name.to_ascii_lowercase()).copied()
+        };
         let tex = p.img_idx.and_then(|i| image_tex_map.get(&i).copied());
         let orm_tex = p.orm_img_idx.and_then(|i| image_tex_map.get(&i).copied());
         let emissive_tex = p.emissive_img_idx.and_then(|i| image_tex_map.get(&i).copied());
@@ -69,6 +75,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 alpha_cutoff: p.alpha_cutoff,
                 face_role: p.face_role,
                 default_hidden: p.default_hidden,
+                npr,
             });
         }
     }

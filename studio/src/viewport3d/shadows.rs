@@ -89,7 +89,7 @@ impl ViewportRenderer {
                 continue;
             };
             for prim in &sc.primitives {
-                if prim.alpha_mode == 2
+                if prim.alpha_mode >= 2
                     || prim.is_glass
                     || ch.hidden_parts.contains(&prim.part_id)
                     || (prim.default_hidden && !show_alt)
@@ -130,7 +130,7 @@ impl ViewportRenderer {
             gl.uniform_1_i32(Some(&loc), 0);
         }
         for prim in &env.primitives {
-            if prim.alpha_mode == 2 || prim.is_glass {
+            if prim.alpha_mode >= 2 || prim.is_glass {
                 continue;
             }
             let m = if prim.is_baked_world { env_mat } else { env_mat * env.static_world_mats[prim.node_idx] };

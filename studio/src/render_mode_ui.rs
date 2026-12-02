@@ -6,7 +6,7 @@
 
 use crate::i18n::I18n;
 use crate::theme;
-use crate::viewport3d::{RenderMode, StylizedStyle};
+use crate::viewport3d::{DeadlockStyle, RenderMode, StylizedStyle};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
 const ICON_SIZE: f32 = 16.0;
@@ -150,6 +150,44 @@ pub fn stylized_style_bar(ui: &mut egui::Ui, st: &mut StylizedStyle, i18n: &I18n
                 }
             });
         });
+}
+
+/// Graphics-quality controls of the Deadlock look: the `pbr.vfx` NPR lighting
+/// parameters, ambient occlusion (material + SSAO), exposure and tonemapper.
+pub fn deadlock_graphics_controls(ui: &mut egui::Ui, st: &mut DeadlockStyle, i18n: &I18n) {
+    ui.add_space(4.0);
+    ui.separator();
+    ui.label(
+        egui::RichText::new(i18n.t("dl_graphics_heading"))
+            .strong()
+            .color(theme::ACCENT_AMBER()),
+    );
+    let slider = |ui: &mut egui::Ui, key: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>| {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(i18n.t(key)).small());
+            ui.add(egui::Slider::new(v, range).max_decimals(2));
+        });
+    };
+    ui.checkbox(&mut st.use_material_params, egui::RichText::new(i18n.t("dl_use_mat")).small())
+        .on_hover_text(i18n.t("dl_use_mat_hint"));
+    slider(ui, "dl_light_wrap", &mut st.light_wrap, 0.5..=1.0);
+    slider(ui, "dl_pbr_blend", &mut st.diffuse_pbr_blend, 0.0..=1.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(i18n.t("dl_spec_steps")).small());
+        ui.add(egui::Slider::new(&mut st.spec_steps, 1.0..=6.0).step_by(1.0).max_decimals(0));
+    });
+    slider(ui, "dl_spec_strength", &mut st.spec_strength, 0.0..=1.0);
+    slider(ui, "dl_spec_tint", &mut st.spec_tint, 0.0..=1.0);
+    slider(ui, "dl_ambient_level", &mut st.ambient_level, 0.0..=3.0);
+    slider(ui, "dl_ao_strength", &mut st.ao_strength, 0.0..=1.0);
+    ui.checkbox(&mut st.ssao_enabled, egui::RichText::new(i18n.t("dl_ssao")).small());
+    ui.add_enabled_ui(st.ssao_enabled, |ui| {
+        slider(ui, "dl_ssao_radius", &mut st.ssao_radius, 0.05..=2.0);
+        slider(ui, "dl_ssao_strength", &mut st.ssao_strength, 0.0..=2.0);
+    });
+    slider(ui, "dl_exposure", &mut st.exposure_ev, -3.0..=3.0);
+    ui.checkbox(&mut st.filmic_tonemap, egui::RichText::new(i18n.t("dl_filmic")).small())
+        .on_hover_text(i18n.t("dl_filmic_hint"));
 }
 
 const ROW_ICON_X: f32 = 8.0;

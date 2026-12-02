@@ -688,6 +688,11 @@ pub fn draw_editor_tool_panel(
                                 .max_decimals(2),
                         );
                     });
+                    crate::render_mode_ui::deadlock_graphics_controls(
+                        ui,
+                        &mut vp_settings.deadlock_style,
+                        i18n,
+                    );
                 });
 
                 ui.add_space(6.0);

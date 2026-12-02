@@ -58,7 +58,9 @@ The Rust application is split by domain so every file stays focused (~300–1,78
   2. `1536x1536` directional **Shadow Map** depth pass (`SHADOW_FS`)
   3. **3D Map Environment** two-pass draw (opaque world first, translucent `F_GLASS` windows second)
   4. **Multi-Channel Models** two-pass draw (stylized Deadlock NPR heroes & props)
-  5. **3D Billboards & Overlays** (particles, skeleton bones, light gizmos) + AgX / Post-FX composite
+  5. **3D Billboards & Overlays** (particles, skeleton bones, light gizmos) + Post-FX composite
+  - Deadlock mode heroes follow the `F_USE_NPR_LIGHTING` branch of `pbr.vfx` (decompiled read-only with `Source2Viewer-CLI --shader_combo` on a hero `.vmat_c`); the game's NPR globals are runtime values, so `DeadlockStyle` exposes them as sliders. Tonemapping uses the `CToneMappingLayer` curve of `postprocessing/basepostprocess_deadlock.vpost` (AgX kept as a toggle); SSAO runs in `POST_QUAD_FS` from the depth buffer.
+  - Each model can carry `<model>.npr_materials.json` (written by `extract_vpk.py` on extraction, or `extract_vpk.py refresh-npr <glb>`): per-material `TextureNprTramsissiveColor1`, `g_vAlbedoContrastSaturationBrightness1`, `TextureRimLightMask1` and `F_SOLID_COLOR_OUTLINE` / `g_vSolidOutlineTint`, read from the hero `.vmat_c` files. `npr_material.rs` loads it and the values reach the shader per primitive (`u_npr0..2`).
 - **`viewport3d/hideout_env.rs`** — Everything specific to Source 2 map environments and the **`dl_hideout` Lobby**:
   - Canonical lobby coordinates (`HIDEOUT_LOBBY_LOCAL`), camera framing, and environment origin alignment.
   - Companion `<map>.map_materials.json` loader (`F_GLASS`, `F_USE_NPR_LIGHTING`, `g_fVertexColorStrength1`, world brick/stone overlays, and skyscraper lit-window emissive layers).

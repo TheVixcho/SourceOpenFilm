@@ -81,6 +81,10 @@ pub(super) struct MapMatRecipe {
     pub(super) emissive_overlay_img_idx: Option<usize>,
     pub(super) emissive_overlay_tint: [f32; 3],
     pub(super) layer2_img_idx: Option<usize>,
+    /// Additive unlit card (`F_ADDITIVE_BLEND`): drawn with ONE/ONE blending.
+    pub(super) additive: bool,
+    /// `g_flUnlitAdditiveScale1` brightness multiplier for additive cards.
+    pub(super) unlit_scale: f32,
 }
 
 pub(super) fn find_lightmap_uv_view<'a>(
@@ -175,12 +179,40 @@ pub(super) fn load_map_material_recipes(
                     emissive_overlay_img_idx,
                     emissive_overlay_tint,
                     layer2_img_idx,
+                    additive: val.get("additive").and_then(|v| v.as_bool()).unwrap_or(false),
+                    unlit_scale: val.get("unlit_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
                 },
             );
         }
         break;
     }
     out
+}
+
+/// Distance haze matching the sky: average colour of the four side faces,
+/// starting past interior distances (40 m) and saturating far away.
+pub(super) fn sky_haze_fog(faces: &[CpuTexture; 6]) -> MapFog {
+    let mut sum = [0.0_f64; 3];
+    let mut n = 0.0_f64;
+    for idx in [0usize, 1, 4, 5] {
+        for px in faces[idx].rgba.chunks_exact(4).step_by(7) {
+            for c in 0..3 {
+                sum[c] += px[c] as f64 / 255.0;
+            }
+            n += 1.0;
+        }
+    }
+    let avg = if n > 0.0 {
+        [(sum[0] / n) as f32, (sum[1] / n) as f32, (sum[2] / n) as f32]
+    } else {
+        [0.2, 0.22, 0.32]
+    };
+    MapFog {
+        color: [avg[0] * 1.15, avg[1] * 1.15, avg[2] * 1.2],
+        start_m: 40.0,
+        end_m: 900.0,
+        max_density: 0.45,
+    }
 }
 
 pub(super) fn load_skybox_faces(base_dir: &Path) -> Option<Box<[CpuTexture; 6]>> {
@@ -221,6 +253,7 @@ pub(super) fn load_skybox_faces(base_dir: &Path) -> Option<Box<[CpuTexture; 6]>>
 pub(super) fn make_map_point_light(name: &str, pos: [f32; 3], color: [f32; 3], intensity: f32, range: f32) -> SceneLight {
     SceneLight {
         cast_shadows: false,
+        spot: None,
         name: name.to_string(),
         kind: LightKind::Point,
         enabled: true,
@@ -273,6 +306,7 @@ pub(super) fn build_hideout_lobby_fx() -> (Vec<SceneLight>, Vec<ParticleEmitter>
         // Deep stormy skylight / moon fill from the atrium glass ceiling (shadowed by roofs)
         SceneLight {
             cast_shadows: false,
+            spot: None,
             name: "Hideout Skylight".to_string(),
             kind: LightKind::Sun,
             enabled: true,
@@ -389,6 +423,21 @@ pub(super) fn extract_map_lights_and_particles(
                         let color = arr3("color", [1.0, 0.9, 0.78]);
                         let intensity = item.get("intensity").and_then(|v| v.as_f64()).unwrap_or(1.2) as f32;
                         let range = item.get("range").and_then(|v| v.as_f64()).unwrap_or(8.0) as f32;
+                        let spot = item.get("spot").and_then(|sp| {
+                            let d = sp.get("dir")?.as_array()?;
+                            if d.len() < 3 {
+                                return None;
+                            }
+                            Some(SpotCone {
+                                dir: [
+                                    d[0].as_f64()? as f32,
+                                    d[1].as_f64()? as f32,
+                                    d[2].as_f64()? as f32,
+                                ],
+                                inner_deg: sp.get("inner_deg").and_then(|v| v.as_f64()).unwrap_or(30.0) as f32,
+                                outer_deg: sp.get("outer_deg").and_then(|v| v.as_f64()).unwrap_or(45.0) as f32,
+                            })
+                        });
                         let (azimuth_deg, elevation_deg) = if dir.length_squared() > 1e-6 {
                             (dir.x.atan2(dir.z).to_degrees(), dir.y.clamp(-1.0, 1.0).asin().to_degrees())
                         } else {
@@ -396,15 +445,16 @@ pub(super) fn extract_map_lights_and_particles(
                         };
                         lights.push(SceneLight {
                             cast_shadows: false,
+                            spot,
                             name: format!("{} {}", name, idx + 1),
                             kind,
                             enabled: true,
                             color,
-                            intensity: intensity.clamp(0.05, 5.0),
+                            intensity: intensity.clamp(0.02, 6.0),
                             pos,
                             azimuth_deg,
                             elevation_deg,
-                            range: range.clamp(1.0, 60.0),
+                            range: range.clamp(1.0, 600.0),
                         });
                     }
                     has_companion_lights = !lights.is_empty();
@@ -525,6 +575,7 @@ pub(super) fn extract_map_lights_and_particles(
                     let lname = nval.get("name").and_then(|v| v.as_str()).unwrap_or("glTF Light");
                     lights.push(SceneLight {
                         cast_shadows: false,
+                        spot: None,
                         name: lname.to_string(),
                         kind,
                         enabled: true,

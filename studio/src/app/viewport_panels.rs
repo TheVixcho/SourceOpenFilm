@@ -212,6 +212,20 @@ impl StudioApp {
                                         .range(0.0..=0.80),
                                 );
                                 ui.separator();
+                                ui.checkbox(&mut vp.deadlock_style.ssao_enabled, "SSAO");
+                                ui.add(
+                                    egui::DragValue::new(&mut vp.deadlock_style.ao_strength)
+                                        .prefix(format!("{} ", self.i18n.t("dl_ao_short")))
+                                        .speed(0.01)
+                                        .range(0.0..=1.0),
+                                );
+                                ui.add(
+                                    egui::DragValue::new(&mut vp.deadlock_style.exposure_ev)
+                                        .prefix(format!("{} ", self.i18n.t("dl_exposure_short")))
+                                        .speed(0.02)
+                                        .range(-3.0..=3.0),
+                                );
+                                ui.separator();
                                 for (pid, pkey) in [
                                     ("classic", "dl_preset_classic"),
                                     ("hideout_warm", "dl_preset_hideout"),

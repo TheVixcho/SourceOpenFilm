@@ -622,6 +622,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let tex_name = img_idx.and_then(|i| tex_name_by_idx.get(&i).cloned().flatten());
             let is_blend_or_layer = is_blend_or_layer_material(&mat_name);
             let recipe = map_recipes.get(&mat_name.to_ascii_lowercase());
+            // alpha_mode 3 = additive unlit card; alpha_cutoff carries its brightness scale.
+            let (alpha_mode, alpha_cutoff) = match recipe {
+                Some(r) if r.additive => (3, r.unlit_scale.clamp(0.0, 16.0)),
+                _ => (alpha_mode, alpha_cutoff),
+            };
             let img_idx = recipe.and_then(|r| r.layer2_img_idx).or(img_idx);
             let is_glass = recipe
                 .map(|r| r.is_glass)
@@ -1530,6 +1535,9 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         extract_map_lights_and_particles(path, &anim_source.doc, &static_world_mats);
 
     let skybox_faces = load_skybox_faces(base_dir);
+    // Maps without an enabled fog controller still get Source 2's sky-tinted
+    // distance haze, so far backdrops (the hideout tower) read against the sky.
+    let map_fog = map_fog.or_else(|| skybox_faces.as_deref().map(sky_haze_fog));
 
     Ok(CpuScene {
         textures: decoded_textures,
@@ -1559,6 +1567,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         lightmap_sh_img_idx,
         skybox_faces,
         map_fog,
+        npr_mats: super::npr_material::load_npr_materials(path),
     })
 }
 

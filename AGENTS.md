@@ -70,6 +70,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/shaders.rs` | GLSL 330 core shaders (`MESH_VS`/`MESH_FS`, `SKYBOX_VS`/`FS`, `SHADOW_FS`, `PICK_FS`, `PARTICLE_*`, `POST_QUAD_FS`). |
 | `viewport3d/gltf_loader.rs` | Zero-copy `AccView` glTF/GLB reader, static map material batching, and bounded texture worker pool. |
 | `viewport3d/gpu_upload.rs` | OpenGL VAO/VBO/EBO uploaders, 2D mipmapped textures, 6-face seamless cubemaps, and shader compiler. |
+| `viewport3d/npr_material.rs` | Per-material Deadlock NPR values (`<model>.npr_materials.json`: transmissive, albedo contrast/saturation/brightness, rim mask, outline tint). |
 | `viewport3d/hideout_env.rs` | Source 2 map environments & `dl_hideout` Lobby framing, lightmaps, skybox cubemaps, fog, and VMAT material recipes. |
 | `viewport3d/facial_rig.rs` | 13-pin anatomical facial landmark calibration, `FacialPose`, Character-Space basis math, and `.sofanim` types. |
 | `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |

@@ -453,7 +453,7 @@ impl ViewportRenderer {
                                 gl.uniform_1_i32(Some(&loc), 0);
                             }
                             for prim in &env.primitives {
-                                if prim.alpha_mode == 2 || prim.is_glass {
+                                if prim.alpha_mode >= 2 || prim.is_glass {
                                     continue;
                                 }
                                 let m = if prim.is_baked_world {
@@ -474,7 +474,7 @@ impl ViewportRenderer {
                                 gl.uniform_1_i32(Some(&loc), 0);
                             }
                             for prim in &sc.primitives {
-                                if prim.alpha_mode == 2 || prim.is_glass || hidden_parts.contains(&prim.part_id) || (prim.default_hidden && !show_alt_bodygroups) {
+                                if prim.alpha_mode >= 2 || prim.is_glass || hidden_parts.contains(&prim.part_id) || (prim.default_hidden && !show_alt_bodygroups) {
                                     continue;
                                 }
                                 if prim.skin_idx.is_some() {
@@ -591,8 +591,16 @@ impl ViewportRenderer {
                             gl.depth_mask(false);
                         }
                         for prim in &env.primitives {
-                            if (prim.alpha_mode == 2 || prim.is_glass) != blend_pass {
+                            if (prim.alpha_mode >= 2 || prim.is_glass) != blend_pass {
                                 continue;
+                            }
+                            if blend_pass {
+                                // alpha_mode 3 = additive unlit card (glows, light shafts).
+                                if prim.alpha_mode == 3 {
+                                    gl.blend_func(glow::ONE, glow::ONE);
+                                } else {
+                                    gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                                }
                             }
                             let model = if prim.is_baked_world {
                                 env_mat
@@ -854,8 +862,16 @@ impl ViewportRenderer {
                             {
                                 continue;
                             }
-                            if (prim.alpha_mode == 2 || prim.is_glass) != blend_pass {
+                            if (prim.alpha_mode >= 2 || prim.is_glass) != blend_pass {
                                 continue;
+                            }
+                            if blend_pass {
+                                // alpha_mode 3 = additive unlit card (glows, light shafts).
+                                if prim.alpha_mode == 3 {
+                                    gl.blend_func(glow::ONE, glow::ONE);
+                                } else {
+                                    gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                                }
                             }
                             let is_skinned = prim.skin_idx.is_some();
                             if let Some(skin_idx) = prim.skin_idx {
@@ -1487,8 +1503,16 @@ impl ViewportRenderer {
                         if hidden_parts.contains(&prim.part_id) || (prim.default_hidden && !show_alt_bodygroups) {
                             continue;
                         }
-                        if (prim.alpha_mode == 2 || prim.is_glass) != blend_pass {
+                        if (prim.alpha_mode >= 2 || prim.is_glass) != blend_pass {
                             continue;
+                        }
+                        if blend_pass {
+                            // alpha_mode 3 = additive unlit card (glows, light shafts).
+                            if prim.alpha_mode == 3 {
+                                gl.blend_func(glow::ONE, glow::ONE);
+                            } else {
+                                gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
+                            }
                         }
                         let is_skinned = prim.skin_idx.is_some();
                         if let Some(skin_idx) = prim.skin_idx {
@@ -1832,8 +1856,27 @@ impl ViewportRenderer {
                 0.0
             };
             let fx_active = if use_post_fx || dl_bloom > 0.01 { 1 } else { 0 };
-            // Stylized ink contours: depth texture on unit 2.
+            // Stylized ink contours / Deadlock SSAO: depth texture on unit 2.
             let ink_on = stylized && self.fbo_depth.is_some();
+            let ssao_on = render_mode == RenderMode::Deadlock
+                && deadlock_style.ssao_enabled
+                && deadlock_style.ssao_strength > 0.001
+                && self.fbo_depth.is_some();
+            if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_ssao") {
+                if ssao_on {
+                    let proj_scale =
+                        self.fbo_size.1 as f32 / (2.0 * (fov_deg.clamp(15.0, 110.0).to_radians() * 0.5).tan());
+                    gl.uniform_4_f32(
+                        Some(&loc),
+                        1.0,
+                        deadlock_style.ssao_radius.clamp(0.05, 2.0),
+                        deadlock_style.ssao_strength.clamp(0.0, 2.0),
+                        proj_scale,
+                    );
+                } else {
+                    gl.uniform_4_f32(Some(&loc), 0.0, 0.5, 0.0, 1.0);
+                }
+            }
             if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_ink") {
                 if ink_on {
                     gl.uniform_4_f32(
@@ -1852,6 +1895,8 @@ impl ViewportRenderer {
                     let c = stylized_style.ink_color;
                     gl.uniform_3_f32(Some(&loc), c[0], c[1], c[2]);
                 }
+            }
+            if ink_on || ssao_on {
                 if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_near_far") {
                     gl.uniform_2_f32(Some(&loc), depth_near_far.0, depth_near_far.1);
                 }
@@ -1891,7 +1936,7 @@ impl ViewportRenderer {
             gl.bind_vertex_array(Some(self.quad_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.bind_vertex_array(None);
-            if ink_on {
+            if ink_on || ssao_on {
                 gl.active_texture(glow::TEXTURE2);
                 gl.bind_texture(glow::TEXTURE_2D, None);
             }

@@ -139,7 +139,7 @@ mod tests {
 
     #[test]
     fn selection_keeps_sun_caps_count_and_marks_one_shadow_light() {
-        let mut lights: Vec<SceneLight> = (0..50).map(|i| point(i as f32, 1.0, 6.0)).collect();
+        let mut lights: Vec<SceneLight> = (0..MAX_SCENE_LIGHTS + 10).map(|i| point(i as f32, 1.0, 6.0)).collect();
         lights.push(SceneLight::default_sun());
         let out = select_map_lights(lights, glam::Vec3::new(0.0, 1.0, 0.0));
         assert_eq!(out.len(), MAX_SCENE_LIGHTS);

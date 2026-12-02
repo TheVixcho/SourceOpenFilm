@@ -422,6 +422,13 @@ def extract_asset(
             sky_vmat=sky_vmat,
         )
 
+    elif cat != "animations":
+        emit_progress(0.97, "Reading NPR material parameters...")
+        try:
+            export_npr_materials(cli, deadlock_vpk, primary_glb, dest_dir, asset_name, raw_dir, internal_path)
+        except Exception as exc:  # optional sidecar: never fail the extraction for it
+            print(f"NPR material parameters skipped: {exc}", file=sys.stderr)
+
     emit_progress(1.0, "Done")
     print(f"GLB_OK:{primary_glb}", flush=True)
     print(f"LOG:{log_path}", flush=True)
@@ -435,6 +442,94 @@ def _parse_vec3(raw: str | None) -> list[float] | None:
     if not m:
         return None
     return [float(m.group(1)), float(m.group(2)), float(m.group(3))]
+
+
+# Matches MAX_SHADER_LIGHTS in studio/src/viewport3d/mod.rs.
+MAX_MAP_LIGHTS = 64
+# Lights at least this bright are kept even when far from the play area.
+HERO_LIGHT_LUMENS = 50000.0
+
+
+def _source_forward(angles: list[float] | None) -> list[float] | None:
+    """Source [pitch, yaw, roll] → unit forward vector in studio axes ([y, z, x])."""
+    if not angles:
+        return None
+    p_r = math.radians(angles[0])
+    y_r = math.radians(angles[1])
+    fx = math.cos(p_r) * math.cos(y_r)
+    fy = math.cos(p_r) * math.sin(y_r)
+    fz = -math.sin(p_r)
+    return [round(fy, 4), round(fz, 4), round(fx, 4)]
+
+
+def _f(kv: dict, key: str, default: float) -> float:
+    try:
+        return float((kv.get(key) or str(default)).strip('"'))
+    except ValueError:
+        return default
+
+
+def _map_light_entry(cls: str, kv: dict, pos: list[float]) -> dict | None:
+    """One Source 2 light entity → studio light (lumens-calibrated, with spot cone)."""
+    col_v = _parse_vec3(kv.get("color")) or [255.0, 235.0, 200.0]
+    col = [round(max(0.0, min(1.0, c / 255.0)), 3) for c in col_v]
+    if cls == "light_environment":
+        bright = _f(kv, "brightness", 1.0)
+        entry = {
+            "name": cls,
+            "kind": "sun",
+            "pos": pos,
+            "color": col,
+            "intensity": round(max(0.15, min(2.0, bright * 1.3)), 3),
+            "range": 48.0,
+        }
+        ang = _parse_vec3(kv.get("angles"))
+        fwd = _source_forward(ang)
+        if fwd:
+            dx, dy, dz = (-fwd[0], -fwd[1], -fwd[2])
+            if dy < 0.08:
+                dy = abs(dy) if abs(dy) > 0.08 else 0.35
+            nrm = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+            entry["dir"] = [round(dx / nrm, 4), round(dy / nrm, 4), round(dz / nrm, 4)]
+        return entry
+
+    lumens = _f(kv, "brightness_lumens", 0.0)
+    if lumens <= 0.0:
+        # Older entities: brightness is an exposure value (EV) around 100 lm.
+        lumens = 100.0 * (2.0 ** max(-8.0, min(8.0, _f(kv, "brightness", 0.0))))
+    lumens *= max(0.0, _f(kv, "brightnessscale", 1.0))
+    if lumens < 1.0:
+        return None
+    # Photometric → shader units: perceptual compression keeps candles (~40 lm)
+    # subtle and the green ritual light / moon shaft (2000–3800 lm) strong.
+    intensity = round(max(0.03, min(6.0, (lumens / 500.0) ** 0.75)), 3)
+    # Landmark lights (e.g. the green beacon on the backdrop tower, ~77M lm)
+    # reach hundreds of metres; ordinary lights stay within a room.
+    max_range = 600.0 if lumens >= HERO_LIGHT_LUMENS else 40.0
+    rng_m = round(max(1.0, min(max_range, _f(kv, "range", 256.0) * 0.0254)), 2)
+    entry = {
+        "name": cls,
+        "kind": "point",
+        "pos": pos,
+        "color": col,
+        "intensity": intensity,
+        "range": rng_m,
+        "lumens": round(lumens, 1),
+    }
+
+    fwd = _source_forward(_parse_vec3(kv.get("angles")))
+    outer = inner = None
+    if cls == "light_omni2":
+        o = _f(kv, "outer_angle", 180.0)
+        if o < 179.0:
+            outer, inner = o, min(_f(kv, "inner_angle", o * 0.5), o - 0.5)
+    elif cls == "light_barn":
+        outer, inner = 60.0, 35.0
+    elif cls == "light_rect":
+        outer, inner = 80.0, 50.0
+    if fwd and outer is not None:
+        entry["spot"] = {"dir": fwd, "inner_deg": round(inner, 2), "outer_deg": round(outer, 2)}
+    return entry
 
 
 def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) -> tuple[str | None, dict | None]:
@@ -477,7 +572,13 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
                 m_sky = re.search(r'resource_name:"([^"]+)"', kv.get("skyname", ""))
                 if m_sky:
                     sky_vmat = m_sky.group(1)
-            elif cls == "env_fog_controller" and fog_info is None:
+            elif (
+                cls == "env_fog_controller"
+                and fog_info is None
+                # Disabled controllers (e.g. both in dl_hideout) must not fog the map:
+                # applying them turned every distant mesh (the backdrop tower) black.
+                and kv.get("fogenable", "false").strip('"').lower() in ("true", "1")
+            ):
                 fc = _parse_vec3(kv.get("fogcolor")) or [0.0, 9.0, 24.0]
                 try:
                     fstart = float((kv.get("fogstart") or "1250").strip('"')) * 0.0254
@@ -500,40 +601,9 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
             if cls in ("light_omni2", "light_barn", "light_rect", "light_environment"):
                 if kv.get("enabled", "true").strip('"').lower() == "false":
                     continue
-                col_v = _parse_vec3(kv.get("color")) or [255.0, 235.0, 200.0]
-                col = [round(max(0.0, min(1.0, c / 255.0)), 3) for c in col_v]
-                try:
-                    bright = float((kv.get("brightness") or "0").strip('"'))
-                except ValueError:
-                    bright = 0.0
-                # Calibrated Source 2 EV-to-shader scale so overlapping indoor lights keep moody contrast.
-                intensity = round(max(0.18, min(1.35, (2.0 ** max(-5.0, min(1.5, bright))) * 0.65)), 3)
-                try:
-                    rng_in = float((kv.get("range") or "256").strip('"'))
-                except ValueError:
-                    rng_in = 256.0
-                rng_m = round(max(2.0, min(28.0, rng_in * 0.0254)), 2)
-                entry = {
-                    "name": cls,
-                    "kind": "sun" if cls == "light_environment" else "point",
-                    "pos": pos,
-                    "color": col,
-                    "intensity": intensity,
-                    "range": rng_m,
-                }
-                if cls == "light_environment":
-                    ang = _parse_vec3(kv.get("angles"))
-                    if ang:
-                        p_r = math.radians(ang[0])
-                        y_r = math.radians(ang[1])
-                        dx = -math.cos(p_r) * math.sin(y_r)
-                        dy = math.sin(p_r)
-                        dz = -math.cos(p_r) * math.cos(y_r)
-                        if dy < 0.08:
-                            dy = abs(dy) if abs(dy) > 0.08 else 0.35
-                        nrm = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
-                        entry["dir"] = [round(dx / nrm, 4), round(dy / nrm, 4), round(dz / nrm, 4)]
-                lights.append(entry)
+                entry = _map_light_entry(cls, kv, pos)
+                if entry:
+                    lights.append(entry)
             elif cls == "info_particle_system":
                 if kv.get("start_active", "true").strip('"').lower() == "false":
                     continue
@@ -556,9 +626,11 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
                 "intensity": 0.65,
                 "range": 48.0,
             })
-        if anchors and len(lights) > 38:
+        if anchors and len(lights) > MAX_MAP_LIGHTS:
             def _min_dist(l: dict) -> float:
                 if l["kind"] == "sun":
+                    return -2.0
+                if l.get("lumens", 0.0) >= HERO_LIGHT_LUMENS:
                     return -1.0
                 px, py, pz = l["pos"]
                 return min((px - ax) ** 2 + (py - ay) ** 2 + (pz - az) ** 2 for ax, ay, az in anchors)
@@ -569,7 +641,7 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
                 return min((px - ax) ** 2 + (py - ay) ** 2 + (pz - az) ** 2 for ax, ay, az in anchors)
             particles.sort(key=_min_pdist)
         if lights or particles or fog_info:
-            payload: dict = {"lights": lights[:38], "particles": particles[:48]}
+            payload: dict = {"lights": lights[:MAX_MAP_LIGHTS], "particles": particles[:48]}
             if fog_info:
                 payload["fog"] = fog_info
             out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -615,6 +687,40 @@ def _resize_png_cap(src: Path, dst: Path, max_dim: int) -> bool:
     except Exception:
         shutil.copy2(src, dst)
         return True
+
+
+def normalize_sky_faces(dest_dir: Path, target: float = 225.0) -> float:
+    """Re-expose the 6 `skybox_*.png` faces together.
+
+    Sky cubemaps are HDR; decoding them with ForceLDR leaves night / storm skies
+    almost black (dl_hideout averages rgb 7,7,12). Scale every face by one
+    common factor so the 99.5th-percentile brightness lands at `target`.
+    Returns the factor applied (1.0 = untouched).
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return 1.0
+    faces = [dest_dir / f"skybox_{f}.png" for f in ("ft", "bk", "lf", "rt", "up", "dn")]
+    faces = [f for f in faces if f.is_file()]
+    if not faces:
+        return 1.0
+    values: list[int] = []
+    for f in faces:
+        with Image.open(f) as im:
+            values.extend(im.convert("L").tobytes())
+    values.sort()
+    p995 = values[min(len(values) - 1, int(len(values) * 0.995))]
+    if p995 <= 0 or p995 >= target * 0.8:
+        return 1.0
+    scale = min(16.0, target / p995)
+    for f in faces:
+        with Image.open(f) as im:
+            rgba = im.convert("RGBA")
+        r, g, b, a = rgba.split()
+        lut = [min(255, int(round(v * scale))) for v in range(256)]
+        Image.merge("RGBA", (r.point(lut), g.point(lut), b.point(lut), a)).save(f, format="PNG")
+    return scale
 
 
 def export_map_extras(
@@ -678,6 +784,7 @@ def export_map_extras(
                     fhits = list(sky_tmp.rglob(f"*_{face}.png"))
                     if fhits:
                         _resize_png_cap(fhits[0], dest_dir / f"skybox_{face}.png", 1024)
+                normalize_sky_faces(dest_dir)
 
             # 3. Material recipes (F_GLASS, F_USE_NPR_LIGHTING, g_fVertexColorStrength1,
             #    TextureColorWorldOverlay, TextureColor2 / SelfIllumMask2 on layered shaders)
@@ -779,7 +886,15 @@ def export_map_extras(
                                 needed_vtex.add(l2_vtex)
                                 rec["layer2_tex"] = f"map_tex/{Path(l2_vtex).stem}.png"
 
-                        if is_glass or is_npr or vcs < 0.99 or "world_overlay_tex" in rec or "emissive_overlay_tex" in rec or "layer2_tex" in rec:
+                        # Additive unlit cards (light shafts, the green glow behind the backdrop tower).
+                        if kv.get("F_ADDITIVE_BLEND") == "1":
+                            rec["additive"] = True
+                            try:
+                                rec["unlit_scale"] = round(float(kv.get("g_flUnlitAdditiveScale1", "1.0") or "1.0"), 3)
+                            except ValueError:
+                                rec["unlit_scale"] = 1.0
+
+                        if is_glass or is_npr or vcs < 0.99 or "world_overlay_tex" in rec or "emissive_overlay_tex" in rec or "layer2_tex" in rec or rec.get("additive"):
                             recipes[mname] = rec
 
                     if needed_vtex:
@@ -801,6 +916,225 @@ def export_map_extras(
     finally:
         if extras_tmp.exists():
             shutil.rmtree(extras_tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Per-material NPR parameters (heroes / NPCs / interactive props)
+# ---------------------------------------------------------------------------
+
+def _parse_kv_vector(raw: str | None) -> list[float] | None:
+    """Parse a vmat vector value such as "[0.33 0.19 0.11 0.0]"."""
+    if not raw:
+        return None
+    raw = raw.strip()
+    if not raw.startswith("["):
+        return None
+    try:
+        return [float(x) for x in raw.strip("[]").split()]
+    except ValueError:
+        return None
+
+
+def _scalar_or_texture(raw: str | None, default: float) -> tuple[float | None, str | None]:
+    """Return (scalar, texture_ref). Default-mask textures collapse to scalars."""
+    if not raw:
+        return default, None
+    vec = _parse_kv_vector(raw)
+    if vec:
+        return vec[0], None
+    low = raw.lower()
+    if "default_black" in low:
+        return 0.0, None
+    if "/default/default_" in low or low.startswith("materials/default/"):
+        return 1.0, None
+    return None, raw
+
+
+def parse_npr_vmat(kv: dict[str, str]) -> dict | None:
+    """Pull the Deadlock `pbr.vfx` NPR inputs out of a decompiled .vmat.
+
+    Texture inputs that are not engine defaults are returned under `_tex_*` keys
+    so the caller can decode them and replace them with an average value.
+    """
+    if kv.get("F_USE_NPR_LIGHTING") != "1":
+        return None
+    rec: dict = {}
+    # Transmissive colour: vector, default black mask, or a real texture.
+    t_raw = kv.get("TextureNprTramsissiveColor1", "")
+    t_vec = _parse_kv_vector(t_raw)
+    if t_vec and len(t_vec) >= 3:
+        rec["transmissive"] = [round(c, 4) for c in t_vec[:3]]
+    elif not t_raw or "default_black" in t_raw.lower():
+        rec["transmissive"] = [0.0, 0.0, 0.0]
+    elif "/default/" in t_raw.lower():
+        rec["transmissive"] = [1.0, 1.0, 1.0]
+    else:
+        rec["_tex_transmissive"] = t_raw
+    csb = _parse_kv_vector(kv.get("g_vAlbedoContrastSaturationBrightness1")) or [1.0, 1.0, 1.0]
+    rec["albedo_csb"] = [round(c, 4) for c in (csb + [1.0, 1.0, 1.0])[:3]]
+    rim, rim_tex = _scalar_or_texture(kv.get("TextureRimLightMask1"), 1.0)
+    if rim is not None:
+        rec["rim_mask"] = round(rim, 4)
+    else:
+        rec["_tex_rim_mask"] = rim_tex
+    if kv.get("F_SOLID_COLOR_OUTLINE") == "1":
+        tint = _parse_kv_vector(kv.get("g_vSolidOutlineTint")) or [0.1, 0.1, 0.1]
+        rec["outline_tint"] = [round(c, 4) for c in tint[:3]]
+        om, om_tex = _scalar_or_texture(kv.get("TextureNprOutlineMask1"), 1.0)
+        rec["outline_mask"] = round(om, 4) if om is not None else 1.0
+    return rec
+
+
+def _png_average(png: Path) -> list[float] | None:
+    try:
+        from PIL import Image
+        with Image.open(png) as im:
+            px = im.convert("RGB").resize((1, 1), getattr(Image, "Resampling", Image).BOX).getpixel((0, 0))
+        return [round(c / 255.0, 4) for c in px]
+    except Exception:
+        return None
+
+
+def export_npr_materials(
+    cli: Path,
+    deadlock_vpk: Path,
+    gltf_path: Path,
+    dest_dir: Path,
+    asset_name: str,
+    work_dir: Path,
+    model_internal_path: str = "",
+) -> Path | None:
+    """Write `<asset>.npr_materials.json` with per-material NPR parameters.
+
+    Matches every glTF material name to the `.vmat_c` of the same stem (preferring
+    the model's own folder), decompiles them read-only and keeps the values the
+    studio's Deadlock shader consumes.
+    """
+    mat_names = _read_gltf_material_names(gltf_path)
+    if not mat_names:
+        return None
+    lst = subprocess.run(
+        [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vmat_c"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+    )
+    model_dir = str(Path(model_internal_path).parent).lower() if model_internal_path else ""
+    hero_key = asset_name.lower()
+    by_stem: dict[str, list[str]] = {}
+    for line in lst.stdout.splitlines():
+        vp = line.split(" CRC:", 1)[0].strip()
+        if vp.endswith(".vmat_c"):
+            by_stem.setdefault(Path(vp).name[:-7].lower(), []).append(vp)
+
+    def _pick(paths: list[str]) -> str:
+        def score(vp: str) -> tuple:
+            low = vp.lower()
+            return (
+                bool(model_dir) and low.startswith(model_dir),
+                f"/{hero_key}/" in low,
+                low.startswith("models/heroes"),
+                "_wip" not in low,
+            )
+        return max(paths, key=score)
+
+    wanted = {n: _pick(by_stem[n.lower()]) for n in mat_names if n.lower() in by_stem}
+    if not wanted:
+        return None
+    vmat_dir = work_dir / "npr_vmats"
+    if vmat_dir.exists():
+        shutil.rmtree(vmat_dir, ignore_errors=True)
+    vlist = sorted(set(wanted.values()))
+    for i in range(0, len(vlist), 40):
+        subprocess.run(
+            [str(cli), "-i", str(deadlock_vpk), "-f", ",".join(vlist[i : i + 40]), "-d", "-o", str(vmat_dir)],
+            capture_output=True, text=True, errors="replace", check=False,
+        )
+
+    records: dict[str, dict] = {}
+    tex_refs: set[str] = set()
+    for mname, vp in wanted.items():
+        vf = vmat_dir / (vp[:-2])  # "<path>.vmat"
+        if not vf.is_file():
+            continue
+        kv: dict[str, str] = {}
+        for m_kv in re.finditer(r'^\s*"([^"]+)"\s+"([^"]*)"', vf.read_text(encoding="utf-8", errors="replace"), flags=re.M):
+            kv[m_kv.group(1)] = m_kv.group(2)
+        rec = parse_npr_vmat(kv)
+        if rec is None:
+            continue
+        rec["vmat"] = vp
+        for k in ("_tex_transmissive", "_tex_rim_mask"):
+            if k in rec:
+                tex_refs.add(rec[k])
+        records[mname] = rec
+
+    # Non-default mask textures: decode and reduce to their average value.
+    if tex_refs:
+        lst_t = subprocess.run(
+            [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vtex_c"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
+        )
+        vtex = {}
+        for line in lst_t.stdout.splitlines():
+            vp = line.split(" CRC:", 1)[0].strip()
+            if vp.endswith(".vtex_c"):
+                vtex[vp[:-7].lower()] = vp
+
+        def _resolve(ref: str) -> str | None:
+            low = ref.replace("\\", "/").lower()
+            low = re.sub(r"_(?:nprtramsissivecolor1|rimlightmask1)\.[a-z0-9]+$", "", low)
+            return vtex.get(low) or vtex.get(low.rsplit(".", 1)[0])
+
+        tex_dir = work_dir / "npr_tex"
+        avg_by_ref: dict[str, list[float]] = {}
+        for ref in tex_refs:
+            vt = _resolve(ref)
+            if not vt:
+                continue
+            subprocess.run(
+                [str(cli), "-i", str(deadlock_vpk), "-f", vt, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(tex_dir)],
+                capture_output=True, text=True, errors="replace", check=False,
+            )
+            pngs = list(tex_dir.rglob(f"{Path(vt).name[:-7]}*.png"))
+            avg = _png_average(pngs[0]) if pngs else None
+            if avg:
+                avg_by_ref[ref] = avg
+        for rec in records.values():
+            ref = rec.pop("_tex_transmissive", None)
+            if ref is not None:
+                rec["transmissive"] = avg_by_ref.get(ref, [0.0, 0.0, 0.0])
+            ref = rec.pop("_tex_rim_mask", None)
+            if ref is not None:
+                avg = avg_by_ref.get(ref)
+                rec["rim_mask"] = round(sum(avg) / 3.0, 4) if avg else 1.0
+
+    if not records:
+        return None
+    out = dest_dir / f"{asset_name}.npr_materials.json"
+    out.write_text(json.dumps(records, indent=2, sort_keys=True), encoding="utf-8")
+    return out
+
+
+def refresh_npr_materials(cfg: dict, glb_path_str: str) -> int:
+    """Regenerate `<asset>.npr_materials.json` for an already-extracted model."""
+    project_root = Path(cfg["project_root"])
+    cli = Path(cfg["source2viewer_cli"])
+    deadlock_vpk = Path(cfg["deadlock_vpk"])
+    glb_path = Path(glb_path_str).expanduser().resolve()
+    if not glb_path.is_file():
+        print(f"Model GLB not found: {glb_path}", file=sys.stderr)
+        return 1
+    ensure_safe_output(glb_path.parent, project_root)
+    work = ensure_safe_output(project_root / "assets" / "_raw" / f"_npr_{glb_path.stem}", project_root)
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        out = export_npr_materials(cli, deadlock_vpk, glb_path, glb_path.parent, glb_path.stem, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if out is None:
+        print(f"No NPR materials found for {glb_path.name}", flush=True)
+        return 0
+    print(f"NPR_OK:{out}", flush=True)
+    return 0
 
 
 def refresh_map_extras(cfg: dict, glb_path_str: str) -> int:
@@ -904,6 +1238,9 @@ def main() -> int:
     p_ref = sub.add_parser("refresh-map", help="Refresh lightmaps, skybox, and VMAT layers for an extracted map GLB")
     p_ref.add_argument("glb", help="Path to existing extracted map .glb/.gltf")
 
+    p_npr = sub.add_parser("refresh-npr", help="Regenerate per-material NPR parameters for an extracted model GLB")
+    p_npr.add_argument("glb", help="Path to existing extracted model .glb")
+
     args = parser.parse_args()
     cfg = load_config()
 
@@ -913,6 +1250,8 @@ def main() -> int:
         return preview_model(cfg, internal_path=args.path)
     if args.cmd == "refresh-map":
         return refresh_map_extras(cfg, glb_path_str=args.glb)
+    if args.cmd == "refresh-npr":
+        return refresh_npr_materials(cfg, glb_path_str=args.glb)
     return extract_asset(
         cfg,
         internal_path=args.path,
