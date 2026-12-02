@@ -90,10 +90,10 @@ pub fn draw_animator_timeline(
             ));
 
             ui.separator();
-            if ui.small_button("< Key").on_hover_text(i18n.t("an_prev_key")).clicked() {
+            if ui.button("< Key").on_hover_text(i18n.t("an_prev_key")).clicked() {
                 st.jump_prev_key();
             }
-            if ui.small_button("Key >").on_hover_text(i18n.t("an_next_key")).clicked() {
+            if ui.button("Key >").on_hover_text(i18n.t("an_next_key")).clicked() {
                 st.jump_next_key();
             }
             let ak_lbl = i18n.t("an_autokey");
@@ -426,7 +426,7 @@ pub fn draw_animator_timeline(
                         Pos2::new(x + 2.0, rect.top() + 3.0),
                         egui::Align2::LEFT_TOP,
                         format!("{tick}"),
-                        egui::FontId::monospace(10.0),
+                        crate::theme::font_mono_compact(),
                         theme::TEXT_MUTED(),
                     );
                     tick = if tick == 1 { step } else { tick + step };
@@ -450,7 +450,7 @@ pub fn draw_animator_timeline(
                     Pos2::new(rect.left() + 8.0, row0.center().y),
                     egui::Align2::LEFT_CENTER,
                     i18n.t("an_all_bones_row"),
-                    egui::FontId::proportional(11.0),
+                    crate::theme::font_compact(),
                     theme::ACCENT_AMBER(),
                 );
                 for f in st.all_keyed_frames() {
@@ -473,7 +473,7 @@ pub fn draw_animator_timeline(
                     Pos2::new(rect.left() + 8.0, row1.center().y),
                     egui::Align2::LEFT_CENTER,
                     i18n.t("an_facial_track_row"),
-                    egui::FontId::proportional(11.0),
+                    crate::theme::font_compact(),
                     Color32::from_rgb(100, 210, 255),
                 );
                 for &kf in st.facial_keyframes.keys() {
@@ -495,7 +495,7 @@ pub fn draw_animator_timeline(
                         Pos2::new(track_rect.left() + 10.0, y2 + row_h * 0.5),
                         egui::Align2::LEFT_CENTER,
                         i18n.t("an_dopesheet_empty"),
-                        egui::FontId::proportional(11.5),
+                        crate::theme::font_compact(),
                         theme::TEXT_MUTED(),
                     );
                 } else {
@@ -525,7 +525,7 @@ pub fn draw_animator_timeline(
                             Pos2::new(rect.left() + 8.0, rrect.center().y),
                             egui::Align2::LEFT_CENTER,
                             bname,
-                            egui::FontId::monospace(10.5),
+                            crate::theme::font_mono_compact(),
                             label_col,
                         );
                         if let Some(tr) = st.bone_keyframes.get(bname) {

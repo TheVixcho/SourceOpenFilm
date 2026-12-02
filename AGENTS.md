@@ -55,7 +55,9 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | Module | Responsibility |
 | :--- | :--- |
 | `main.rs` | Entrypoint, `PathsConfig`, `StudioApp` struct initialization, and top-level config/filter unit tests. |
-| `app/workspace_shell.rs` | `eframe::App` frame loop, top navigation bar, background job polling, and page dispatch. |
+| `app/workspace_shell.rs` | `eframe::App` frame loop, background job polling, and page dispatch. |
+| `app/menu_bar.rs` | Classic menu bar (File/Edit/Load/View/Render/Settings/Help), global shortcuts, bottom DaVinci-style page switcher, status bar, Help windows. |
+| `app/editor_page.rs` | Editor layout (tool rail, tool panel, viewport, resizable timeline) and `handle_editor_action`. |
 | `app/viewer_ui.rs` | Viewer workspace: Asset Library, VPK Explorer + live 3D/VFX preview, Sources, and Clone Gate. |
 | `app/viewport_panels.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint). |
 | `app/vpk_pipeline.rs` | Async VPK indexing, read-only `vpk_mirror/` cloning, asset extraction, and Blender baking/Cycles RT. |
@@ -77,7 +79,8 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/shadows.rs` | Channel shadow casters (sun map) and the key point-light perspective shadow map. |
 | `app/map_setup.rs` | Auto map setup on map load: entity layer (`default_ents.glb`, all animations), map lights → Lights, shadow light pick. |
 | `viewport3d/paint_gpu.rs` | GPU offscreen UV+PrimID pick pass, 3D texture brush rasterization, dirty-rect uploads, and undo stack. |
-| `editor/{mod,effects,transform_keys,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, left inspector (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
+| `editor/{mod,effects,transform_keys,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, tool panel content (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
+| `editor/{tool_rail,timeline_toolbar,timeline_header,timeline_view}.rs` | Icon tool rail; timeline transport/zoom toolbar + shortcuts; track headers (fold, eye, resize); pure time-view / track-layout math (unit-tested). |
 | `animator/{mod,panels_ui,dopesheet_ui}.rs` | Pose & Facial Animator state, Facial/Pose/Library panels, and Dope-Sheet keyframe timeline. |
 | `composition.rs` | 2D/3D texture painting studio and per-hero custom texture library. |
 | `backgrounds/{mod,glb_merge}.rs` | Background Builder state, `.sofbg.json` save/load, and the multi-GLB → single-GLB merger (props saved in map-local space). |
@@ -85,6 +88,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `color/{mod,ui}.rs` | Color page grade model (serial corrector nodes, wheels, curves, HSL qualifier, `.cube` LUTs, spatial FX), CPU 33³ LUT bake, and widgets. |
 | `app/color_page.rs` | Color page (after Editor): read-only timeline viewer with before/after wipe, node graph, palettes. Grade applies only on Color + Export. |
 | `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |
+| `render_mode_ui.rs` | Blender-style viewport shading dropdown (`RenderMode`) with painter-drawn sphere icons, plus the Stylized ink settings bar. |
 
 ---
 

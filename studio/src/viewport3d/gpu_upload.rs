@@ -129,7 +129,8 @@ pub(super) unsafe fn upload_primitive(
             gl.vertex_attrib_pointer_f32(3, 4, glow::FLOAT, false, stride, 32);
             gl.enable_vertex_attrib_array(4);
             gl.vertex_attrib_pointer_f32(4, 4, glow::FLOAT, false, stride, 48);
-            gl.vertex_attrib_4_f32(5, 1.0, 1.0, 1.0, 1.0);
+            gl.enable_vertex_attrib_array(5);
+            gl.vertex_attrib_pointer_f32(5, 4, glow::FLOAT, false, stride, 64);
             gl.vertex_attrib_2_f32(6, -1.0, -1.0);
         }
         CpuVerts::Static(verts) => {

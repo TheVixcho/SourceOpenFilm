@@ -20,6 +20,14 @@ pub struct ParticleEmitter {
     pub additive: bool,
     pub start_frame: i32,
     pub end_frame: i32,
+    /// Overall size multiplier: scales the particle sprites *and* the volume
+    /// they travel through (speed/gravity), around `pos`.
+    #[serde(default = "default_fx_size")]
+    pub size: f32,
+}
+
+fn default_fx_size() -> f32 {
+    1.0
 }
 
 impl ParticleEmitter {
@@ -41,6 +49,7 @@ impl ParticleEmitter {
                 additive: true,
                 start_frame,
                 end_frame,
+                size: 1.0,
             },
             "smoke" => Self {
                 name: "Smoke Plume".to_string(),
@@ -58,6 +67,7 @@ impl ParticleEmitter {
                 additive: false,
                 start_frame,
                 end_frame,
+                size: 1.0,
             },
             "embers" => Self {
                 name: "Fire Embers".to_string(),
@@ -75,6 +85,7 @@ impl ParticleEmitter {
                 additive: true,
                 start_frame,
                 end_frame,
+                size: 1.0,
             },
             _ => Self {
                 name: "Mystic Aura".to_string(),
@@ -92,6 +103,7 @@ impl ParticleEmitter {
                 additive: true,
                 start_frame,
                 end_frame,
+                size: 1.0,
             },
         }
     }
@@ -180,6 +192,7 @@ impl LocalParticleLayer {
             additive: self.additive,
             start_frame: 1,
             end_frame,
+            size: 1.0,
         }
     }
 }
@@ -291,6 +304,7 @@ impl LocalParticleAsset {
             additive: self.additive,
             start_frame: 1,
             end_frame,
+            size: 1.0,
         }]
     }
 }
@@ -409,6 +423,7 @@ pub(super) fn hash_u32(mut x: u32) -> f32 {
 pub(super) fn simulate_emitter_particles(em: &ParticleEmitter, t_sec: f32, seed_base: u32) -> Vec<ParticleVertex> {
     let count = em.count.clamp(1, 256);
     let life = em.lifetime.max(0.15);
+    let k = em.size.clamp(0.02, 20.0);
     let mut out = Vec::with_capacity(count as usize);
 
     for i in 0..count {
@@ -423,17 +438,17 @@ pub(super) fn simulate_emitter_particles(em: &ParticleEmitter, t_sec: f32, seed_
 
         let theta = r1 * std::f32::consts::TAU;
         let phi = (r2 * 2.0 - 1.0) * em.spread.clamp(0.05, 1.5);
-        let spd = em.speed * (0.55 + 0.7 * r3);
+        let spd = em.speed * k * (0.55 + 0.7 * r3);
         let vx = spd * phi.sin() * theta.cos();
         let vy = spd * phi.cos().abs();
         let vz = spd * phi.sin() * theta.sin();
 
         let px = em.pos[0] + vx * age;
-        let py = em.pos[1] + vy * age + 0.5 * em.gravity * age * age;
+        let py = em.pos[1] + vy * age + 0.5 * em.gravity * k * age * age;
         let pz = em.pos[2] + vz * age;
 
         let alpha = (1.0 - norm_age) * (norm_age * 5.0).min(1.0);
-        let size = em.scale * (0.65 + 0.7 * (1.0 - norm_age));
+        let size = em.scale * k * (0.65 + 0.7 * (1.0 - norm_age));
 
         out.push(ParticleVertex {
             pos: [px, py, pz],
@@ -442,4 +457,39 @@ pub(super) fn simulate_emitter_particles(em: &ParticleEmitter, t_sec: f32, seed_
         });
     }
     out
+}
+
+#[cfg(test)]
+mod fx_size_tests {
+    use super::*;
+
+    #[test]
+    fn size_scales_sprites_and_travel_around_emitter() {
+        let base = ParticleEmitter::preset("sparks", 1, 10);
+        let mut big = base.clone();
+        big.size = 2.0;
+        let a = simulate_emitter_particles(&base, 0.7, 3);
+        let b = simulate_emitter_particles(&big, 0.7, 3);
+        for (pa, pb) in a.iter().zip(&b) {
+            assert!((pb.size - pa.size * 2.0).abs() < 1e-4);
+            for c in 0..3 {
+                let da = pa.pos[c] - base.pos[c];
+                let db = pb.pos[c] - base.pos[c];
+                assert!((db - da * 2.0).abs() < 1e-3);
+            }
+        }
+    }
+
+    #[test]
+    fn scene_fx_override_hides_and_scales() {
+        let mut em = ParticleEmitter::preset("smoke", 1, 10);
+        let n = em.count;
+        let ov = SceneFxOverride { hidden: false, removed: false, size: 3.0, density: 0.5 };
+        ov.apply(&mut em);
+        assert!(em.enabled);
+        assert!((em.size - 3.0).abs() < 1e-6);
+        assert_eq!(em.count, ((n as f32) * 0.5).round() as u32);
+        SceneFxOverride { removed: true, ..Default::default() }.apply(&mut em);
+        assert!(!em.enabled);
+    }
 }

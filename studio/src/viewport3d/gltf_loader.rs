@@ -660,6 +660,10 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                         let uv_arr = uv_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]);
                         let j_arr = j_view.as_ref().map(|v| v.read_joints4(oi)).unwrap_or([0.0; 4]);
                         let w_arr = w_view.as_ref().map(|v| v.read_weights4(oi)).unwrap_or([1.0, 0.0, 0.0, 0.0]);
+                        let col_arr = normalize_vertex_color0(
+                            col_view.as_ref().map(|v| v.read_color4(oi, col_comps)).unwrap_or([1.0, 1.0, 1.0, 1.0]),
+                            is_blend_or_layer,
+                        );
                         let ni = verts.len() as u32;
                         verts.push(Vertex {
                             pos: p_arr,
@@ -667,6 +671,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                             uv: uv_arr,
                             joints: j_arr,
                             weights: w_arr,
+                            color: col_arr,
                         });
                         remap.insert(old_i, ni);
                         ni

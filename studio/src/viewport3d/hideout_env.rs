@@ -261,6 +261,7 @@ pub(super) fn make_map_emitter(
         additive,
         start_frame: 1,
         end_frame: 100_000,
+        size: 1.0,
     }
 }
 

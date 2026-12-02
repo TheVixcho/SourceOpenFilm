@@ -57,6 +57,143 @@ pub enum RenderMode {
     Clay,
     RaytracedLook,
     Deadlock,
+    /// Hand-drawn look: flat cel bands on a paper wash + screen-space ink contours
+    /// (silhouettes and creases from depth, optional detail lines from color).
+    Stylized,
+}
+
+impl RenderMode {
+    /// Every mode, in the order the viewport shading menu lists them.
+    pub const ALL: &'static [RenderMode] = &[
+        RenderMode::Deadlock,
+        RenderMode::Stylized,
+        RenderMode::RaytracedLook,
+        RenderMode::Shaded,
+        RenderMode::Clay,
+        RenderMode::Unlit,
+    ];
+
+    /// i18n key of the mode's display name.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            RenderMode::Unlit => "vp_mode_unlit",
+            RenderMode::Shaded => "vp_mode_shaded",
+            RenderMode::Clay => "vp_mode_clay",
+            RenderMode::RaytracedLook => "vp_mode_rt",
+            RenderMode::Deadlock => "vp_mode_deadlock",
+            RenderMode::Stylized => "vp_mode_stylized",
+        }
+    }
+
+    /// i18n key of the one-line description shown in the shading menu.
+    pub fn desc_key(self) -> &'static str {
+        match self {
+            RenderMode::Unlit => "vp_mode_unlit_desc",
+            RenderMode::Shaded => "vp_mode_shaded_desc",
+            RenderMode::Clay => "vp_mode_clay_desc",
+            RenderMode::RaytracedLook => "vp_mode_rt_desc",
+            RenderMode::Deadlock => "vp_mode_deadlock_desc",
+            RenderMode::Stylized => "vp_mode_stylized_desc",
+        }
+    }
+}
+
+/// User edits applied on top of a VFX emitter that ships inside a map or a
+/// character GLB (`map_particles`). Keyed by [`SceneFxEntry::key`].
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct SceneFxOverride {
+    /// Temporarily hidden (eye toggle).
+    pub hidden: bool,
+    /// Deleted from the scene; listed under "Removed" so it can be restored.
+    pub removed: bool,
+    /// Overall size multiplier (sprites + travel volume).
+    pub size: f32,
+    /// Particle count multiplier.
+    pub density: f32,
+}
+
+impl Default for SceneFxOverride {
+    fn default() -> Self {
+        Self { hidden: false, removed: false, size: 1.0, density: 1.0 }
+    }
+}
+
+impl SceneFxOverride {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub(crate) fn apply(&self, em: &mut ParticleEmitter) {
+        em.size *= self.size.clamp(0.05, 20.0);
+        em.count = ((em.count as f32) * self.density.clamp(0.0, 8.0)).round().max(1.0) as u32;
+        if self.hidden || self.removed {
+            em.enabled = false;
+        }
+    }
+}
+
+/// Where a scene VFX comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SceneFxSource {
+    /// The 3D map / environment background.
+    Map,
+    /// A model channel (character, prop) in the Editor; carries the channel id.
+    Channel(u64),
+    /// The single previewed model outside the Editor.
+    Model,
+}
+
+/// One VFX emitter embedded in a loaded map or model, published by the renderer
+/// every frame so the UI can list and edit it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneFxEntry {
+    /// Stable key for [`ViewportSettings::scene_fx_overrides`].
+    pub key: String,
+    pub source: SceneFxSource,
+    pub name: String,
+    pub color: [f32; 3],
+}
+
+impl SceneFxEntry {
+    pub fn make_key(source: &SceneFxSource, idx: usize, name: &str) -> String {
+        match source {
+            SceneFxSource::Map => format!("map::{idx}::{name}"),
+            SceneFxSource::Channel(id) => format!("ch{id}::{idx}::{name}"),
+            SceneFxSource::Model => format!("model::{idx}::{name}"),
+        }
+    }
+}
+
+/// Settings for `RenderMode::Stylized` (ink-drawing look).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct StylizedStyle {
+    /// Contour line width in pixels (0.5..4.0).
+    pub line_width: f32,
+    /// Contour opacity (0.0..1.0).
+    pub line_strength: f32,
+    /// Interior detail lines traced from color/texture edges (0.0..1.0).
+    pub detail_lines: f32,
+    /// Ink color (RGB 0..1).
+    pub ink_color: [f32; 3],
+    /// Number of flat cel shading bands (2..5).
+    pub cel_bands: f32,
+    /// How much the shading is washed toward paper white (0.0..1.0).
+    pub paper_wash: f32,
+}
+
+impl Default for StylizedStyle {
+    fn default() -> Self {
+        Self {
+            line_width: 1.4,
+            line_strength: 0.92,
+            detail_lines: 0.35,
+            ink_color: [0.07, 0.06, 0.09],
+            cel_bands: 3.0,
+            paper_wash: 0.25,
+        }
+    }
 }
 
 /// Global stylized rendering controls for the authentic Valve / Deadlock NPR look
@@ -302,6 +439,9 @@ struct Vertex {
     uv: [f32; 2],
     joints: [f32; 4],
     weights: [f32; 4],
+    /// glTF `COLOR_0` (white when absent). Hero materials with `F_VERTEX_COLOR`
+    /// (e.g. hair) keep their real color here over a white `g_tColor` texture.
+    color: [f32; 4],
 }
 
 /// Compact 56-byte vertex layout for static/unskinned meshes with `COLOR_0` and baked lightmap `TEXCOORD_2/1`.
@@ -641,6 +781,14 @@ pub struct ViewportSettings {
     pub face_cal_offset: FaceCalOffset,
     /// Stylized Valve / Deadlock visual shader settings (`RenderMode::Deadlock`).
     pub deadlock_style: DeadlockStyle,
+    /// Ink-drawing look settings (`RenderMode::Stylized`).
+    pub stylized_style: StylizedStyle,
+    /// Per-emitter edits for VFX embedded in maps / characters (by `SceneFxEntry::key`).
+    pub scene_fx_overrides: BTreeMap<String, SceneFxOverride>,
+    /// Written by the renderer: every embedded VFX currently loaded.
+    pub scene_fx_catalog: Vec<SceneFxEntry>,
+    /// VFX highlighted in the viewport: `user::<idx>` or a `SceneFxEntry::key`.
+    pub vfx_highlight: Option<String>,
     /// When true (Editor + Editor Export), renders the persistent multi-channel GPU
     /// pool (`editor_channels`) keyed by stable channel ID instead of single `scene`.
     /// Switching active channels NEVER reloads GPU buffers or resets the camera.
@@ -788,6 +936,10 @@ impl Default for ViewportSettings {
             show_alt_bodygroups: false,
             face_cal_offset: FaceCalOffset::default(),
             deadlock_style: DeadlockStyle::default(),
+            stylized_style: StylizedStyle::default(),
+            scene_fx_overrides: BTreeMap::new(),
+            scene_fx_catalog: Vec::new(),
+            vfx_highlight: None,
             use_editor_channels: false,
             active_channel_id: None,
             editor_channels: Vec::new(),
@@ -838,7 +990,8 @@ pub struct ViewportRenderer {
     paint_session: Option<PaintSession>,
     fbo: Option<glow::NativeFramebuffer>,
     fbo_color: Option<glow::NativeTexture>,
-    fbo_depth: Option<glow::NativeRenderbuffer>,
+    /// Depth texture (sampled by the post pass for Stylized ink contours).
+    fbo_depth: Option<glow::NativeTexture>,
     fbo_size: (i32, i32),
     /// Offscreen RGBA32F FBO storing `(u, v, prim_id + 1, 1.0)` for GPU 3D paint picking.
     pick_fbo: Option<glow::NativeFramebuffer>,
@@ -1438,6 +1591,13 @@ mod face_calibration_tests {
             assert!((cpu.face_cal.eye_y() - 0.058).abs() < 0.015, "haze eye_y={}", cpu.face_cal.eye_y());
             assert!((cpu.face_cal.mouth_pos.y - (-0.030)).abs() < 0.015, "haze mouth_y={}", cpu.face_cal.mouth_pos.y);
         }
+    }
+
+    #[test]
+    fn skinned_vertex_layout_matches_gl_attribute_offsets() {
+        // gpu_upload binds COLOR_0 (location 5) at byte 64 with an 80-byte stride.
+        assert_eq!(std::mem::size_of::<Vertex>(), 80);
+        assert_eq!(std::mem::offset_of!(Vertex, color), 64);
     }
 
     #[test]

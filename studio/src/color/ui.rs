@@ -253,7 +253,7 @@ pub fn node_graph(ui: &mut egui::Ui, st: &mut ColorState, i18n: &I18n) {
         let cy = rect.center().y;
         let src_r = Rect::from_center_size(Pos2::new(rect.left() + io_w * 0.5 + 6.0, cy), Vec2::new(io_w - 8.0, 22.0));
         painter.rect_filled(src_r, 11.0, Color32::from_gray(48));
-        painter.text(src_r.center(), egui::Align2::CENTER_CENTER, i18n.t("col_src"), egui::FontId::proportional(11.0), theme::TEXT_MUTED());
+        painter.text(src_r.center(), egui::Align2::CENTER_CENTER, i18n.t("col_src"), crate::theme::font_compact(), theme::TEXT_MUTED());
         let mut prev_out = src_r.right_center();
         let mut node_rects = Vec::with_capacity(n);
         for i in 0..n {
@@ -266,7 +266,7 @@ pub fn node_graph(ui: &mut egui::Ui, st: &mut ColorState, i18n: &I18n) {
         let out_r = Rect::from_center_size(Pos2::new(prev_out.x + gap + io_w * 0.5 - 6.0, cy), Vec2::new(io_w - 8.0, 22.0));
         painter.line_segment([prev_out, out_r.left_center()], Stroke::new(2.0_f32, Color32::from_rgb(120, 170, 90)));
         painter.rect_filled(out_r, 11.0, Color32::from_gray(48));
-        painter.text(out_r.center(), egui::Align2::CENTER_CENTER, i18n.t("col_out"), egui::FontId::proportional(11.0), theme::TEXT_MUTED());
+        painter.text(out_r.center(), egui::Align2::CENTER_CENTER, i18n.t("col_out"), crate::theme::font_compact(), theme::TEXT_MUTED());
 
         let mut action: Option<(&'static str, usize)> = None;
         for (i, r) in node_rects.iter().enumerate() {
@@ -293,7 +293,7 @@ pub fn node_graph(ui: &mut egui::Ui, st: &mut ColorState, i18n: &I18n) {
                 r.left_top() + Vec2::new(7.0, 6.0),
                 egui::Align2::LEFT_TOP,
                 node.display_label(i),
-                egui::FontId::proportional(12.0),
+                crate::theme::font_body(),
                 if node.enabled { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() },
             );
             // Tiny swatch showing what the node does to mid-gray and a skin tone.
@@ -317,7 +317,7 @@ pub fn node_graph(ui: &mut egui::Ui, st: &mut ColorState, i18n: &I18n) {
                     r.right_bottom() + Vec2::new(-6.0, -6.0),
                     egui::Align2::RIGHT_BOTTOM,
                     badges,
-                    egui::FontId::monospace(10.0),
+                    crate::theme::font_mono_compact(),
                     theme::ACCENT_BLUE(),
                 );
             }
@@ -641,7 +641,7 @@ pub fn video_fx_panel(ui: &mut egui::Ui, vp: &mut crate::viewport3d::ViewportSet
     use crate::viewport3d::VideoPostFx;
     ui.horizontal(|ui| {
         ui.checkbox(&mut vp.use_post_fx, i18n.t("fx_enable"));
-        if ui.small_button(i18n.t("fx_reset")).clicked() {
+        if ui.button(i18n.t("fx_reset")).clicked() {
             vp.post_fx = VideoPostFx::default();
             vp.use_post_fx = false;
         }

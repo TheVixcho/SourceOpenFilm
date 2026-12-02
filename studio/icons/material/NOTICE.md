@@ -9,3 +9,11 @@ from official **Google Material Symbols (Rounded)** vector icons:
 
 These icons are free and open-source and may be used, modified, and redistributed
 under the terms of the Apache License 2.0.
+
+## How the PNGs are produced
+
+Each `<name>.png` is `symbols/web/<name>/materialsymbolsrounded/<name>_48px.svg`
+from google/material-design-icons (Rounded, opsz 48, wght 400, fill 0),
+rasterized with `rsvg-convert -w 48 -h 48` and recoloured to a white alpha mask.
+Add an icon by generating its PNG this way and adding one `Variant => "name"`
+line to the `material_icons!` table in `studio/src/icons.rs`.

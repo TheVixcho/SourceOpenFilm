@@ -11,12 +11,15 @@ mod composition;
 mod editor;
 mod i18n;
 mod icons;
+mod render_mode_ui;
+mod ui_kit;
 mod theme;
 mod viewport3d;
 
 pub(crate) use app::system_tools::*;
 
 use icons::Icon;
+use render_mode_ui::{render_mode_menu, stylized_style_bar};
 
 use animator::{
     custom_anims_dir, delete_custom_animation, draw_animator_left_panel, draw_animator_timeline,
@@ -26,7 +29,7 @@ use animator::{
 };
 use composition::{draw_composition_page, CompositionAction, CompositionState};
 use editor::{
-    draw_editor_bottom_panel, draw_editor_left_panel, CameraKeySpec, CameraKeyframe, EditorAction,
+    draw_editor_bottom_panel, draw_editor_tool_panel, CameraKeySpec, CameraKeyframe, EditorAction,
     EditorBakeSpec, EditorProject, EditorState,
 };
 use eframe::egui;
@@ -70,6 +73,10 @@ pub(crate) struct PathsConfig {
     /// scanned into the Viewer library alongside `assets/`.
     #[serde(default)]
     pub(crate) user_folders: Vec<String>,
+    /// UI scale. 0 = automatic (shrinks on small windows / screens), otherwise a
+    /// fixed factor (0.7 ..= 1.5).
+    #[serde(default)]
+    pub(crate) ui_scale: f32,
 }
 
 pub(crate) fn default_lang() -> String {
@@ -110,7 +117,7 @@ pub(crate) struct AnimListPayload {
 }
 
 /// DaVinci Resolve style bottom switcher: Viewer, Composition, Animator, Editor and Export.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkspacePage {
     Viewer,
     Animator,
@@ -236,7 +243,7 @@ pub(crate) struct ExportJob {
     pub(crate) done_capturing: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ViewerTab {
     /// User's asset library (extracted models + user folders) with 3D preview.
     Library,
@@ -388,6 +395,14 @@ pub(crate) struct StudioApp {
     pub(crate) render_end: String,
     pub(crate) render_single_frame: String,
     pub(crate) logs_expanded: bool,
+    /// File of the Editor project last saved / opened (Ctrl+S writes here).
+    pub(crate) editor_project_path: Option<PathBuf>,
+    /// Help → Keyboard shortcuts window.
+    pub(crate) show_shortcuts: bool,
+    /// Help → About window.
+    pub(crate) show_about: bool,
+    /// File → New project confirmation dialog.
+    pub(crate) confirm_new_project: bool,
     pub(crate) last_frame: Instant,
     pub(crate) editor: EditorState,
     pub(crate) animator: AnimatorState,
@@ -617,6 +632,10 @@ impl StudioApp {
             render_end: String::new(),
             render_single_frame: String::new(),
             logs_expanded: false,
+            editor_project_path: None,
+            show_shortcuts: false,
+            show_about: false,
+            confirm_new_project: false,
             last_frame: Instant::now(),
             editor: EditorState::default(),
             animator: AnimatorState::default(),

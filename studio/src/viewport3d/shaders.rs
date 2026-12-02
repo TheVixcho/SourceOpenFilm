@@ -416,6 +416,8 @@ uniform vec4 u_light_col_int[40];
 // Valve / Deadlock stylized NPR global parameters (u_mode == 4)
 uniform vec4 u_dl_shadow_tint;    // rgb = cool shadow tint, a = ramp_softness
 uniform vec4 u_dl_params;         // x = rim_intensity, y = spec_cutoff, z = outline_strength, w = bloom
+// Stylized ink-drawing look (u_mode == 5): x = cel bands, y = paper wash
+uniform vec4 u_st_params;
 
 out vec4 frag_color;
 
@@ -798,6 +800,62 @@ void shade_main() {
         return;
     }
 
+    // Mode 5: Stylized — flat cel bands over a paper wash. The ink contours are
+    // traced afterwards in screen space by POST_QUAD_FS from the depth buffer.
+    if (u_mode == 5) {
+        float bands = clamp(u_st_params.x, 2.0, 5.0);
+        float wash = clamp(u_st_params.y, 0.0, 1.0);
+        float light = 0.0;
+        if (u_use_custom_lights == 1) {
+            bool used_shadow = false;
+            float acc = u_ambient * 0.5;
+            for (int i = 0; i < 40; ++i) {
+                if (i >= u_light_count) break;
+                vec4 pd = u_light_pos_dir[i];
+                vec4 ci = u_light_col_int[i];
+                float lum = dot(ci.rgb, vec3(0.2126, 0.7152, 0.0722)) * ci.a;
+                vec3 ldir;
+                float atten = 1.0;
+                if (pd.w <= 0.0) {
+                    ldir = normalize(pd.xyz);
+                    if (!used_shadow) {
+                        atten = sample_shadow(v_world_pos, geom_n, ldir);
+                        used_shadow = true;
+                    }
+                } else {
+                    vec3 diff = pd.xyz - v_world_pos;
+                    float dist = length(diff);
+                    ldir = dist > 0.0001 ? diff / dist : vec3(0.0, 1.0, 0.0);
+                    float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
+                    atten = ratio * ratio * ratio;
+                    if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
+                }
+                acc += lum * max(dot(n, ldir) * 0.5 + 0.5, 0.0) * atten;
+            }
+            light = 1.0 - exp(-acc * 1.2);
+        } else {
+            vec3 key_dir = normalize(vec3(0.55, 0.80, 0.68));
+            float sh = sample_shadow(v_world_pos, geom_n, key_dir);
+            // Half-Lambert wrap so the terminator lands where an illustrator would put it.
+            float hl = dot(n, key_dir) * 0.5 + 0.5;
+            light = hl * hl * mix(0.45, 1.0, sh);
+        }
+        if (has_lm_uv) {
+            light = max(light, clamp(dot(lm_gi, vec3(0.2126, 0.7152, 0.0722)) * 0.9, 0.0, 1.0));
+        }
+        float q = floor(clamp(light, 0.0, 0.999) * bands) / (bands - 1.0);
+        float shade = mix(0.38, 1.0, clamp(q, 0.0, 1.0));
+        float alb_l = dot(lin_albedo, vec3(0.2126, 0.7152, 0.0722));
+        vec3 alb = mix(lin_albedo, vec3(alb_l), 0.12);
+        vec3 paper = vec3(0.845, 0.807, 0.716);
+        vec3 col = alb * shade;
+        col = mix(col, paper * mix(0.55, 1.0, q), wash * 0.85);
+        vec3 emissive_st = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor + emissive_ov;
+        col += emissive_st * 0.8;
+        frag_color = vec4(pow(clamp(col, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), out_alpha);
+        return;
+    }
+
     vec3 base = (u_mode == 2) ? vec3(0.72, 0.74, 0.78) : lin_albedo;
 
     vec3 diff_acc = vec3(0.0);
@@ -931,6 +989,10 @@ void main() {
     vec3 lin = pow(max(c, vec3(0.0)), vec3(1.15)) * 2.4 + dusk_grad * 0.85;
     if (u_mode == 2) {
         lin = vec3(dot(lin, vec3(0.299, 0.587, 0.114)));
+    } else if (u_mode == 5) {
+        // Stylized: faded watercolor wash of the sky over paper.
+        float l = dot(lin, vec3(0.299, 0.587, 0.114));
+        lin = mix(vec3(0.845, 0.807, 0.716), mix(vec3(l), lin, 0.45), 0.30);
     }
     frag_color = vec4(pow(clamp(lin, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
 }
@@ -1040,7 +1102,64 @@ uniform sampler3D u_lut;
 uniform float u_lut_size;
 uniform vec4 u_cfx0;     // sharpen, glow, glow_threshold, grain
 uniform vec4 u_cfx1;     // vignette, vignette_softness, wipe_x (0 = off), unused
+// Stylized ink contours (RenderMode::Stylized).
+uniform vec4 u_ink;      // x = active, y = line width px, z = strength, w = detail lines
+uniform vec3 u_ink_color;
+uniform vec2 u_near_far;
+uniform sampler2D u_depth;
 out vec4 frag_color;
+
+// 1 / linear view depth. Affine in screen space across planar surfaces, so its
+// Laplacian is ~0 on flat faces (even at grazing angles) and spikes only on
+// silhouettes and creases.
+float inv_depth(vec2 uv) {
+    float d = texture(u_depth, uv).r;
+    float z = d * 2.0 - 1.0;
+    float n = u_near_far.x;
+    float f = u_near_far.y;
+    float lin = (2.0 * n * f) / (f + n - z * (f - n));
+    return 1.0 / max(lin, 1e-4);
+}
+
+float luma_at(vec2 uv) {
+    return dot(texture(u_tex, uv).rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float ink_mask() {
+    vec2 o = u_texel * u_ink.y;
+    float c = inv_depth(v_uv);
+    float l = inv_depth(v_uv - vec2(o.x, 0.0));
+    float r = inv_depth(v_uv + vec2(o.x, 0.0));
+    float d = inv_depth(v_uv - vec2(0.0, o.y));
+    float u = inv_depth(v_uv + vec2(0.0, o.y));
+    float dl = inv_depth(v_uv + vec2(-o.x, -o.y));
+    float dr = inv_depth(v_uv + vec2(o.x, -o.y));
+    float ul = inv_depth(v_uv + vec2(-o.x, o.y));
+    float ur = inv_depth(v_uv + vec2(o.x, o.y));
+    float near_w = max(max(max(c, l), max(r, d)), max(max(u, dl), max(max(dr, ul), ur)));
+    float lap_x = abs(l + r + d + u - 4.0 * c);
+    float lap_d = abs(dl + dr + ul + ur - 4.0 * c);
+    // Normalize by the nearest sample so both sides of a silhouette ink evenly.
+    float e = max(lap_x, lap_d * 0.5) / max(near_w, 1e-6);
+    float depth_edge = smoothstep(0.005, 0.025, e);
+
+    float detail = 0.0;
+    if (u_ink.w > 0.001) {
+        vec2 t = u_texel * max(u_ink.y * 0.75, 0.75);
+        float a = luma_at(v_uv + vec2(-t.x, t.y));
+        float b = luma_at(v_uv + vec2(0.0, t.y));
+        float cc = luma_at(v_uv + vec2(t.x, t.y));
+        float dd = luma_at(v_uv + vec2(-t.x, 0.0));
+        float ff = luma_at(v_uv + vec2(t.x, 0.0));
+        float g = luma_at(v_uv + vec2(-t.x, -t.y));
+        float h = luma_at(v_uv + vec2(0.0, -t.y));
+        float i = luma_at(v_uv + vec2(t.x, -t.y));
+        float gx = (cc + 2.0 * ff + i) - (a + 2.0 * dd + g);
+        float gy = (a + 2.0 * b + cc) - (g + 2.0 * h + i);
+        detail = smoothstep(0.22, 0.55, length(vec2(gx, gy))) * u_ink.w;
+    }
+    return clamp(max(depth_edge, detail), 0.0, 1.0) * u_ink.z;
+}
 
 float rand2(vec2 co) {
     return fract(sin(dot(co, vec2(12.9898, 78.233))) * 43758.5453);
@@ -1134,7 +1253,8 @@ vec3 color_stage(vec3 col) {
 }
 
 void main() {
-    if (u_fx_active == 0 && u_cg_on == 0) {
+    bool ink_on = u_ink.x > 0.5;
+    if (u_fx_active == 0 && u_cg_on == 0 && !ink_on) {
         frag_color = texture(u_tex, v_uv);
         return;
     }
@@ -1144,6 +1264,10 @@ void main() {
     }
 
     vec3 col = u_fx_active == 1 ? editor_stage() : texture(u_tex, v_uv).rgb;
+    if (ink_on) {
+        // Ink goes down before grading so Color page / Post-FX treat it like part of the drawing.
+        col = mix(col, u_ink_color, ink_mask());
+    }
     float wipe = u_cfx1.z;
     bool before = wipe > 0.0 && v_uv.x < wipe;
     if (u_cg_on == 1 && !before) {

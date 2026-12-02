@@ -77,33 +77,29 @@ pub fn draw_animator_left_panel(
         ui.separator();
 
         // Sub-tabs: Facial | Body & Pose | Saved & Share
-        ui.horizontal_wrapped(|ui| {
-            let ctx = ui.ctx().clone();
-            for (tab, icon, key) in [
-                (AnimatorSubTab::Facial, Icon::Face, "an_tab_facial"),
-                (AnimatorSubTab::Pose, Icon::AccessibilityNew, "an_tab_pose"),
-                (AnimatorSubTab::Library, Icon::Layers, "an_tab_library"),
-            ] {
-                let active = st.sub_tab == tab;
-                let lbl = if tab == AnimatorSubTab::Library {
-                    format!("{} ({})", i18n.t(key), saved_anims.len())
-                } else {
-                    i18n.t(key)
-                };
-                let btn = icons::toggle_button(&ctx, active, icon, &lbl);
-                if ui.add(btn).clicked() {
-                    let was_facial = st.sub_tab == AnimatorSubTab::Facial;
-                    st.sub_tab = tab;
-                    if tab == AnimatorSubTab::Facial {
-                        st.category = CustomAnimCategory::Facial;
-                        st.show_face_pins = true;
-                        if !was_facial && st.model_glb.is_some() {
-                            action = AnimatorAction::FocusFace;
-                        }
-                    }
+        let tabs: Vec<crate::ui_kit::Tab<AnimatorSubTab>> = [
+            (AnimatorSubTab::Facial, Icon::Face, i18n.t("an_tab_facial")),
+            (AnimatorSubTab::Pose, Icon::AccessibilityNew, i18n.t("an_tab_pose")),
+            (
+                AnimatorSubTab::Library,
+                Icon::Layers,
+                format!("{} ({})", i18n.t("an_tab_library"), saved_anims.len()),
+            ),
+        ]
+        .into_iter()
+        .map(|(t, ic, l)| crate::ui_kit::Tab::new(t, ic, l))
+        .collect();
+        if let Some(tab) = crate::ui_kit::tab_bar(ui, "animator_sub_tabs", st.sub_tab, &tabs) {
+            let was_facial = st.sub_tab == AnimatorSubTab::Facial;
+            st.sub_tab = tab;
+            if tab == AnimatorSubTab::Facial {
+                st.category = CustomAnimCategory::Facial;
+                st.show_face_pins = true;
+                if !was_facial && st.model_glb.is_some() {
+                    action = AnimatorAction::FocusFace;
                 }
             }
-        });
+        }
 
         ui.separator();
 
@@ -242,7 +238,7 @@ pub(super) fn draw_facial_subtab(
                 ("vis_o", "Oh"),
                 ("vis_m", "Mm"),
             ] {
-                if ui.small_button(lbl).clicked() {
+                if ui.button(lbl).clicked() {
                     st.apply_facial_preset(id, bones, bone_basis);
                 }
             }
@@ -261,11 +257,11 @@ pub(super) fn draw_facial_subtab(
         ui.horizontal(|ui| {
             ui.strong(egui::RichText::new(i18n.t("an_facial_controls")).color(theme::ACCENT_AMBER()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button(i18n.t("ed_btn_del_key")).clicked() {
+                if ui.button(i18n.t("ed_btn_del_key")).clicked() {
                     st.push_undo();
                     st.facial_keyframes.remove(&cur_f);
                 }
-                if ui.small_button(i18n.t("ed_btn_add_key")).clicked() {
+                if ui.button(i18n.t("ed_btn_add_key")).clicked() {
                     st.push_undo();
                     st.facial_keyframes.insert(cur_f, fp);
                 }
@@ -481,7 +477,7 @@ pub(super) fn draw_facial_subtab(
             ui.add(egui::Slider::new(&mut st.face_cal_offset.mouth_w_scale, 0.65..=1.45).max_decimals(2));
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.small_button(i18n.t("an_cal_reset")).clicked() {
+            if ui.button(i18n.t("an_cal_reset")).clicked() {
                 st.face_cal_offset = FaceCalOffset::default();
             }
             if alt_bodygroups > 0 {

@@ -146,14 +146,14 @@ impl StudioApp {
                     egui::pos2(x - 6.0, render_rect.top() + 6.0),
                     egui::Align2::RIGHT_TOP,
                     self.i18n.t("col_before"),
-                    egui::FontId::proportional(12.0),
+                    crate::theme::font_body(),
                     egui::Color32::WHITE,
                 );
                 p.text(
                     egui::pos2(x + 6.0, render_rect.top() + 6.0),
                     egui::Align2::LEFT_TOP,
                     self.i18n.t("col_after"),
-                    egui::FontId::proportional(12.0),
+                    crate::theme::font_body(),
                     egui::Color32::WHITE,
                 );
             }
@@ -164,7 +164,7 @@ impl StudioApp {
                     badge.center(),
                     egui::Align2::CENTER_CENTER,
                     self.i18n.t("col_empty"),
-                    egui::FontId::proportional(13.0),
+                    crate::theme::font_body(),
                     theme::ACCENT_AMBER(),
                 );
             }
@@ -175,7 +175,7 @@ impl StudioApp {
                 if ui.add(icons::small_button(ctx, Icon::Undo, "|<")).on_hover_text(self.i18n.t("col_to_start")).clicked() {
                     self.editor.current_frame = 1.0;
                 }
-                if ui.small_button("<").clicked() {
+                if ui.button("<").clicked() {
                     self.editor.current_frame = (self.editor.current_frame.round() - 1.0).max(1.0);
                 }
                 let (icon, lbl) = if self.editor.playing {
@@ -186,7 +186,7 @@ impl StudioApp {
                 if ui.add(icons::accent_button(ctx, icon, &lbl)).clicked() {
                     self.editor.playing = !self.editor.playing;
                 }
-                if ui.small_button(">").clicked() {
+                if ui.button(">").clicked() {
                     self.editor.current_frame = (self.editor.current_frame.round() + 1.0).min(total as f32);
                 }
                 let mut f = self.editor.current_frame.round() as i32;

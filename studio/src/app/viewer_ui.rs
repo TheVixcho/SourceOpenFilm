@@ -407,8 +407,7 @@ impl StudioApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.toggle_value(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
                     ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
+                    render_mode_menu(ui, "library_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
                 });
             });
             if let Some(ref err) = vp.load_error {
@@ -452,7 +451,7 @@ impl StudioApp {
                         badge.center(),
                         egui::Align2::CENTER_CENTER,
                         format!("{} {}…", self.i18n.t("vp_loading"), fname),
-                        egui::FontId::proportional(13.0),
+                        crate::theme::font_body(),
                         theme::ACCENT_AMBER(),
                     );
                 }
@@ -462,7 +461,7 @@ impl StudioApp {
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     self.i18n.t("vp_empty"),
-                    egui::FontId::proportional(14.0),
+                    crate::theme::font_body(),
                     theme::TEXT_MUTED(),
                 );
             }
@@ -892,7 +891,7 @@ impl StudioApp {
                         theme::ACCENT_AMBER(),
                         self.i18n.tf("vpk_s2v_missing_warn", "path", s2v_dir.display()),
                     );
-                    if ui.small_button(self.i18n.t("btn_settings")).clicked() {
+                    if ui.button(self.i18n.t("btn_settings")).clicked() {
                         self.show_settings = true;
                     }
                 });
@@ -991,8 +990,7 @@ impl StudioApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.toggle_value(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
                     ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
+                    render_mode_menu(ui, "vpk_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
                 });
             });
 
@@ -1041,7 +1039,7 @@ impl StudioApp {
                     badge.center(),
                     egui::Align2::CENTER_CENTER,
                     format!("{} {}…", self.i18n.t("vp_loading"), short),
-                    egui::FontId::proportional(13.0),
+                    crate::theme::font_body(),
                     theme::ACCENT_AMBER(),
                 );
             } else if sel.is_none() {
@@ -1049,7 +1047,7 @@ impl StudioApp {
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     self.i18n.t("vpk_preview_empty"),
-                    egui::FontId::proportional(13.5),
+                    crate::theme::font_body(),
                     theme::TEXT_MUTED(),
                 );
             }
@@ -1192,7 +1190,7 @@ impl StudioApp {
                 for (i, f) in self.cfg.user_folders.clone().iter().enumerate() {
                     ui.horizontal(|ui| {
                         ui.monospace(f);
-                        if ui.small_button("x").clicked() {
+                        if ui.button("x").clicked() {
                             remove = Some(i);
                         }
                     });

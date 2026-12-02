@@ -406,7 +406,7 @@ impl ViewportRenderer {
                 gl.delete_texture(t);
             }
             if let Some(r) = self.fbo_depth.take() {
-                gl.delete_renderbuffer(r);
+                gl.delete_texture(r);
             }
 
             let Ok(fbo) = gl.create_framebuffer() else {
@@ -415,7 +415,7 @@ impl ViewportRenderer {
             let Ok(color) = gl.create_texture() else {
                 return;
             };
-            let Ok(depth) = gl.create_renderbuffer() else {
+            let Ok(depth) = gl.create_texture() else {
                 return;
             };
 
@@ -436,8 +436,24 @@ impl ViewportRenderer {
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
             gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
 
-            gl.bind_renderbuffer(glow::RENDERBUFFER, Some(depth));
-            gl.renderbuffer_storage(glow::RENDERBUFFER, glow::DEPTH_COMPONENT24, w, h);
+            gl.bind_texture(glow::TEXTURE_2D, Some(depth));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::DEPTH_COMPONENT24 as i32,
+                w,
+                h,
+                0,
+                glow::DEPTH_COMPONENT,
+                glow::UNSIGNED_INT,
+                None,
+            );
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MIN_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);
+            gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_COMPARE_MODE, glow::NONE as i32);
+            gl.bind_texture(glow::TEXTURE_2D, None);
 
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             gl.framebuffer_texture_2d(
@@ -447,11 +463,12 @@ impl ViewportRenderer {
                 Some(color),
                 0,
             );
-            gl.framebuffer_renderbuffer(
+            gl.framebuffer_texture_2d(
                 glow::FRAMEBUFFER,
                 glow::DEPTH_ATTACHMENT,
-                glow::RENDERBUFFER,
+                glow::TEXTURE_2D,
                 Some(depth),
+                0,
             );
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
 
@@ -682,11 +699,21 @@ impl ViewportRenderer {
         }
     }
 
-    pub(super) unsafe fn upload_deadlock_style_uniforms(
+    pub(super) unsafe fn upload_style_uniforms(
         gl: &glow::Context,
         program: glow::NativeProgram,
         style: DeadlockStyle,
+        stylized: StylizedStyle,
     ) {
+        if let Some(loc) = gl.get_uniform_location(program, "u_st_params") {
+            gl.uniform_4_f32(
+                Some(&loc),
+                stylized.cel_bands.clamp(2.0, 5.0),
+                stylized.paper_wash.clamp(0.0, 1.0),
+                0.0,
+                0.0,
+            );
+        }
         if let Some(loc) = gl.get_uniform_location(program, "u_dl_shadow_tint") {
             gl.uniform_4_f32(
                 Some(&loc),

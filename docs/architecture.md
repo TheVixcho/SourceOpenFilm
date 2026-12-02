@@ -38,7 +38,9 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 ### Application Shell & Pipelines (`main.rs` + `app/`)
 
 - **`main.rs`** — Crate entrypoint (`fn main`), `PathsConfig`, `SharedState`, and `StudioApp` struct definition.
-- **`app/workspace_shell.rs`** — Bottom page switcher (Viewer / Composition / Animator / Editor / Color / Export) + Settings, background task polling, and active workspace routing.
+- **`app/workspace_shell.rs`** — Frame loop, background task polling, and active workspace routing.
+- **`app/menu_bar.rs`** — Top menu bar (File / Edit / Load / View / Render / Settings / Help), global shortcuts (Ctrl+N/O/S, Ctrl+1…6, F1/F5/F11), the bottom DaVinci-style page switcher and the status bar.
+- **`app/editor_page.rs`** — Source Filmmaker style Editor layout built with `show_inside` panels: icon tool rail → resizable tool panel → resizable timeline under the viewport → viewport; `handle_editor_action` runs every `EditorAction`.
 - **`app/viewer_ui.rs`** — Asset Library browser, filterable VPK Explorer (Heroes, Maps, Props, Particles, Materials) with right-hand live 3D/particle preview, Sources tab, and first-launch VPK Clone Gate.
 - **`app/viewport_panels.rs`** — Interactive 3D viewport wrappers: orbit/pan/zoom, Editor direct 3D model gizmos (`Alt + Drag`, *Place at Camera*), Animator 13-pin facial handles & joint gizmos, and dedicated 3D Paint viewport.
 - **`app/vpk_pipeline.rs`** — Background threads invoking `extract_vpk.py`, `parse_vpcf.py`, read-only VPK cloning into `vpk_mirror/`, and headless Blender scene generation/Cycles RT snapshots.
@@ -81,8 +83,10 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 - **`editor/`** — Video-editor style multi-model staging:
   - `mod.rs`: `EditorState`, `ModelChannel`, clip split/trim/duplicate, keyframe move/delete, camera/light interpolation, and `.sofedit.json` serialization.
   - `left_panel.rs`: Inspector tabs (*Models*, *Parts*, *Shaders*, *Camera*, *Lights*, *Effects*, *Background*).
+  - `vfx_panel.rs`: *Effects* tab scene VFX manager. Lists user emitters plus VFX embedded in the map / characters (`ViewportSettings::scene_fx_catalog`, published by the renderer each frame) and edits them through `scene_fx_overrides` (hide, size, density, delete/restore), saved in the project. The selected VFX (`vfx_highlight`) is marked in the viewport.
   - `effects.rs`: per-model timeline effects (`FxClip`: exposure, contrast, saturation, temperature, hue, tint) with value keyframes; each model and the environment has its own FX lane. Evaluated into `ModelFx` per channel (`ChannelRenderState::fx`) / `ViewportSettings::env_fx` and applied at the end of `MESH_FS` for that model only.
   - `transform_keys.rs`: per-model movement keyframes (`TransformKey`: position/rotation/scale + Linear/Smooth/Hold easing). Keyed models follow their path on playback/scrub/Export; while the playhead is parked the active model can be moved freely and keyed (`K`, *Key position*, or Auto-key).
+  - `timeline_view.rs` / `timeline_header.rs` / `timeline_toolbar.rs`: time view (zoom/pan, `len = 0` = fit) and row layout (per-channel `track_scale`, `collapsed`); track headers; transport + shortcuts. Rows scroll vertically under a sticky ruler.
   - `timeline_ui.rs`: Environment lane (map/image background) + FX lanes under every model, multi-channel clip tracks, selectable/draggable Bone, Camera & Light keyframes (`Delete`/`Backspace` to remove), and live Animation Browser.
 - **`animator/`** — Character pose & facial animation authoring:
   - `mod.rs`: `AnimatorState`, facial/body/hand presets, L/R mirror math, and `.sofanim.json` save/load.
@@ -91,6 +95,7 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 - **`composition.rs`** — 2D/3D hero texture painting workspace and persistent per-hero custom texture library (`assets/textures/<hero>/`).
 - **`backgrounds/`** + **`app/background_builder.rs`** — Composition → *Backgrounds*. The user picks a map, drags props from the library into a dedicated viewport (`bg_renderer`, never the Editor's), and moves/rotates them. *Save* merges every placed prop into ONE `.glb` (`glb_merge.rs` remaps all glTF indices into a single BIN chunk and copies textures next to it) expressed in the **map's local space**, plus a re-editable `.sofbg.json`. In the Editor (*Environment → Saved background*) the map loads as the 3D environment and the props `.glb` becomes a channel with `follow_env = true`, so it always mirrors the map transform.
 - **`color/`** + **`app/color_page.rs`** — *Color* page (between Editor and Export). A serial chain of corrector nodes (Lift/Gamma/Gain/Offset wheels, contrast/pivot, saturation, hue, white balance, Y/R/G/B curves, HSL qualifier, `.cube` LUTs) is baked on the CPU into a 33³ 3D LUT; glow/sharpen/vignette/grain are summed into uniforms. `POST_QUAD_FS` applies it as the final stage only when `ViewportSettings::color_grade_active` (Color page and Export with the *Color grade* layer), so the Editor always shows the ungraded edit. Whole-frame video effects (`VideoPostFx`: letterbox, fades, bloom, vignette, grain, CA) are edited in Color → *Video FX* and only render when `ViewportSettings::finishing_active` (Color page / Export). The grade is stored in the `.sofedit.json` project (`color_grade`); presets go to `scenes/color_presets/`.
+- **`render_mode_ui.rs`** — Viewport shading dropdown shared by every 3D viewport. `RenderMode::Stylized` shades flat cel bands in `MESH_FS` (mode 5); `POST_QUAD_FS` then traces ink contours from the scene FBO's depth texture (Laplacian of 1/depth) plus optional luma detail lines.
 - **`theme.rs`**, **`icons.rs`**, **`i18n.rs`** — Dark Studio palettes, embedded Google Material Symbols, and English/Spanish JSON translations (`config/i18n/{en,es}.json`).
 
 ---

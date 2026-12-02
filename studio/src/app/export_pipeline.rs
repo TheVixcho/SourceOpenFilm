@@ -501,7 +501,7 @@ impl StudioApp {
     /// with all model paths normalized relative to the project root. Shared by
     /// the explicit "Save Project" dialog and the silent autosave.
     pub(crate) fn build_editor_project(&self) -> EditorProject {
-        let (use_custom_lights, lights, ambient, particles, post_fx, use_post_fx, render_mode, deadlock_style) = {
+        let (use_custom_lights, lights, ambient, particles, post_fx, use_post_fx, render_mode, deadlock_style, stylized_style) = {
             let vp = self.viewport_settings.lock().unwrap();
             (
                 vp.use_custom_lights,
@@ -512,6 +512,7 @@ impl StudioApp {
                 vp.use_post_fx,
                 vp.render_mode,
                 vp.deadlock_style,
+                vp.stylized_style,
             )
         };
         let root = self.root();
@@ -536,6 +537,16 @@ impl StudioApp {
         }
         project.render_mode = render_mode;
         project.deadlock_style = deadlock_style;
+        project.stylized_style = stylized_style;
+        project.scene_fx_overrides = self
+            .viewport_settings
+            .lock()
+            .unwrap()
+            .scene_fx_overrides
+            .iter()
+            .filter(|(_, o)| !o.is_default())
+            .map(|(k, o)| (k.clone(), *o))
+            .collect();
         project.color_grade = Some(self.color.grade.clone());
         project.map_lights_as_custom = self.viewport_settings.lock().unwrap().map_lights_as_custom;
         project
@@ -562,13 +573,19 @@ impl StudioApp {
         }
     }
 
-    /// project (no Blender involved). Lives in `scenes/editor_projects/`.
-    pub(crate) fn save_editor_project(&self) {
+    /// "Save As": pick a file (defaults to `scenes/editor_projects/`) and write
+    /// the project there (no Blender involved).
+    pub(crate) fn save_editor_project(&mut self) {
         let root = self.root();
-        let project = self.build_editor_project();
         let dir = root.join("scenes/editor_projects");
         let _ = fs::create_dir_all(&dir);
-        let default_name = format!("{}_scene.sofedit.json", chrono_like_date());
+        let default_name = self
+            .editor_project_path
+            .as_ref()
+            .and_then(|p| p.file_name())
+            .and_then(|s| s.to_str())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{}_scene.sofedit.json", chrono_like_date()));
         let picked = rfd::FileDialog::new()
             .set_directory(&dir)
             .set_file_name(&default_name)
@@ -581,13 +598,69 @@ impl StudioApp {
         if path.extension().is_none() {
             path.set_extension("sofedit.json");
         }
+        self.write_editor_project(&path);
+    }
+
+    /// "Save": write to the current project file, or ask for one the first time.
+    pub(crate) fn save_editor_project_quick(&mut self) {
+        match self.editor_project_path.clone() {
+            Some(p) => self.write_editor_project(&p),
+            None => self.save_editor_project(),
+        }
+    }
+
+    fn write_editor_project(&mut self, path: &Path) {
+        let project = self.build_editor_project();
         match serde_json::to_string_pretty(&project) {
-            Ok(txt) => match fs::write(&path, txt) {
-                Ok(()) => Self::push_log(&self.state, format!("Project saved: {}", path.display())),
+            Ok(txt) => match fs::write(path, txt) {
+                Ok(()) => {
+                    self.editor_project_path = Some(path.to_path_buf());
+                    Self::push_log(&self.state, format!("Project saved: {}", path.display()));
+                }
                 Err(e) => Self::push_log(&self.state, format!("Save failed: {e}")),
             },
             Err(e) => Self::push_log(&self.state, format!("Serialize failed: {e}")),
         }
+    }
+
+    /// Most recent `.sofedit.json` files in `scenes/editor_projects/` (newest first).
+    pub(crate) fn recent_editor_projects(&self, max: usize) -> Vec<PathBuf> {
+        let dir = self.root().join("scenes/editor_projects");
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file()
+                    && p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.ends_with(".json") && !n.starts_with('_'))
+                        .unwrap_or(false)
+            })
+            .filter_map(|p| Some((fs::metadata(&p).ok()?.modified().ok()?, p)))
+            .collect();
+        files.sort_by(|a, b| b.0.cmp(&a.0));
+        files.into_iter().take(max).map(|(_, p)| p).collect()
+    }
+
+    /// Start an empty Editor project (default channel, no map, default look).
+    pub(crate) fn new_editor_project(&mut self) {
+        let blank = EditorState::default();
+        let vp_default = viewport3d::ViewportSettings::default();
+        let project = blank.to_project(
+            self.render_fps,
+            None,
+            false,
+            Vec::new(),
+            vp_default.ambient_strength,
+            Vec::new(),
+            vp_default.post_fx,
+            false,
+        );
+        self.apply_editor_project(project, false);
+        self.editor_project_path = None;
+        Self::push_log(&self.state, "New project.".to_string());
     }
 
     /// Load a `.sofedit.json` project back into the Editor + viewport.
@@ -601,7 +674,9 @@ impl StudioApp {
         let Some(path) = picked else {
             return;
         };
-        self.load_editor_project_from_path(&path);
+        if self.load_editor_project_from_path(&path) {
+            self.editor_project_path = Some(path);
+        }
     }
 
     /// Load a project file by path into the Editor + viewport. Returns `true`
@@ -611,7 +686,6 @@ impl StudioApp {
     }
 
     pub(crate) fn load_editor_project_from_path_inner(&mut self, path: &Path, defer_bg: bool) -> bool {
-        let root = self.root();
         let txt = match fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => {
@@ -627,6 +701,14 @@ impl StudioApp {
             }
         };
 
+        self.apply_editor_project(project, defer_bg);
+        Self::push_log(&self.state, format!("Project loaded: {}", path.display()));
+        true
+    }
+
+    /// Apply a project (loaded or new) onto the Editor + viewport.
+    pub(crate) fn apply_editor_project(&mut self, project: EditorProject, defer_bg: bool) {
+        let root = self.root();
         // Apply timeline/transform/bg/resolution onto the Editor.
         self.editor.apply_project(&project);
         // The Color page grade travels with the project (default grade if absent).
@@ -645,6 +727,9 @@ impl StudioApp {
             vp.use_post_fx = project.use_post_fx;
             vp.render_mode = project.render_mode;
             vp.deadlock_style = project.deadlock_style;
+            vp.stylized_style = project.stylized_style;
+            vp.scene_fx_overrides = project.scene_fx_overrides.clone();
+            vp.vfx_highlight = None;
         }
 
         // Resolve relative model paths for EVERY channel & sync persistent GPU pool.
@@ -676,8 +761,5 @@ impl StudioApp {
             self.pending_editor_bg = None;
             self.request_viewport_background(project.bg_kind, bg_path);
         }
-
-        Self::push_log(&self.state, format!("Project loaded: {}", path.display()));
-        true
     }
 }

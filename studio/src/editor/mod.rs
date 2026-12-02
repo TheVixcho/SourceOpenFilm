@@ -22,9 +22,15 @@ pub mod bone_pose;
 pub mod effects;
 pub mod transform_keys;
 mod left_panel;
+mod timeline_header;
+mod timeline_toolbar;
 mod timeline_ui;
+mod timeline_view;
+mod tool_rail;
+mod vfx_panel;
 
-pub use left_panel::{draw_editor_left_panel, draw_model_parts_ui};
+pub use left_panel::{draw_editor_tool_panel, draw_model_parts_ui};
+pub use tool_rail::{draw_tool_panel_header, draw_tool_rail, RAIL_W};
 pub use timeline_ui::draw_editor_bottom_panel;
 use left_panel::matches_anim_category;
 
@@ -209,6 +215,18 @@ pub struct EditorState {
     pub env_scale: f32,
     pub particle_search: String,
     pub local_vfx_search: String,
+    /// Filter text for the scene VFX list (Effects tab).
+    pub vfx_filter: String,
+    /// Tool panel next to the left tool rail is expanded.
+    pub tool_panel_open: bool,
+    /// Bottom timeline panel is shown.
+    pub show_timeline: bool,
+    /// Vertical zoom of every timeline track (Ctrl + wheel over the track names).
+    pub track_zoom: f32,
+    /// Horizontal timeline view: first visible frame…
+    pub tl_view_start: f32,
+    /// …and number of visible frames (0 = fit the whole timeline).
+    pub tl_view_len: f32,
     pub vfx_cat: VfxCategoryFilter,
     pub selected_vpk_particle: Option<String>,
     /// Output resolution for the Editor viewport framing and export. Defaults
@@ -288,6 +306,11 @@ pub struct ModelChannel {
     /// Map entity layer (e.g. hideout `default_ents.glb`): locked to the map and
     /// plays ALL its animations at once, driven by the timeline.
     pub map_entities: bool,
+    /// Timeline row height relative to the global track height (drag the
+    /// bottom edge of the track header to change it).
+    pub track_scale: f32,
+    /// Timeline row folded to a thin strip (FX lane hidden).
+    pub collapsed: bool,
 }
 
 impl ModelChannel {
@@ -311,6 +334,8 @@ impl ModelChannel {
             fx_clips: Vec::new(),
             transform_keys: BTreeMap::new(),
             map_entities: false,
+            track_scale: 1.0,
+            collapsed: false,
         }
     }
 }
@@ -352,6 +377,12 @@ impl Default for EditorState {
             env_scale: 1.0,
             particle_search: String::new(),
             local_vfx_search: String::new(),
+            vfx_filter: String::new(),
+            tool_panel_open: true,
+            show_timeline: true,
+            track_zoom: 1.0,
+            tl_view_start: 1.0,
+            tl_view_len: 0.0,
             vfx_cat: VfxCategoryFilter::All,
             selected_vpk_particle: None,
             res_w: 1920,
@@ -1107,6 +1138,14 @@ pub struct SavedModelChannel {
     pub transform_keys: BTreeMap<i32, transform_keys::TransformKey>,
     #[serde(default)]
     pub map_entities: bool,
+    #[serde(default = "default_track_scale")]
+    pub track_scale: f32,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+fn default_track_scale() -> f32 {
+    1.0
 }
 
 /// Self-contained, Blender-free project format for the Editor. Captures
@@ -1153,6 +1192,11 @@ pub struct EditorProject {
     pub render_mode: RenderMode,
     #[serde(default)]
     pub deadlock_style: DeadlockStyle,
+    #[serde(default)]
+    pub stylized_style: crate::viewport3d::StylizedStyle,
+    /// Edits to VFX embedded in the map / characters (resize, hide, remove).
+    #[serde(default)]
+    pub scene_fx_overrides: BTreeMap<String, crate::viewport3d::SceneFxOverride>,
     /// Multi-model persistent channels (v2+). Empty in legacy single-channel files.
     #[serde(default)]
     pub channels: Vec<SavedModelChannel>,
@@ -1209,6 +1253,8 @@ impl EditorState {
                         fx_clips: ch.fx_clips.clone(),
                         transform_keys: ch.transform_keys.clone(),
                         map_entities: ch.map_entities,
+                        track_scale: ch.track_scale,
+                        collapsed: ch.collapsed,
                     }
                 } else {
                     SavedModelChannel {
@@ -1227,6 +1273,8 @@ impl EditorState {
                         fx_clips: ch.fx_clips.clone(),
                         transform_keys: ch.transform_keys.clone(),
                         map_entities: ch.map_entities,
+                        track_scale: ch.track_scale,
+                        collapsed: ch.collapsed,
                     }
                 }
             })
@@ -1262,6 +1310,8 @@ impl EditorState {
             use_post_fx,
             render_mode: RenderMode::Deadlock,
             deadlock_style: DeadlockStyle::default(),
+            stylized_style: Default::default(),
+            scene_fx_overrides: BTreeMap::new(),
             channels: saved_channels,
             active_channel: self.active_channel,
             color_grade: None,
@@ -1317,6 +1367,8 @@ impl EditorState {
                         fx_clips: sc.fx_clips.clone(),
                         transform_keys: sc.transform_keys.clone(),
                         map_entities: sc.map_entities,
+                        track_scale: sc.track_scale,
+                        collapsed: sc.collapsed,
                     }
                 })
                 .collect();
@@ -1350,6 +1402,8 @@ impl EditorState {
                 fx_clips: Vec::new(),
                 transform_keys: BTreeMap::new(),
                 map_entities: false,
+                track_scale: 1.0,
+                collapsed: false,
             };
             self.channels = vec![ch];
             self.active_channel = usize::MAX;
@@ -1370,8 +1424,6 @@ pub enum EditorAction {
     ImportCustomVfx,
     BakeAndOpenBlender,
     BakeAndRenderMp4,
-    SaveProject,
-    LoadProject,
     /// Switch the active model channel to this index (instant, zero reload).
     SwitchChannel(usize),
     /// Center the Editor camera smoothly on this channel.

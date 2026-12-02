@@ -5,6 +5,8 @@ use crate::*;
 
 impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        crate::ui_kit::apply_ui_scale(ctx, self.cfg.ui_scale);
+        self.handle_global_shortcuts(ctx);
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -402,235 +404,29 @@ impl eframe::App for StudioApp {
 
         let root = self.root();
 
-        // 1. VERY BOTTOM: DaVinci Resolve style workspace switcher with ONLY Viewer & Editor!
-        egui::TopBottomPanel::bottom("davinci_switcher")
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_PANEL())
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let total_w = ui.available_width();
-                    let bar_w = 790.0_f32;
-                    ui.add_space(((total_w - bar_w) * 0.5).max(0.0));
-
-                    for (target_page, icon, key) in [
-                        (WorkspacePage::Viewer, Icon::ViewInAr, "page_viewer"),
-                        (WorkspacePage::Composition, Icon::Brush, "page_composition"),
-                        (WorkspacePage::Animator, Icon::Animation, "page_animator"),
-                        (WorkspacePage::Editor, Icon::Movie, "page_editor"),
-                        (WorkspacePage::Color, Icon::Tune, "page_color"),
-                        (WorkspacePage::Export, Icon::Download, "page_export"),
-                    ] {
-                        let active = !self.show_settings && self.page == target_page;
-                        let lbl = self.i18n.t(key);
-                        let btn = if active {
-                            icons::accent_button(ctx, icon, &lbl).min_size(egui::vec2(122.0, 28.0))
-                        } else {
-                            icons::button(ctx, icon, &lbl).min_size(egui::vec2(122.0, 28.0))
-                        };
-                        if ui.add(btn).clicked() {
-                            self.page = target_page;
-                            self.show_settings = false;
-                        }
-                    }
-                });
-            });
-
-        // 2. ABOVE DAVINCI BAR: Status & collapsible console logs
-        egui::TopBottomPanel::bottom("logs_panel")
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_DARK())
-                    .inner_margin(egui::Margin::symmetric(14.0, 5.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if busy {
-                        ui.spinner();
-                        if let Some(p) = progress {
-                            let pct = (p.clamp(0.0, 1.0) * 100.0).round() as u32;
-                            let bar_text = if progress_label.is_empty() {
-                                format!("{}%", pct)
-                            } else {
-                                format!("{}% · {}", pct, progress_label)
-                            };
-                            ui.add(
-                                egui::ProgressBar::new(p.clamp(0.0, 1.0))
-                                    .desired_width(280.0)
-                                    .text(bar_text)
-                                    .animate(true),
-                            );
-                        }
-                    }
-                    ui.strong(&status);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let arrow = if self.logs_expanded { "v" } else { "^" };
-                        if ui
-                            .button(format!("{} {} ({})", arrow, self.i18n.t("logs_toggle"), logs.len()))
-                            .clicked()
-                        {
-                            self.logs_expanded = !self.logs_expanded;
-                        }
-                    });
-                });
-                if self.logs_expanded || busy {
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .max_height(120.0)
-                        .stick_to_bottom(true)
-                        .show(ui, |ui| {
-                            for line in &logs {
-                                ui.monospace(egui::RichText::new(line).small().color(theme::TEXT_MUTED()));
-                            }
-                        });
-                }
-            });
-
-        // 3. TOP BAR: App brand + Safety badge + Viewer sub-tabs (when in Viewer) + Settings icon + Language
-        egui::TopBottomPanel::top("top_bar")
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_PANEL())
-                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    if let Some(ref tex) = self.app_icon_tex {
-                        ui.add(egui::Image::new((tex.id(), egui::vec2(22.0, 22.0))));
-                    }
-                    ui.heading(egui::RichText::new(self.i18n.t("app_title")).strong());
-                    let ver_btn = egui::Button::new(
-                        egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                            .small()
-                            .strong()
-                            .color(theme::ACCENT_BLUE()),
-                    )
-                    .fill(theme::ACCENT_BLUE().linear_multiply(0.14))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::ACCENT_BLUE().linear_multiply(0.45)))
-                    .rounding(egui::Rounding::same(10.0));
-                    if ui
-                        .add(ver_btn)
-                        .on_hover_text(self.i18n.t("set_cat_patch_notes"))
-                        .clicked()
-                    {
-                        self.show_settings = true;
-                        self.settings_cat = SettingsCategory::PatchNotes;
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let set_lbl = self.i18n.t("btn_settings");
-                        let set_btn = icons::toggle_button(ctx, self.show_settings, Icon::Settings, &set_lbl);
-                        if ui.add(set_btn).clicked() {
-                            self.show_settings = !self.show_settings;
-                        }
-                        if ui
-                            .add(icons::button(ctx, Icon::Help, &self.i18n.t("btn_help_discord")))
-                            .on_hover_text(self.i18n.t("btn_help_discord_tip"))
-                            .clicked()
-                        {
-                            ctx.open_url(egui::OpenUrl::new_tab("https://discord.gg/AxJJRSh23z"));
-                        }
-                        if ui
-                            .add(icons::button(ctx, Icon::Favorite, &self.i18n.t("btn_donate")))
-                            .on_hover_text(self.i18n.t("btn_donate_tip"))
-                            .clicked()
-                        {
-                            ctx.open_url(egui::OpenUrl::new_tab("https://ko-fi.com/vixcho"));
-                        }
-                        let upd_lbl = if let Some(ref new_v) = update_avail_banner {
-                            format!("{} v{}", self.i18n.t("btn_auto_update"), new_v)
-                        } else {
-                            self.i18n.t("btn_auto_update")
-                        };
-                        let upd_btn = if update_avail_banner.is_some() {
-                            icons::accent_button(ctx, Icon::Update, &upd_lbl)
-                        } else {
-                            icons::button(ctx, Icon::Update, &upd_lbl)
-                        };
-                        if ui
-                            .add_enabled(!checking_upd, upd_btn)
-                            .on_hover_text(self.i18n.t("upd_toolbar_tip"))
-                            .clicked()
-                        {
-                            self.show_settings = true;
-                            self.settings_cat = SettingsCategory::Updates;
-                            self.check_for_updates();
-                        }
-                        let missing_tools = self.missing_tools_count();
-                        if missing_tools > 0 {
-                            let warn_lbl = self.i18n.tf("tools_missing_badge", "count", missing_tools);
-                            if ui
-                                .add(icons::accent_button(ctx, Icon::Settings, &warn_lbl))
-                                .clicked()
-                            {
-                                self.show_settings = true;
-                            }
-                        }
-                        if ui.add(icons::button(ctx, Icon::Refresh, &self.i18n.t("btn_refresh"))).clicked() {
-                            self.i18n.scan_languages(&root);
-                            self.refresh_workspace();
-                        }
-                        if ui.add(icons::button(ctx, Icon::FolderOpen, &self.i18n.t("btn_open_folder"))).clicked() {
-                            self.open_with_system(&root);
-                        }
-                        let current_label = self
-                            .i18n
-                            .available
-                            .iter()
-                            .find(|l| l.code == self.i18n.current_code)
-                            .map(|l| l.label.clone())
-                            .unwrap_or_else(|| self.i18n.current_code.clone());
-                        let mut chosen_code: Option<String> = None;
-                        egui::ComboBox::from_id_salt("lang_selector")
-                            .selected_text(format!("{}: {}", self.i18n.t("language_label"), current_label))
-                            .show_ui(ui, |ui| {
-                                for opt in &self.i18n.available {
-                                    if ui
-                                        .selectable_label(opt.code == self.i18n.current_code, &opt.label)
-                                        .clicked()
-                                    {
-                                        chosen_code = Some(opt.code.clone());
-                                    }
-                                }
-                            });
-                        if let Some(code) = chosen_code {
-                            self.i18n.set_language(&root, &code);
-                            self.cfg.language = code;
-                            self.save_config();
-                        }
-                    });
-                });
-
-                if !self.show_settings && self.page == WorkspacePage::Viewer {
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        for (t, icon, key) in [
-                            (ViewerTab::Library, Icon::ViewInAr, "tab_library"),
-                            (ViewerTab::BrowseVpk, Icon::Download, "tab_browse_vpk"),
-                            (ViewerTab::Sources, Icon::Sync, "tab_sources"),
-                        ] {
-                            let active = self.viewer_tab == t;
-                            let lbl = self.i18n.t(key);
-                            let btn = icons::toggle_button(ctx, active, icon, &lbl);
-                            if ui.add(btn).clicked() {
-                                self.viewer_tab = t;
-                            }
-                        }
-                    });
-                }
-            });
+        // 1. Classic menu bar (File / Edit / Load / View / Render / Settings / Help + page tabs).
+        self.draw_menu_bar(ctx, busy);
+        // 2. Page switcher at the very bottom (DaVinci Resolve style), status bar above it.
+        self.draw_page_switcher(ctx);
+        self.draw_status_bar(
+            ctx,
+            busy,
+            &status,
+            progress,
+            &progress_label,
+            &logs,
+            update_avail_banner.clone(),
+            checking_upd,
+        );
 
         // 4. CENTRAL WORKSPACE
+        let has_clone = self.has_clone();
+        let edge_to_edge = !self.show_settings && has_clone && self.page == WorkspacePage::Editor;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_DARK())
-                    .inner_margin(egui::Margin::same(10.0)),
+                    .inner_margin(egui::Margin::same(if edge_to_edge { 0.0 } else { 10.0 })),
             )
             .show(ctx, |ui| {
                 if self.show_settings {
@@ -641,241 +437,26 @@ impl eframe::App for StudioApp {
                 // Safety gate: the app only works with a CLONE of the game's
                 // VPKs, never the originals. Until a clone exists, block the
                 // workspace and require the user to clone first.
-                if !self.has_clone() {
+                if !has_clone {
                     self.draw_clone_gate(ui, busy);
                     return;
                 }
 
                 match self.page {
                     WorkspacePage::Editor => {
-                        let avail_h = ui.available_height();
-                        // Timeline height grows with the number of model channels
-                        // (each character gets its own clip/bone row) so the
-                        // tracks never overflow into the viewport above.
-                        let n_ch = self.editor.channels.len().max(1) as f32;
-                        let row_h = if n_ch <= 3.0 { 29.0 } else { (29.0 - (n_ch - 3.0) * 2.0).max(18.0) };
-                        // Each model + the environment has a clip row and an FX lane (15 px).
-                        let tracks_h = 24.0 + (n_ch + 1.0) * (row_h + 22.0) + 2.0 * (row_h + 5.0);
-                        let timeline_h = (155.0 + tracks_h).clamp(250.0, (avail_h - 240.0).max(250.0));
-                        let top_h = (avail_h - timeline_h - 8.0).max(240.0);
-                        let (char_base_center, part_groups, scene_materials) = self
-                            .viewport_renderer
-                            .as_ref()
-                            .and_then(|r| r.lock().ok())
-                            .map(|r| {
-                                (
-                                    r.character_center(),
-                                    r.scene_part_groups(),
-                                    r.active_channel_materials(),
-                                )
-                            })
-                            .unwrap_or_else(|| (glam::Vec3::new(0.0, 1.0, 0.0), Vec::new(), Vec::new()));
-
-                        let mut pending_action = EditorAction::None;
-                        ui.allocate_ui(egui::vec2(ui.available_width(), top_h), |ui| {
-                            ui.columns(2, |cols| {
-                                {
-                                    let mut vp_guard = self.viewport_settings.lock().unwrap();
-                                    pending_action = draw_editor_left_panel(
-                                        &mut cols[0],
-                                        &mut self.editor,
-                                        &mut vp_guard,
-                                        char_base_center,
-                                        &self.i18n,
-                                        &local_glbs,
-                                        &local_maps,
-                                        &self.bg_builder.saved,
-                                        &scenes,
-                                        &mut self.preview_glb,
-                                        &mut self.import_source_glb,
-                                        &mut self.selected_scene,
-                                        &vp_anims,
-                                        &bone_names,
-                                        &part_groups,
-                                        &scene_materials,
-                                        &local_particles,
-                                        &vpk_particles,
-                                        self.render_fps,
-                                        busy,
-                                    );
-                                }
-                                if self.editor.sub_tab == editor::EditorSubTab::Library {
-                                    self.draw_editor_library(&mut cols[0], &local_glbs, &local_maps, &local_particles);
-                                }
-                                self.draw_viewport_panel(&mut cols[1], busy, true);
-                            });
-                        });
-
-                        ui.add_space(6.0);
-                        let vp_particles = self.viewport_settings.lock().unwrap().particles.clone();
-                        let mut timeline_action = EditorAction::None;
-                        egui::ScrollArea::vertical()
-                            .max_height(timeline_h)
-                            .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                timeline_action = draw_editor_bottom_panel(
-                                    ui,
-                                    &mut self.editor,
-                                    &vp_anims,
-                                    &vp_particles,
-                                    &self.i18n,
-                                    self.render_fps,
-                                );
-                            });
-                        // The timeline only emits project save/load; prefer it
-                        // when the left panel produced nothing this frame.
-                        if matches!(pending_action, EditorAction::None) {
-                            pending_action = timeline_action;
-                        }
-
-                        self.apply_library_drop();
-                        match pending_action {
-                            EditorAction::None => {}
-                            EditorAction::LoadGlb(glb) => {
-                                self.editor.clips.clear();
-                                self.editor.selected_clip_idx = None;
-                                if viewport3d::is_hideout_map(&glb) {
-                                    self.editor.char_pos = editor::EditorState::LOBBY_NATIVE;
-                                    self.editor.char_rot_deg = [0.0, 0.0, 0.0];
-                                    self.editor.char_scale = 1.0;
-                                    let mut vp = self.viewport_settings.lock().unwrap();
-                                    viewport3d::frame_camera_on_lobby_origin(&mut vp);
-                                }
-                                self.editor.set_active_model(Some(glb));
-                                self.sync_editor_channel_pool();
-                            }
-                            EditorAction::ImportCustomAnim => {
-                                if let Some(file) = rfd::FileDialog::new()
-                                    .add_filter("Animations", &["sofanim.json", "json", "glb", "gltf", "fbx", "blend"])
-                                    .pick_file()
-                                {
-                                    self.import_custom_animation_file(file);
-                                }
-                            }
-                            EditorAction::ImportLocalGlb(glb) => {
-                                self.request_viewport_merge_anims(glb.clone());
-                                if let Some(sc) = self.selected_scene.clone() {
-                                    self.import_anims_into_blend(sc, glb);
-                                }
-                            }
-                            EditorAction::SetBackground(kind, path) => {
-                                self.set_editor_background(kind, path);
-                            }
-                            EditorAction::LoadVpkParticleList => {
-                                self.load_vpk_particles();
-                            }
-                            EditorAction::ExtractVpkParticle(vpcf_path) => {
-                                self.extract_vpk_particle(vpcf_path);
-                            }
-                            EditorAction::ImportCustomVfx => {
-                                if let Some(file) = rfd::FileDialog::new()
-                                    .add_filter("VFX Sprites & Particle JSON", &["png", "webp", "jpg", "jpeg", "tga", "json"])
-                                    .pick_file()
-                                {
-                                    let end_f = self.editor.total_frames.max(60);
-                                    let pos = [
-                                        self.editor.char_pos[0],
-                                        self.editor.char_pos[1] + 1.0,
-                                        self.editor.char_pos[2],
-                                    ];
-                                    let is_json = file
-                                        .extension()
-                                        .and_then(|s| s.to_str())
-                                        .map(|s| s.eq_ignore_ascii_case("json"))
-                                        .unwrap_or(false);
-                                    if is_json {
-                                        if let Ok(raw) = fs::read_to_string(&file) {
-                                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                                                let dir = file.parent().map(Path::to_path_buf).unwrap_or_else(|| self.root());
-                                                let asset = LocalParticleAsset::parse_from_json(&val, "custom_vfx", dir);
-                                                self.viewport_settings.lock().unwrap().particles.extend(asset.to_emitters(pos, end_f));
-                                                Self::push_log(&self.state, format!("Added custom VFX '{}'.", asset.name));
-                                            }
-                                        }
-                                    } else {
-                                        let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("custom_vfx");
-                                        let slug = sanitize_snake(stem);
-                                        let dst_dir = self.root().join("assets/particles").join(&slug);
-                                        let _ = fs::create_dir_all(&dst_dir);
-                                        let fname = file.file_name().and_then(|s| s.to_str()).unwrap_or("sprite.png");
-                                        let dst_png = dst_dir.join(fname);
-                                        if fs::copy(&file, &dst_png).is_ok() {
-                                            let meta = serde_json::json!({
-                                                "name": slug,
-                                                "max_particles": 40,
-                                                "color": [1.0, 1.0, 1.0],
-                                                "radius": 0.24,
-                                                "additive": true,
-                                                "rate": 24.0,
-                                                "lifetime": 1.6,
-                                                "gravity": -0.25,
-                                                "sprite_png": dst_png.display().to_string()
-                                            });
-                                            let _ = fs::write(
-                                                dst_dir.join("particle.json"),
-                                                serde_json::to_string_pretty(&meta).unwrap_or_default(),
-                                            );
-                                            let asset = LocalParticleAsset::from_custom_sprite(dst_png);
-                                            self.viewport_settings.lock().unwrap().particles.extend(asset.to_emitters(pos, end_f));
-                                            self.refresh_workspace();
-                                            Self::push_log(&self.state, format!("Imported custom VFX sprite '{}' into assets/particles/{}.", fname, slug));
-                                        }
-                                    }
-                                }
-                            }
-                            EditorAction::BakeAndOpenBlender => {
-                                if let Some(sc) = self.selected_scene.clone() {
-                                    self.bake_editor_to_blend(sc, true, false);
-                                }
-                            }
-                            EditorAction::BakeAndRenderMp4 => {
-                                if let Some(sc) = self.selected_scene.clone() {
-                                    self.bake_editor_to_blend(sc, false, true);
-                                }
-                            }
-                            EditorAction::SaveProject => {
-                                self.save_editor_project();
-                            }
-                            EditorAction::LoadProject => {
-                                self.load_editor_project();
-                            }
-                            EditorAction::SwitchChannel(idx) => {
-                                // Instant switch: ZERO viewport reload, ZERO camera reset!
-                                self.editor.switch_channel(idx);
-                                self.preview_glb = self.editor.active_model_glb.clone();
-                            }
-                            EditorAction::FocusChannel(idx) => {
-                                self.editor.switch_channel(idx);
-                                self.preview_glb = self.editor.active_model_glb.clone();
-                                self.focus_camera_on_channel(idx);
-                            }
-                            EditorAction::PlaceActiveAtCamera => {
-                                self.place_active_model_at_camera();
-                            }
-                            EditorAction::AddChannel => {
-                                self.editor.add_channel();
-                                self.sync_editor_channel_pool();
-                            }
-                            EditorAction::RemoveChannel(idx) => {
-                                self.editor.remove_channel(idx);
-                                self.sync_editor_channel_pool();
-                            }
-                            EditorAction::ResetMapLights => {
-                                if let Some(map) = self.editor.bg_path.clone() {
-                                    self.pending_map_setup = Some(map);
-                                    self.poll_map_auto_setup();
-                                }
-                            }
-                            EditorAction::ApplySavedBackground(bg) => {
-                                self.apply_saved_background_to_editor(&bg);
-                            }
-                            EditorAction::PlaceInLobby(env_origin) => {
-                                self.editor.env_pos = env_origin;
-                                let mut vp = self.viewport_settings.lock().unwrap();
-                                vp.env_pos = env_origin;
-                                viewport3d::frame_camera_on_lobby_origin(&mut vp);
-                            }
-                        }
+                        self.draw_editor_page(
+                            ui,
+                            app::editor_page::EditorPageInputs {
+                                local_glbs: &local_glbs,
+                                local_maps: &local_maps,
+                                scenes: &scenes,
+                                vp_anims: &vp_anims,
+                                bone_names: &bone_names,
+                                local_particles: &local_particles,
+                                vpk_particles: &vpk_particles,
+                                busy,
+                            },
+                        );
                     }
 
                     WorkspacePage::Animator => {
@@ -893,6 +474,7 @@ impl eframe::App for StudioApp {
                         let mut anim_action = AnimatorAction::None;
                         ui.allocate_ui(egui::vec2(ui.available_width(), top_h), |ui| {
                             ui.columns(2, |cols| {
+                                crate::ui_kit::clip_columns(cols);
                                 anim_action = draw_animator_left_panel(
                                     &mut cols[0],
                                     &mut self.animator,
@@ -1076,6 +658,18 @@ impl eframe::App for StudioApp {
                     }
 
                     WorkspacePage::Viewer => {
+                        let tabs: Vec<crate::ui_kit::Tab<ViewerTab>> = [
+                            (ViewerTab::Library, Icon::ViewInAr, "tab_library"),
+                            (ViewerTab::BrowseVpk, Icon::DeployedCode, "tab_browse_vpk"),
+                            (ViewerTab::Sources, Icon::Sync, "tab_sources"),
+                        ]
+                        .into_iter()
+                        .map(|(t, ic, k)| crate::ui_kit::Tab::new(t, ic, self.i18n.t(k)))
+                        .collect();
+                        if let Some(t) = crate::ui_kit::tab_bar(ui, "viewer_tabs", self.viewer_tab, &tabs) {
+                            self.viewer_tab = t;
+                        }
+                        ui.add_space(6.0);
                         self.draw_viewer_page(ui, busy);
                     }
 
@@ -1177,6 +771,7 @@ impl eframe::App for StudioApp {
                             let avail_h = ui.available_height();
                             ui.allocate_ui(egui::vec2(ui.available_width(), avail_h), |ui| {
                                 ui.columns(2, |cols| {
+                                crate::ui_kit::clip_columns(cols);
                                     egui::ScrollArea::vertical()
                                         .id_salt("paint_left_scroll")
                                         .max_height(avail_h)
@@ -1343,5 +938,8 @@ impl eframe::App for StudioApp {
                     }
                 }
             });
+
+        // 5. Help / confirmation windows.
+        self.draw_app_windows(ctx);
     }
 }

@@ -277,13 +277,52 @@ pub fn TEXT_MUTED() -> Color32 {
     active().text_muted
 }
 
+/// Body text size for every widget and label (points, before UI zoom).
+pub const FONT_BODY: f32 = 13.0;
+/// Headings and page titles.
+pub const FONT_HEADING: f32 = 16.0;
+/// Text painted inside compact canvases (timeline clips, badges, rulers).
+pub const FONT_COMPACT: f32 = 11.0;
+/// Height shared by every button, toggle, dropdown and text field.
+pub const BTN_H: f32 = 26.0;
+
+pub fn font_body() -> egui::FontId {
+    egui::FontId::proportional(FONT_BODY)
+}
+
+pub fn font_compact() -> egui::FontId {
+    egui::FontId::proportional(FONT_COMPACT)
+}
+
+pub fn font_mono_compact() -> egui::FontId {
+    egui::FontId::monospace(FONT_COMPACT - 0.5)
+}
+
+pub fn font_heading() -> egui::FontId {
+    egui::FontId::proportional(FONT_HEADING)
+}
+
 /// Apply the theme at `index` to egui and the global palette.
 pub fn apply_theme(ctx: &egui::Context, index: usize) {
     let p = set_active(index);
 
     let mut style = (*ctx.style()).clone();
+    // One type scale for the whole app: every widget and label (including
+    // `.small()` text) uses the body size, headings are one step up.
+    use egui::{FontId, TextStyle};
+    style.text_styles = [
+        (TextStyle::Small, FontId::proportional(FONT_BODY)),
+        (TextStyle::Body, FontId::proportional(FONT_BODY)),
+        (TextStyle::Button, FontId::proportional(FONT_BODY)),
+        (TextStyle::Monospace, FontId::monospace(FONT_BODY - 0.5)),
+        (TextStyle::Heading, FontId::proportional(FONT_HEADING)),
+    ]
+    .into();
     style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-    style.spacing.button_padding = Vec2::new(10.0, 5.0);
+    style.spacing.button_padding = Vec2::new(10.0, 4.0);
+    // Every regular button / combo / text field shares this height.
+    style.spacing.interact_size = Vec2::new(40.0, BTN_H);
+    style.spacing.combo_height = 320.0;
     style.spacing.window_margin = egui::Margin::same(10.0);
     style.spacing.indent = 14.0;
 
@@ -356,12 +395,14 @@ pub fn primary_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(egui::RichText::new(label).color(Color32::WHITE).strong())
         .fill(ACCENT_BLUE())
         .rounding(Rounding::same(6.0))
+        .min_size(Vec2::new(0.0, BTN_H))
 }
 
 pub fn accent_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(egui::RichText::new(label).color(active().accent_ink).strong())
         .fill(ACCENT_AMBER())
         .rounding(Rounding::same(6.0))
+        .min_size(Vec2::new(0.0, BTN_H))
 }
 
 /// Ink colour to draw on top of the amber accent for the current theme.

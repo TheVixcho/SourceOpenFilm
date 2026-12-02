@@ -736,6 +736,31 @@ impl StudioApp {
                 }
             });
 
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.label(self.i18n.t("set_ui_scale"));
+            let label = |v: f32| {
+                if v <= 0.0 {
+                    self.i18n.t("set_ui_scale_auto")
+                } else {
+                    format!("{:.0} %", v * 100.0)
+                }
+            };
+            let mut val = self.cfg.ui_scale;
+            egui::ComboBox::from_id_salt("ui_scale_combo")
+                .selected_text(label(val))
+                .show_ui(ui, |ui| {
+                    for v in [0.0_f32, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5] {
+                        ui.selectable_value(&mut val, v, label(v));
+                    }
+                });
+            if val != self.cfg.ui_scale {
+                self.cfg.ui_scale = val;
+                self.save_config();
+            }
+        });
+        ui.label(egui::RichText::new(self.i18n.t("set_ui_scale_hint")).small().color(theme::TEXT_MUTED()));
+
         if let Some(i) = chosen {
             let id = theme::id_of(i).to_string();
             if id != self.cfg.theme {
@@ -923,14 +948,14 @@ impl StudioApp {
             egui::pos2(rect.left() + pad + 2.0, foot_y),
             egui::Align2::LEFT_TOP,
             name,
-            egui::FontId::proportional(12.5),
+            crate::theme::font_body(),
             theme::TEXT_PRIMARY(),
         );
         painter.text(
             egui::pos2(rect.left() + pad + 2.0, foot_y + 16.0),
             egui::Align2::LEFT_TOP,
             tag,
-            egui::FontId::proportional(10.0),
+            crate::theme::font_compact(),
             theme::TEXT_MUTED(),
         );
         // Palette dots (root / panel / blue / amber).
@@ -954,7 +979,7 @@ impl StudioApp {
             };
             let galley = painter.layout_no_wrap(
                 label.clone(),
-                egui::FontId::proportional(9.5),
+                crate::theme::font_compact(),
                 egui::Color32::WHITE,
             );
             let bw = galley.size().x + 12.0;
@@ -972,7 +997,7 @@ impl StudioApp {
                 badge.center(),
                 egui::Align2::CENTER_CENTER,
                 label,
-                egui::FontId::proportional(9.5),
+                crate::theme::font_compact(),
                 fg,
             );
         }

@@ -447,6 +447,7 @@ pub(crate) fn load_paths_config() -> PathsConfig {
         theme: "dark".to_string(),
         update_channel: "release".to_string(),
         user_folders: Vec::new(),
+        ui_scale: 0.0,
     };
     if let Ok(json) = serde_json::to_string_pretty(&cfg) {
         let _ = fs::create_dir_all(root.join("config"));

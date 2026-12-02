@@ -283,18 +283,18 @@ impl StudioApp {
         }
 
         theme::card_frame().show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for (cat, icon, key) in [
-                    (LibCat::Backgrounds, Icon::Public, "lib2_backgrounds"),
-                    (LibCat::Characters, Icon::Person, "lib2_characters"),
-                    (LibCat::Props, Icon::ViewInAr, "lib2_props"),
-                    (LibCat::Vfx, Icon::AutoAwesome, "lib2_vfx"),
-                ] {
-                    if ui.add(icons::toggle_button(&ctx, self.library.cat == cat, icon, &self.i18n.t(key))).clicked() {
-                        self.library.cat = cat;
-                    }
-                }
-            });
+            let tabs: Vec<crate::ui_kit::Tab<LibCat>> = [
+                (LibCat::Backgrounds, Icon::Public, "lib2_backgrounds"),
+                (LibCat::Characters, Icon::Person, "lib2_characters"),
+                (LibCat::Props, Icon::ViewInAr, "lib2_props"),
+                (LibCat::Vfx, Icon::AutoAwesome, "lib2_vfx"),
+            ]
+            .into_iter()
+            .map(|(c, ic, k)| crate::ui_kit::Tab::new(c, ic, self.i18n.t(k)))
+            .collect();
+            if let Some(c) = crate::ui_kit::tab_bar(ui, "library_cats", self.library.cat, &tabs) {
+                self.library.cat = c;
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.library.search)
                     .hint_text(self.i18n.t("lib2_search"))
@@ -420,13 +420,13 @@ impl StudioApp {
                                         p.image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                     }
                                     None => {
-                                        p.text(r.center(), egui::Align2::CENTER_CENTER, "…", egui::FontId::proportional(18.0), theme::TEXT_MUTED());
+                                        p.text(r.center(), egui::Align2::CENTER_CENTER, "…", crate::theme::font_heading(), theme::TEXT_MUTED());
                                     }
                                 }
                                 if let Some(b) = badge {
                                     let br = egui::Rect::from_min_size(r.left_top() + egui::vec2(4.0, 4.0), egui::vec2(30.0, 14.0));
                                     p.rect_filled(br, 3.0, egui::Color32::from_black_alpha(170));
-                                    p.text(br.center(), egui::Align2::CENTER_CENTER, b, egui::FontId::monospace(9.0), theme::ACCENT_AMBER());
+                                    p.text(br.center(), egui::Align2::CENTER_CENTER, b, crate::theme::font_mono_compact(), theme::ACCENT_AMBER());
                                 }
                                 p.rect_stroke(r, 5.0, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()));
                                 ui.add(egui::Label::new(egui::RichText::new(&label).small()).truncate());

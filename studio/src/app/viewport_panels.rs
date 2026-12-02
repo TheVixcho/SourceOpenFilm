@@ -52,100 +52,107 @@ impl StudioApp {
                         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
                         ui.label(egui::RichText::new(format!("· {}", name)).color(theme::TEXT_MUTED()));
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ctx = ui.ctx().clone();
-                        if ui.add(icons::small_button(&ctx, Icon::Refresh, &self.i18n.t("vp_reset"))).clicked() {
+                });
+
+                // Toolbar: wraps on narrow windows instead of overflowing; camera
+                // presets and display toggles live in dropdown menus.
+                ui.horizontal_wrapped(|ui| {
+                    let ctx = ui.ctx().clone();
+                    let view_btn = icons::button(&ctx, Icon::Videocam, &self.i18n.t("vp_view_menu"));
+                    egui::menu::menu_custom_button(ui, view_btn, |ui| {
+                        ui.set_min_width(170.0);
+                        if ui.add(icons::button(&ctx, Icon::Refresh, &self.i18n.t("vp_reset"))).clicked() {
                             vp.yaw = 0.45;
                             vp.pitch = 0.18;
                             vp.pan_x = 0.0;
                             vp.pan_y = 0.0;
                             vp.pan_z = 0.0;
+                            ui.close_menu();
                         }
-                        if ui.button(self.i18n.t("vp_back")).clicked() {
-                            vp.yaw = std::f32::consts::PI;
-                            vp.pitch = 0.15;
-                        }
-                        if ui.button(self.i18n.t("vp_side")).clicked() {
-                            vp.yaw = std::f32::consts::FRAC_PI_2;
-                            vp.pitch = 0.15;
-                        }
-                        if ui.button(self.i18n.t("vp_front")).clicked() {
-                            vp.yaw = 0.0;
-                            vp.pitch = 0.15;
-                        }
-                        if ui.add(icons::small_toggle_button(&ctx, vp.auto_rotate, Icon::Rotate360, &self.i18n.t("vp_autorotate"))).clicked() {
-                            vp.auto_rotate = !vp.auto_rotate;
-                        }
-                        if ui.add(icons::small_toggle_button(&ctx, vp.show_skeleton, Icon::AccessibilityNew, &self.i18n.t("vp_skeleton"))).clicked() {
-                            vp.show_skeleton = !vp.show_skeleton;
-                        }
-                        if ui.add(icons::small_toggle_button(&ctx, vp.show_grid, Icon::GridOn, &self.i18n.t("vp_grid"))).clicked() {
-                            vp.show_grid = !vp.show_grid;
-                        }
-                        if editor_mode {
-                            if ui
-                                .add(icons::small_button(&ctx, Icon::CenterFocusStrong, &self.i18n.t("ed_place_at_cam_btn")))
-                                .on_hover_text(self.i18n.t("ed_place_at_cam_hint"))
-                                .clicked()
-                            {
-                                req_place_at_cam = true;
-                            }
-                            if ui
-                                .add(icons::small_toggle_button(
-                                    &ctx,
-                                    self.editor.move_model_mode,
-                                    Icon::OpenWith,
-                                    &self.i18n.t("ed_move_3d_btn"),
-                                ))
-                                .on_hover_text(self.i18n.t("ed_move_3d_hint"))
-                                .clicked()
-                            {
-                                self.editor.move_model_mode = !self.editor.move_model_mode;
-                            }
-                            // Mouse mode: camera vs bones, and joint limits lock.
-                            if ui
-                                .add(icons::small_toggle_button(
-                                    &ctx,
-                                    self.editor.bone_limits,
-                                    Icon::Key,
-                                    &self.i18n.t("ed_bone_limits_btn"),
-                                ))
-                                .on_hover_text(self.i18n.t("ed_bone_limits_tip"))
-                                .clicked()
-                            {
-                                self.editor.bone_limits = !self.editor.bone_limits;
-                            }
-                            let bones_mode = self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
-                            let (mm_icon, mm_lbl) = if bones_mode {
-                                (Icon::AccessibilityNew, self.i18n.t("ed_mouse_bones"))
-                            } else {
-                                (Icon::Videocam, self.i18n.t("ed_mouse_camera"))
-                            };
-                            if ui
-                                .add(icons::small_toggle_button(&ctx, bones_mode, mm_icon, &mm_lbl))
-                                .on_hover_text(self.i18n.t("ed_mouse_mode_tip"))
-                                .clicked()
-                            {
-                                self.editor.mouse_mode = if bones_mode {
-                                    editor::bone_pose::MouseMode::Camera
-                                } else {
-                                    editor::bone_pose::MouseMode::Bones
-                                };
+                        ui.separator();
+                        for (key, yaw) in [
+                            ("vp_front", 0.0_f32),
+                            ("vp_side", std::f32::consts::FRAC_PI_2),
+                            ("vp_back", std::f32::consts::PI),
+                        ] {
+                            if ui.button(self.i18n.t(key)).clicked() {
+                                vp.yaw = yaw;
+                                vp.pitch = 0.15;
+                                ui.close_menu();
                             }
                         }
                     });
+                    let show_btn = icons::button(&ctx, Icon::Visibility, &self.i18n.t("vp_show_menu"));
+                    egui::menu::menu_custom_button(ui, show_btn, |ui| {
+                        ui.set_min_width(170.0);
+                        ui.checkbox(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
+                        ui.checkbox(&mut vp.show_skeleton, self.i18n.t("vp_skeleton"));
+                        ui.checkbox(&mut vp.show_grid, self.i18n.t("vp_grid"));
+                    });
+                    if editor_mode {
+                        ui.separator();
+                        if ui
+                            .add(icons::small_button(&ctx, Icon::CenterFocusStrong, &self.i18n.t("ed_place_at_cam_btn")))
+                            .on_hover_text(self.i18n.t("ed_place_at_cam_hint"))
+                            .clicked()
+                        {
+                            req_place_at_cam = true;
+                        }
+                        if ui
+                            .add(icons::small_toggle_button(
+                                &ctx,
+                                self.editor.move_model_mode,
+                                Icon::OpenWith,
+                                &self.i18n.t("ed_move_3d_btn"),
+                            ))
+                            .on_hover_text(self.i18n.t("ed_move_3d_hint"))
+                            .clicked()
+                        {
+                            self.editor.move_model_mode = !self.editor.move_model_mode;
+                        }
+                        let bones_mode = self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
+                        let (mm_icon, mm_lbl) = if bones_mode {
+                            (Icon::AccessibilityNew, self.i18n.t("ed_mouse_bones"))
+                        } else {
+                            (Icon::Videocam, self.i18n.t("ed_mouse_camera"))
+                        };
+                        if ui
+                            .add(icons::small_toggle_button(&ctx, bones_mode, mm_icon, &mm_lbl))
+                            .on_hover_text(self.i18n.t("ed_mouse_mode_tip"))
+                            .clicked()
+                        {
+                            self.editor.mouse_mode = if bones_mode {
+                                editor::bone_pose::MouseMode::Camera
+                            } else {
+                                editor::bone_pose::MouseMode::Bones
+                            };
+                        }
+                        if ui
+                            .add(icons::small_toggle_button(
+                                &ctx,
+                                self.editor.bone_limits,
+                                Icon::Key,
+                                &self.i18n.t("ed_bone_limits_btn"),
+                            ))
+                            .on_hover_text(self.i18n.t("ed_bone_limits_tip"))
+                            .clicked()
+                        {
+                            self.editor.bone_limits = !self.editor.bone_limits;
+                        }
+                    }
                 });
 
                 ui.horizontal_wrapped(|ui| {
                     let ctx = ui.ctx().clone();
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::RaytracedLook, self.i18n.t("vp_mode_rt"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Clay, self.i18n.t("vp_mode_clay"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Unlit, self.i18n.t("vp_mode_unlit"));
-                    if vp.render_mode == RenderMode::Deadlock {
+                    render_mode_menu(ui, "main_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
+                    if matches!(vp.render_mode, RenderMode::Deadlock | RenderMode::Stylized) {
                         ui.separator();
-                        if ui.add(icons::small_toggle_button(&ctx, self.show_deadlock_style_bar, Icon::Tune, &self.i18n.t("dl_style_btn"))).clicked() {
+                        let style_lbl = if vp.render_mode == RenderMode::Stylized {
+                            self.i18n.t("st_style_btn")
+                        } else {
+                            self.i18n.t("dl_style_btn")
+                        };
+                        if ui.add(icons::small_toggle_button(&ctx, self.show_deadlock_style_bar, Icon::Tune, &style_lbl)).clicked() {
                             self.show_deadlock_style_bar = !self.show_deadlock_style_bar;
                         }
                     }
@@ -160,6 +167,9 @@ impl StudioApp {
                     }
                 });
 
+                if vp.render_mode == RenderMode::Stylized && self.show_deadlock_style_bar {
+                    stylized_style_bar(ui, &mut vp.stylized_style, &self.i18n);
+                }
                 if vp.render_mode == RenderMode::Deadlock && self.show_deadlock_style_bar {
                     egui::Frame::none()
                         .fill(theme::BG_DARK())
@@ -207,7 +217,7 @@ impl StudioApp {
                                     ("hideout_warm", "dl_preset_hideout"),
                                     ("noir_comic", "dl_preset_noir"),
                                 ] {
-                                    if ui.small_button(self.i18n.t(pkey)).clicked() {
+                                    if ui.button(self.i18n.t(pkey)).clicked() {
                                         vp.deadlock_style = DeadlockStyle::preset(pid);
                                     }
                                 }
@@ -502,7 +512,7 @@ impl StudioApp {
                         dp.rect_stroke(render_rect.shrink(2.0), 4.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
                         if let Some(p) = response.hover_pos() {
                             dp.circle_stroke(p, 10.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
-                            dp.text(p + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, self.i18n.t("lib2_drop_here"), egui::FontId::proportional(12.0), theme::ACCENT_GREEN());
+                            dp.text(p + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, self.i18n.t("lib2_drop_here"), crate::theme::font_body(), theme::ACCENT_GREEN());
                         }
                     }
                     if editor_mode {
@@ -536,7 +546,7 @@ impl StudioApp {
                             }
                             if let Some(h) = hover_joint {
                                 if let Some(pos) = response.hover_pos() {
-                                    jp.text(pos + egui::vec2(10.0, -12.0), egui::Align2::LEFT_BOTTOM, h, egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                                    jp.text(pos + egui::vec2(10.0, -12.0), egui::Align2::LEFT_BOTTOM, h, crate::theme::font_compact(), egui::Color32::WHITE);
                                 }
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                             }
@@ -633,7 +643,7 @@ impl StudioApp {
                                 tag_r.center(),
                                 egui::Align2::CENTER_CENTER,
                                 tag_txt,
-                                egui::FontId::proportional(11.0),
+                                crate::theme::font_compact(),
                                 egui::Color32::WHITE,
                             );
                         }
@@ -666,7 +676,7 @@ impl StudioApp {
                             badge.center(),
                             egui::Align2::CENTER_CENTER,
                             txt,
-                            egui::FontId::proportional(12.0),
+                            crate::theme::font_body(),
                             theme::ACCENT_AMBER(),
                         );
                         badge_y += 32.0;
@@ -684,7 +694,7 @@ impl StudioApp {
                             badge.center(),
                             egui::Align2::CENTER_CENTER,
                             txt,
-                            egui::FontId::proportional(12.0),
+                            crate::theme::font_body(),
                             theme::ACCENT_BLUE(),
                         );
                     }
@@ -711,7 +721,7 @@ impl StudioApp {
                             render_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             self.i18n.t("ed_empty_viewport_hint"),
-                            egui::FontId::proportional(13.5),
+                            crate::theme::font_body(),
                             theme::TEXT_MUTED(),
                         );
                     } else if editor_mode {
@@ -738,7 +748,7 @@ impl StudioApp {
                                 pill.left_center() + egui::vec2(8.0, 0.0),
                                 egui::Align2::LEFT_CENTER,
                                 txt,
-                                egui::FontId::proportional(11.5),
+                                crate::theme::font_compact(),
                                 egui::Color32::WHITE,
                             );
                         }
@@ -749,7 +759,7 @@ impl StudioApp {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         self.i18n.t("vp_empty"),
-                        egui::FontId::proportional(14.0),
+                        crate::theme::font_body(),
                         theme::TEXT_MUTED(),
                     );
                 }
@@ -840,11 +850,7 @@ impl StudioApp {
                     ui.colored_label(theme::ACCENT_GREEN(), format!("· {b}"));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::RaytracedLook, self.i18n.t("vp_mode_rt"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Clay, self.i18n.t("vp_mode_clay"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Unlit, self.i18n.t("vp_mode_unlit"));
+                    render_mode_menu(ui, "animator_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
                     ui.separator();
                     if in_face_editor {
                         ui.toggle_value(&mut self.animator.face_mirror, self.i18n.t("an_face_mirror"));
@@ -873,15 +879,15 @@ impl StudioApp {
                     req_focus_body = true;
                 }
                 ui.separator();
-                if ui.small_button(self.i18n.t("vp_front")).clicked() {
+                if ui.button(self.i18n.t("vp_front")).clicked() {
                     vp.yaw = 0.0;
                     vp.pitch = 0.04;
                 }
-                if ui.small_button(self.i18n.t("vp_side")).clicked() {
+                if ui.button(self.i18n.t("vp_side")).clicked() {
                     vp.yaw = std::f32::consts::FRAC_PI_2;
                     vp.pitch = 0.04;
                 }
-                if ui.small_button(self.i18n.t("vp_back")).clicked() {
+                if ui.button(self.i18n.t("vp_back")).clicked() {
                     vp.yaw = std::f32::consts::PI;
                     vp.pitch = 0.06;
                 }
@@ -1226,7 +1232,7 @@ impl StudioApp {
                             pill.center(),
                             egui::Align2::CENTER_CENTER,
                             txt,
-                            egui::FontId::proportional(11.0),
+                            crate::theme::font_compact(),
                             egui::Color32::WHITE,
                         );
                     }
@@ -1272,7 +1278,7 @@ impl StudioApp {
                             pill.center(),
                             egui::Align2::CENTER_CENTER,
                             hname,
-                            egui::FontId::monospace(10.5),
+                            crate::theme::font_mono_compact(),
                             egui::Color32::WHITE,
                         );
                     }
@@ -1285,7 +1291,7 @@ impl StudioApp {
                         badge.center(),
                         egui::Align2::CENTER_CENTER,
                         format!("{} {}…", self.i18n.t("vp_loading"), fname),
-                        egui::FontId::proportional(13.0),
+                        crate::theme::font_body(),
                         theme::ACCENT_AMBER(),
                     );
                 } else if self.animator.model_glb.is_none() {
@@ -1293,7 +1299,7 @@ impl StudioApp {
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
                         self.i18n.t("an_empty_model"),
-                        egui::FontId::proportional(13.5),
+                        crate::theme::font_body(),
                         theme::TEXT_MUTED(),
                     );
                 }
@@ -1342,21 +1348,26 @@ impl StudioApp {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Unlit, self.i18n.t("vp_mode_unlit"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
+                    // Clay hides albedo, so it is not offered while painting.
+                    render_mode_menu(
+                        ui,
+                        "paint_vp",
+                        &mut vp.render_mode,
+                        &[RenderMode::Deadlock, RenderMode::Stylized, RenderMode::RaytracedLook, RenderMode::Shaded, RenderMode::Unlit],
+                        &self.i18n,
+                    );
                     ui.separator();
                     ui.toggle_value(&mut vp.auto_rotate, self.i18n.t("vp_autorotate"));
                     ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
-                    if ui.small_button(self.i18n.t("vp_back")).clicked() {
+                    if ui.button(self.i18n.t("vp_back")).clicked() {
                         vp.yaw = std::f32::consts::PI;
                         vp.pitch = 0.06;
                     }
-                    if ui.small_button(self.i18n.t("vp_side")).clicked() {
+                    if ui.button(self.i18n.t("vp_side")).clicked() {
                         vp.yaw = std::f32::consts::FRAC_PI_2;
                         vp.pitch = 0.04;
                     }
-                    if ui.small_button(self.i18n.t("vp_front")).clicked() {
+                    if ui.button(self.i18n.t("vp_front")).clicked() {
                         vp.yaw = 0.0;
                         vp.pitch = 0.04;
                     }
@@ -1490,7 +1501,7 @@ impl StudioApp {
                     badge.center(),
                     egui::Align2::CENTER_CENTER,
                     format!("{} {}…", self.i18n.t("vp_loading"), fname),
-                    egui::FontId::proportional(13.0),
+                    crate::theme::font_body(),
                     theme::ACCENT_AMBER(),
                 );
             }

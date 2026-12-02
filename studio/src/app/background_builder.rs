@@ -368,11 +368,11 @@ impl StudioApp {
                     if ui.add(icons::small_button(ctx, Icon::Delete, &i18n.t("bgb_delete"))).clicked() {
                         del = true;
                     }
-                    if ui.small_button(i18n.t("bgb_reset_rot")).clicked() {
+                    if ui.button(i18n.t("bgb_reset_rot")).clicked() {
                         p.rot_deg = [0.0; 3];
                         p.scale = 1.0;
                     }
-                    if snap > 0.0 && ui.small_button(i18n.t("bgb_snap_now")).clicked() {
+                    if snap > 0.0 && ui.button(i18n.t("bgb_snap_now")).clicked() {
                         p.pos = [snap_v(p.pos[0], snap), snap_v(p.pos[1], snap), snap_v(p.pos[2], snap)];
                     }
                 });
@@ -425,7 +425,7 @@ impl StudioApp {
                     save_clicked = true;
                     send_to_editor = true;
                 }
-                if ui.small_button(i18n.t("bgb_new")).clicked() {
+                if ui.button(i18n.t("bgb_new")).clicked() {
                     b.clear();
                 }
             });
@@ -482,8 +482,7 @@ impl StudioApp {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut vp = self.bg_settings.lock().unwrap();
                     ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Shaded, self.i18n.t("vp_mode_shaded"));
-                    ui.selectable_value(&mut vp.render_mode, RenderMode::Deadlock, self.i18n.t("vp_mode_deadlock"));
+                    render_mode_menu(ui, "bgb_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
                 });
             });
 
@@ -631,7 +630,7 @@ impl StudioApp {
                         r.left_top() + egui::vec2(0.0, -2.0),
                         egui::Align2::LEFT_BOTTOM,
                         &g.name,
-                        egui::FontId::proportional(12.0),
+                        crate::theme::font_body(),
                         theme::ACCENT_AMBER(),
                     );
                 }
@@ -656,7 +655,7 @@ impl StudioApp {
             if let Some(text) = status {
                 let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width().min(420.0), 34.0));
                 painter.rect_filled(badge, 6.0, egui::Color32::from_black_alpha(190));
-                painter.text(badge.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(13.0), theme::ACCENT_AMBER());
+                painter.text(badge.center(), egui::Align2::CENTER_CENTER, text, crate::theme::font_body(), theme::ACCENT_AMBER());
             }
         });
     }

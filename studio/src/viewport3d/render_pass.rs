@@ -80,6 +80,7 @@ impl ViewportRenderer {
                 show_alt_bodygroups,
                 face_cal_offset,
                 deadlock_style,
+                stylized_style,
                 use_editor_channels,
                 active_channel_id,
                 editor_channels,
@@ -143,6 +144,7 @@ impl ViewportRenderer {
                     g.show_alt_bodygroups,
                     g.face_cal_offset,
                     g.deadlock_style,
+                    g.stylized_style,
                     g.use_editor_channels,
                     g.active_channel_id,
                     if g.use_editor_channels {
@@ -172,6 +174,8 @@ impl ViewportRenderer {
                 RenderMode::RaytracedLook => gl.clear_color(0.055, 0.062, 0.082, 1.0),
                 RenderMode::Deadlock => gl.clear_color(0.082, 0.090, 0.126, 1.0),
                 RenderMode::Unlit => gl.clear_color(0.11, 0.12, 0.145, 1.0),
+                // Warm paper tone so the ink contours read like a drawing.
+                RenderMode::Stylized => gl.clear_color(0.925, 0.905, 0.862, 1.0),
                 _ => gl.clear_color(0.085, 0.095, 0.12, 1.0),
             }
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
@@ -231,6 +235,9 @@ impl ViewportRenderer {
             let far = (distance * 25.0).max(4000.0).min(100_000.0);
             let proj = Mat4::perspective_rh_gl(fov_deg.clamp(15.0, 110.0).to_radians(), aspect, near, far);
             let vp = proj * view;
+            // Kept for the post pass, which linearizes depth to trace ink contours.
+            let depth_near_far = (near, far);
+            let stylized = render_mode == RenderMode::Stylized;
 
             if draw_overlays && show_grid {
                 gl.use_program(Some(self.line_program));
@@ -238,10 +245,20 @@ impl ViewportRenderer {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }
                 if let Some(loc) = gl.get_uniform_location(self.line_program, "u_color") {
-                    gl.uniform_4_f32(Some(&loc), 0.24, 0.28, 0.36, 1.0);
+                    if stylized {
+                        gl.uniform_4_f32(Some(&loc), 0.70, 0.67, 0.62, 1.0);
+                    } else {
+                        gl.uniform_4_f32(Some(&loc), 0.24, 0.28, 0.36, 1.0);
+                    }
+                }
+                // In Stylized mode the grid must not write depth, or every grid
+                // line would get traced as an ink contour by the post pass.
+                if stylized {
+                    gl.depth_mask(false);
                 }
                 gl.bind_vertex_array(Some(self.grid_vao));
                 gl.draw_arrays(glow::LINES, 0, self.grid_vertex_count);
+                gl.depth_mask(true);
             }
 
             let mode_int = match render_mode {
@@ -250,6 +267,7 @@ impl ViewportRenderer {
                 RenderMode::Clay => 2,
                 RenderMode::RaytracedLook => 3,
                 RenderMode::Deadlock => 4,
+                RenderMode::Stylized => 5,
             };
 
             let active_skybox = if use_editor_channels && bg_kind == BackgroundKind::Env3D {
@@ -281,11 +299,45 @@ impl ViewportRenderer {
                 gl.depth_func(glow::LESS);
             }
 
-            // Collect world-transformed lights & atmospheric particle emitters from the active 3D map.
+            // Collect world-transformed lights & VFX emitters embedded in the active 3D map
+            // and in loaded models. The VFX catalog is published to the UI every frame
+            // (even while map FX are off) so each emitter can be resized / hidden / removed.
             let mut active_map_lights: Vec<SceneLight> = Vec::new();
             let mut active_map_particles: Vec<(Mat4, f32, ParticleEmitter)> = Vec::new();
-            let map_lights_as_custom = self.settings.lock().map(|g| g.map_lights_as_custom).unwrap_or(false);
-            if use_map_lights || map_lights_as_custom {
+            let (map_lights_as_custom, fx_overrides, vfx_highlight) = self
+                .settings
+                .lock()
+                .map(|g| (g.map_lights_as_custom, g.scene_fx_overrides.clone(), g.vfx_highlight.clone()))
+                .unwrap_or_default();
+            let map_fx_on = use_map_lights || map_lights_as_custom;
+            let mut fx_catalog: Vec<SceneFxEntry> = Vec::new();
+            let mut highlight_pos: Option<Vec3> = None;
+            {
+                let mut gather = |source: SceneFxSource,
+                                  emitters: &[ParticleEmitter],
+                                  mat: Mat4,
+                                  scl: f32,
+                                  out: &mut Vec<(Mat4, f32, ParticleEmitter)>| {
+                    for (i, em) in emitters.iter().enumerate() {
+                        let key = SceneFxEntry::make_key(&source, i, &em.name);
+                        if vfx_highlight.as_deref() == Some(key.as_str()) {
+                            highlight_pos = Some(mat.transform_point3(Vec3::from(em.pos)));
+                        }
+                        let mut e = em.clone();
+                        if let Some(ov) = fx_overrides.get(&key) {
+                            ov.apply(&mut e);
+                        }
+                        fx_catalog.push(SceneFxEntry {
+                            key,
+                            source: source.clone(),
+                            name: em.name.clone(),
+                            color: em.color,
+                        });
+                        if map_fx_on {
+                            out.push((mat, scl, e));
+                        }
+                    }
+                };
                 if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                     if let Some(ref env) = self.env_scene {
                         let scl = env_scale.max(0.005);
@@ -294,14 +346,12 @@ impl ViewportRenderer {
                             Quat::from_rotation_y(env_rot_y.to_radians()),
                             Vec3::from(env_pos),
                         );
-                        if !map_lights_as_custom {
+                        if map_fx_on && !map_lights_as_custom {
                             for l in &env.map_lights {
                                 active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
                             }
                         }
-                        for em in &env.map_particles {
-                            active_map_particles.push((env_mat, scl, em.clone()));
-                        }
+                        gather(SceneFxSource::Map, &env.map_particles, env_mat, scl, &mut active_map_particles);
                     }
                 }
                 if use_editor_channels {
@@ -325,21 +375,31 @@ impl ViewportRenderer {
                                 ch_q,
                                 Vec3::from(ch.pos),
                             );
-                            for l in &sc.map_lights {
-                                active_map_lights.push(Self::transform_map_light(l, ch_mat, ch_scl));
+                            if map_fx_on {
+                                for l in &sc.map_lights {
+                                    active_map_lights.push(Self::transform_map_light(l, ch_mat, ch_scl));
+                                }
                             }
-                            for em in &sc.map_particles {
-                                active_map_particles.push((ch_mat, ch_scl, em.clone()));
-                            }
+                            gather(SceneFxSource::Channel(ch.id), &sc.map_particles, ch_mat, ch_scl, &mut active_map_particles);
                         }
                     }
                 } else if let Some(ref sc) = self.scene {
-                    for l in &sc.map_lights {
-                        active_map_lights.push(Self::transform_map_light(l, char_matrix, char_scl));
+                    if map_fx_on {
+                        for l in &sc.map_lights {
+                            active_map_lights.push(Self::transform_map_light(l, char_matrix, char_scl));
+                        }
                     }
-                    for em in &sc.map_particles {
-                        active_map_particles.push((char_matrix, char_scl, em.clone()));
-                    }
+                    gather(SceneFxSource::Model, &sc.map_particles, char_matrix, char_scl, &mut active_map_particles);
+                }
+            }
+            if let Some(key) = vfx_highlight.as_deref() {
+                if let Some(idx) = key.strip_prefix("user::").and_then(|i| i.parse::<usize>().ok()) {
+                    highlight_pos = particles_snap.get(idx).map(|em| Vec3::from(em.pos));
+                }
+            }
+            if let Ok(mut g) = self.settings.lock() {
+                if g.scene_fx_catalog != fx_catalog {
+                    g.scene_fx_catalog = fx_catalog;
                 }
             }
 
@@ -499,7 +559,7 @@ impl ViewportRenderer {
                     gl.use_program(Some(self.program));
                     Self::upload_model_fx(gl, self.program, &self.settings.lock().unwrap().env_fx.clone());
                     Self::upload_facial_uniforms_prog(gl, self.program, None, None);
-                    Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
+                    Self::upload_style_uniforms(gl, self.program, deadlock_style, stylized_style);
                     Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                     Self::bind_scene_env_maps(gl, self.program, Some(env), env.map_fog, self.black_tex, self.white_tex);
@@ -660,7 +720,7 @@ impl ViewportRenderer {
                 // Shared shader program setup across all persistent Editor channels.
                 gl.use_program(Some(self.program));
                 Self::upload_model_fx(gl, self.program, &ModelFx::default());
-                Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
+                Self::upload_style_uniforms(gl, self.program, deadlock_style, stylized_style);
                 Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
@@ -1399,7 +1459,7 @@ impl ViewportRenderer {
                 Self::upload_model_fx(gl, self.program, &ModelFx::default());
                 let active_face_cal = scene.face_cal.with_offset(face_cal_offset);
                 Self::upload_facial_uniforms_prog(gl, self.program, Some(&active_face_cal), active_facial);
-                Self::upload_deadlock_style_uniforms(gl, self.program, deadlock_style);
+                Self::upload_style_uniforms(gl, self.program, deadlock_style, stylized_style);
                 Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 Self::bind_scene_env_maps(gl, self.program, Some(scene), scene.map_fog, self.black_tex, self.white_tex);
@@ -1669,6 +1729,40 @@ impl ViewportRenderer {
                 gl.disable(glow::BLEND);
             }
 
+            // Selected VFX marker: amber 3D cross + ring so the user sees which
+            // emitter the VFX panel is editing.
+            if draw_overlays {
+                if let Some(hp) = highlight_pos {
+                    let r = (distance * 0.045).clamp(0.08, 6.0);
+                    let mut pts: Vec<[f32; 3]> = Vec::with_capacity(6 + 64);
+                    for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                        pts.push((hp - axis * r).to_array());
+                        pts.push((hp + axis * r).to_array());
+                    }
+                    let n = 32;
+                    for i in 0..n {
+                        let a0 = i as f32 / n as f32 * std::f32::consts::TAU;
+                        let a1 = (i + 1) as f32 / n as f32 * std::f32::consts::TAU;
+                        pts.push((hp + Vec3::new(a0.cos(), 0.0, a0.sin()) * r * 0.75).to_array());
+                        pts.push((hp + Vec3::new(a1.cos(), 0.0, a1.sin()) * r * 0.75).to_array());
+                    }
+                    gl.disable(glow::DEPTH_TEST);
+                    gl.use_program(Some(self.line_program));
+                    if let Some(loc) = gl.get_uniform_location(self.line_program, "u_vp") {
+                        gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.line_program, "u_color") {
+                        gl.uniform_4_f32(Some(&loc), 1.0, 0.72, 0.18, 1.0);
+                    }
+                    gl.bind_vertex_array(Some(self.skel_vao));
+                    gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.skel_vbo));
+                    let bytes = std::slice::from_raw_parts(pts.as_ptr() as *const u8, pts.len() * 12);
+                    gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
+                    gl.draw_arrays(glow::LINES, 0, pts.len() as i32);
+                    gl.enable(glow::DEPTH_TEST);
+                }
+            }
+
             if draw_overlays && use_custom_lights && show_light_gizmos {
                 gl.disable(glow::DEPTH_TEST);
                 gl.use_program(Some(self.line_program));
@@ -1738,6 +1832,36 @@ impl ViewportRenderer {
                 0.0
             };
             let fx_active = if use_post_fx || dl_bloom > 0.01 { 1 } else { 0 };
+            // Stylized ink contours: depth texture on unit 2.
+            let ink_on = stylized && self.fbo_depth.is_some();
+            if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_ink") {
+                if ink_on {
+                    gl.uniform_4_f32(
+                        Some(&loc),
+                        1.0,
+                        stylized_style.line_width.clamp(0.5, 4.0),
+                        stylized_style.line_strength.clamp(0.0, 1.0),
+                        stylized_style.detail_lines.clamp(0.0, 1.0),
+                    );
+                } else {
+                    gl.uniform_4_f32(Some(&loc), 0.0, 1.0, 0.0, 0.0);
+                }
+            }
+            if ink_on {
+                if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_ink_color") {
+                    let c = stylized_style.ink_color;
+                    gl.uniform_3_f32(Some(&loc), c[0], c[1], c[2]);
+                }
+                if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_near_far") {
+                    gl.uniform_2_f32(Some(&loc), depth_near_far.0, depth_near_far.1);
+                }
+                if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_depth") {
+                    gl.uniform_1_i32(Some(&loc), 2);
+                }
+                gl.active_texture(glow::TEXTURE2);
+                gl.bind_texture(glow::TEXTURE_2D, self.fbo_depth);
+                gl.active_texture(glow::TEXTURE0);
+            }
             if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_fx_active") {
                 gl.uniform_1_i32(Some(&loc), fx_active);
             }
@@ -1767,6 +1891,10 @@ impl ViewportRenderer {
             gl.bind_vertex_array(Some(self.quad_vao));
             gl.draw_arrays(glow::TRIANGLES, 0, 6);
             gl.bind_vertex_array(None);
+            if ink_on {
+                gl.active_texture(glow::TEXTURE2);
+                gl.bind_texture(glow::TEXTURE_2D, None);
+            }
             gl.active_texture(glow::TEXTURE1);
             gl.bind_texture(glow::TEXTURE_3D, None);
             gl.active_texture(glow::TEXTURE0);
