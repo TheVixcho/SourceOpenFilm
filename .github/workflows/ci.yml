@@ -150,72 +150,89 @@ jobs:
     needs: build-and-package
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.ref == 'refs/heads/beta' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    # One publish at a time per branch so two quick pushes never get the same beta number.
+    concurrency:
+      group: publish-${{ github.ref }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history + tags for numbering and the changelog
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
-      - name: Read app version & checksums
+      - name: Version, tag, changelog & checksums
         id: meta
+        shell: bash
         run: |
+          set -euo pipefail
+          git fetch --tags --force
           VER=$(grep -m1 '^version' studio/Cargo.toml | cut -d'"' -f2)
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+
+          if [ "${GITHUB_REF}" = "refs/heads/beta" ]; then
+            # v<version>-beta.<n>: n counts up per version (beta.1, beta.2, ...).
+            LAST=$(git tag -l "v${VER}-beta.*" | sed -E 's/.*-beta\.([0-9]+)$/\1/' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)
+            N=$(( ${LAST:-0} + 1 ))
+            TAG="v${VER}-beta.${N}"
+            NAME="SourceOpenFilm v${VER} Beta ${N}"
+            PRERELEASE=true
+            # Changes since the previous build of any kind (beta or release).
+            PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            NAME="SourceOpenFilm ${TAG}"
+            if [[ "${TAG}" == *-* ]]; then PRERELEASE=true; else PRERELEASE=false; fi
+            PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude "${TAG}" HEAD^ 2>/dev/null || true)
+          else
+            TAG="v${VER}"
+            NAME="SourceOpenFilm v${VER}"
+            PRERELEASE=false
+            # A release lists everything since the previous stable release.
+            PREV=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' --exclude "${TAG}" HEAD 2>/dev/null || true)
+          fi
+
+          {
+            echo "**Build** \`${SHORT_SHA}\` · commit ${GITHUB_SHA} · branch \`${GITHUB_REF_NAME}\`"
+            echo
+            if [ -n "${PREV}" ]; then
+              echo "## Changes since ${PREV}"
+              RANGE="${PREV}..${GITHUB_SHA}"
+            else
+              echo "## Changes"
+              RANGE="${GITHUB_SHA}"
+            fi
+            echo
+            # Every commit message is a patch note: title + its description.
+            git log --no-merges --max-count=200 --pretty=format:'### %s (`%h`)%n%n%b%n' "${RANGE}" \
+              | grep -v -E '^(Co-Authored-By|Signed-off-by):' || true
+            echo
+            echo "## Downloads (x64)"
+            echo "- **Windows x64:** \`SourceOpenFilm-windows-x64.zip\`"
+            echo "- **Linux x64:** \`SourceOpenFilm-linux-x64.tar.gz\`"
+            echo
+            echo "Extract the archive, place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` and run \`sourceopenfilm\` (\`sourceopenfilm.exe\` on Windows)."
+          } > release_notes.md
+
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
-          cd artifacts
-          sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
+          cat release_notes.md
+          (cd artifacts && sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-      - name: Publish Release on GitHub (Tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish on GitHub
         uses: softprops/action-gh-release@v2
         with:
-          prerelease: false
-          make_latest: true
-          generate_release_notes: true
-          files: |
-            artifacts/SourceOpenFilm-linux-x64.tar.gz
-            artifacts/SourceOpenFilm-windows-x64.zip
-            artifacts/SHA256SUMS.txt
-
-      - name: Publish Main Release on GitHub (main/master push)
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: latest
-          name: "SourceOpenFilm v${{ steps.meta.outputs.version }} (Main)"
-          prerelease: false
-          make_latest: true
-          body: |
-            Official **Main (Release)** x64 build — Version `v${{ steps.meta.outputs.version }}` (`${{ steps.meta.outputs.short_sha }}`, commit `${{ github.sha }}`).
-
-            ### Downloads (x64)
-            - **Linux x64:** `SourceOpenFilm-linux-x64.tar.gz`
-            - **Windows x64:** `SourceOpenFilm-windows-x64.zip`
-
-            Extract the archive, place `Source2Viewer-CLI` inside `tools/source2viewer/`, and run `sourceopenfilm` (`sourceopenfilm.exe` on Windows).
-          files: |
-            artifacts/SourceOpenFilm-linux-x64.tar.gz
-            artifacts/SourceOpenFilm-windows-x64.zip
-            artifacts/SHA256SUMS.txt
-
-      - name: Publish Beta Pre-Release on GitHub (beta push)
-        if: github.ref == 'refs/heads/beta'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: beta-latest
-          name: "SourceOpenFilm v${{ steps.meta.outputs.version }}-beta (${{ steps.meta.outputs.short_sha }})"
-          prerelease: true
-          make_latest: false
-          body: |
-            Rolling **Beta (Pre-Release)** x64 build — Version `v${{ steps.meta.outputs.version }}` (`${{ steps.meta.outputs.short_sha }}`, commit `${{ github.sha }}`).
-
-            ### Downloads (x64)
-            - **Linux x64:** `SourceOpenFilm-linux-x64.tar.gz`
-            - **Windows x64:** `SourceOpenFilm-windows-x64.zip`
-
-            Includes the newest features under testing from branch `beta`. Switch to **Beta + Main** in **Settings -> Updates** to receive these builds automatically.
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.meta.outputs.name }}
+          body_path: release_notes.md
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          # Only stable builds take the "Latest" badge; betas stay ordered by date above them.
+          make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: |
             artifacts/SourceOpenFilm-linux-x64.tar.gz
             artifacts/SourceOpenFilm-windows-x64.zip
