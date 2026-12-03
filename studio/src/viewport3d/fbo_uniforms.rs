@@ -931,6 +931,9 @@ impl ViewportRenderer {
             );
         }
         albedo_fx::bind(gl, program, prim.albedo_fx.as_ref());
+        if let Some(loc) = gl.get_uniform_location(program, "u_bloom_override") {
+            gl.uniform_1_f32(Some(&loc), prim.bloom_override);
+        }
         // Per-material Deadlock NPR inputs (w of u_npr0 = 1 when the .vmat values are known).
         let npr = prim.npr;
         if let Some(loc) = gl.get_uniform_location(program, "u_npr0") {

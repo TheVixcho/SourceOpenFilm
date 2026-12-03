@@ -109,9 +109,12 @@ uniform sampler2D u_tex;
 out vec4 frag_color;
 // CURVE
 void main() {
-    vec3 scene = gb_uncurve(texture(u_tex, v_uv).rgb) / u_gbloom_par.y;
+    vec4 texel = texture(u_tex, v_uv);
+    vec3 scene = gb_uncurve(texel.rgb) / u_gbloom_par.y;
     float luma = dot(scene, vec3(0.3, 0.59, 0.11));
     float w = clamp((luma * u_gbloom_par.z - 1.0) / 0.999, 0.0, 1.0);
+    // g_flOverrideBloomAmount pixels (alpha = 1 / (1 + amount)) skip the threshold.
+    if (texel.a > 0.02 && texel.a < 0.995) w = 1.0 / texel.a - 1.0;
     frag_color = vec4(scene * w * u_gbloom_par.w, 1.0);
 }
 "#;

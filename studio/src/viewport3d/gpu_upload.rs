@@ -39,9 +39,11 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
 
     let npr_mats = cpu.npr_mats;
     let albedo_fx_mats = cpu.albedo_fx;
+    let bloom_mats = cpu.bloom_override;
     let mut primitives = Vec::with_capacity(cpu.primitives.len());
     for p in cpu.primitives {
         let albedo_fx = albedo_fx_mats.get(&p.mat_name.to_ascii_lowercase()).copied();
+        let bloom_override = bloom_mats.get(&p.mat_name.to_ascii_lowercase()).copied().unwrap_or(0.0);
         let npr = if npr_mats.is_empty() {
             None
         } else {
@@ -90,6 +92,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 default_hidden: p.default_hidden,
                 npr,
                 albedo_fx,
+                bloom_override,
                 morph_tex,
                 morph_slots,
                 morph_width,

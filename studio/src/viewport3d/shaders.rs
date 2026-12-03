@@ -697,7 +697,8 @@ void shade_main() {
 
     // Unlit (F_UNLIT, alpha_cutoff = -1, opaque or blended): the albedo as is, only exposed and tonemapped.
     if ((u_mat_pbr.z < 0.5 || (u_mat_pbr.z > 1.5 && u_mat_pbr.z < 2.5)) && u_mat_pbr.w < -0.5 && u_mode == 4) {
-        frag_color = vec4(u_game_lighting == 1 ? game_finish(lin_albedo, v_world_pos) : dl_tonemap(lin_albedo), out_alpha);
+        float ua = (u_game_lighting == 1 && u_mat_pbr.z < 0.5) ? game_bloom_alpha(lin_albedo, lin_albedo) : out_alpha;
+        frag_color = vec4(u_game_lighting == 1 ? game_finish(lin_albedo, v_world_pos) : dl_tonemap(lin_albedo), ua);
         return;
     }
 
@@ -1097,7 +1098,8 @@ void shade_main() {
             lit = mix(lit, u_fog_color, fog_f);
         }
 
-        frag_color = vec4(game_lit ? game_finish(lit, v_world_pos) : dl_tonemap(lit), out_alpha);
+        float ga = (game_lit && u_mat_pbr.z < 1.5 && u_env_flags.w < 0.5 && out_alpha > 0.999) ? game_bloom_alpha(lin_albedo, emissive) : out_alpha;
+        frag_color = vec4(game_lit ? game_finish(lit, v_world_pos) : dl_tonemap(lit), ga);
         return;
     }
 
@@ -1606,7 +1608,7 @@ void main() {
     bool ssao_on = u_ssao.x > 0.5;
     bool gbloom_on = u_gbloom_par.x > 0.5;
     if (u_fx_active == 0 && u_cg_on == 0 && !ink_on && !ssao_on && !gbloom_on) {
-        frag_color = texture(u_tex, v_uv);
+        frag_color = vec4(texture(u_tex, v_uv).rgb, 1.0);
         return;
     }
     if (u_fx_active == 1 && u_frame_fx.x > 0.001 && (v_uv.y < u_frame_fx.x || v_uv.y > 1.0 - u_frame_fx.x)) {

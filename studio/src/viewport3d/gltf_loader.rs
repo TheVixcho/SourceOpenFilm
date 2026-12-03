@@ -396,6 +396,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     // Maps with extracted game lighting use the HDR lightmap instead of these LDR stand-ins.
     let game_lit = game_lighting::lighting_json(path).is_some();
     let albedo_fx_map = if game_lit { albedo_fx::load_all(&anim_source.doc.document) } else { HashMap::new() };
+    let bloom_map = if game_lit { albedo_fx::load_bloom(&anim_source.doc.document) } else { HashMap::new() };
     let lightmap_irr_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048) };
     let lightmap_sh_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048) };
     let map_recipes = load_map_material_recipes(path, &mut queue_sidecar);
@@ -1660,6 +1661,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         game_lighting: if game_lit { game_lighting::load(path) } else { None },
         npr_mats: super::npr_material::load_npr_materials(path),
         albedo_fx: albedo_fx_map,
+        bloom_override: bloom_map,
     })
 }
 

@@ -655,6 +655,8 @@ struct CpuScene {
     npr_mats: HashMap<String, npr_material::NprMaterial>,
     /// Source 2 albedo correction + tint per lowercase material name (game-lit maps).
     albedo_fx: HashMap<String, albedo_fx::AlbedoFx>,
+    /// g_flOverrideBloomAmount1 by lowercase material name (negative: parallax shader).
+    bloom_override: HashMap<String, f32>,
 }
 
 #[derive(Clone)]
@@ -728,6 +730,7 @@ struct GpuPrimitive {
     /// Deadlock NPR parameters of this primitive's `.vmat`, when known.
     npr: Option<npr_material::NprMaterial>,
     albedo_fx: Option<albedo_fx::AlbedoFx>,
+    bloom_override: f32,
 }
 
 struct GpuScene {
