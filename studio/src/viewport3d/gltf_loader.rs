@@ -1196,13 +1196,24 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         let mut weighted_eye_verts = 0usize;
         let mut weighted_jaw_verts = 0usize;
 
+        // Pass 0: split head meshes that keep teeth / eyes / lashes in the same
+        // mesh as the skin (see `face_pieces`). Split pieces get a locked role.
+        let eye_world = |names: [&str; 2]| {
+            names
+                .iter()
+                .find_map(|n| node_by_name.get(*n))
+                .map(|&i| static_world_mats[i].transform_point3(Vec3::ZERO) - head_origin)
+        };
+        let eyes_hint = [eye_world(["eye_0_L", "eye_L"]), eye_world(["eye_0_R", "eye_R"])];
+        let locked = super::face_pieces::split_head_primitives(&mut primitives, head_origin, hj, eyes_hint);
+
         // Pass 1: Classify every primitive's facial role (`Skin`, `Eyeball`, `BrowsLashes`, `None`).
         // Primitives are already compacted to their own referenced vertices!
         let mut eye_rel_pts: Vec<Vec3> = Vec::new();
         let mut brow_rel_pts: Vec<Vec3> = Vec::new();
         let mut skin_rel_pts: Vec<(Vec3, Vec3)> = Vec::new(); // (rel_pos, normal)
 
-        for prim in &mut primitives {
+        for (pi, prim) in primitives.iter_mut().enumerate() {
             if prim.skin_idx != Some(0) || hj < 0 {
                 continue;
             }
@@ -1227,6 +1238,26 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                         }
                     }
                 }
+            }
+            if locked.get(pi).copied().unwrap_or(false) {
+                // Role set by the piece split: only collect its landmarks.
+                if !prim.default_hidden {
+                    for v in verts {
+                        let rel = Vec3::from(v.pos) - head_origin;
+                        match prim.face_role {
+                            FacePrimRole::Eyeball => eye_rel_pts.push(rel),
+                            FacePrimRole::BrowsLashes => brow_rel_pts.push(rel),
+                            FacePrimRole::Skin => {
+                                let hw: f32 = (0..4).filter(|&k| (v.joints[k] + 0.5) as i32 == hj).map(|k| v.weights[k]).sum();
+                                if hw >= 0.35 {
+                                    skin_rel_pts.push((rel, Vec3::from(v.normal)));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                continue;
             }
 
             let mat_low = prim.mat_name.to_ascii_lowercase();
@@ -1317,8 +1348,12 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
 
         // Fallback for single-mesh or custom GLBs whose face material doesn't include "head"/"face".
         if skin_rel_pts.is_empty() && hj >= 0 {
-            for prim in &mut primitives {
-                if prim.skin_idx != Some(0) || prim.face_role != FacePrimRole::None || prim.default_hidden {
+            for (pi, prim) in primitives.iter_mut().enumerate() {
+                if prim.skin_idx != Some(0)
+                    || prim.face_role != FacePrimRole::None
+                    || prim.default_hidden
+                    || locked.get(pi).copied().unwrap_or(false)
+                {
                     continue;
                 }
                 let CpuVerts::Skinned(ref verts) = prim.vertices else {

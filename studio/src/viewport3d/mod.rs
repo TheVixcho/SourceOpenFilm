@@ -32,6 +32,7 @@ mod fbo_uniforms;
 mod gltf_loader;
 mod gpu_upload;
 pub mod face_arkit;
+mod face_pieces;
 pub mod ik;
 mod npr_material;
 mod paint_gpu;
@@ -525,6 +526,7 @@ struct StaticVertex {
 }
 
 
+#[derive(Clone)]
 enum CpuVerts {
     Skinned(Vec<Vertex>),
     Static(Vec<StaticVertex>),
@@ -579,6 +581,7 @@ struct CpuTexture {
     rgba: Vec<u8>,
 }
 
+#[derive(Clone)]
 struct CpuPrimitive {
     vertices: CpuVerts,
     indices: Vec<u32>,
@@ -1999,14 +2002,19 @@ mod background_merge_tests {
                 scale: [1.0; 3],
             })
             .collect();
+        // Head meshes may split into several face pieces, so compare the parts
+        // (node + material), not the primitive count.
+        let parts = |c: &CpuScene| -> usize {
+            c.primitives.iter().map(|p| (p.node_name.clone(), p.mat_name.clone())).collect::<BTreeSet<_>>().len()
+        };
         let mut expected_prims = 0;
         for s in &sources {
-            expected_prims += load_cpu_scene(s, 64, false).expect("source loads").primitives.len();
+            expected_prims += parts(&load_cpu_scene(s, 64, false).expect("source loads"));
         }
         merge_glbs(&inputs, &out).expect("merge real assets");
         gltf::Gltf::open(&out).expect("merged GLB parses + validates");
         let cpu = load_cpu_scene(&out, 64, false).expect("studio loader reads merged GLB");
-        assert_eq!(cpu.primitives.len(), expected_prims);
+        assert_eq!(parts(&cpu), expected_prims);
         let _ = std::fs::remove_dir_all(&out_dir);
     }
 }
@@ -2203,6 +2211,71 @@ mod ik_real_skeleton_tests {
         // Bones outside the limbs are untouched.
         if let Some(&head) = cpu.node_by_name.get("head") {
             assert!((posed[head].w_axis - fk[head].w_axis).length() < 1e-5);
+        }
+    }
+}
+
+#[cfg(test)]
+mod face_pieces_real_tests {
+    use super::*;
+
+    /// Shiv keeps teeth and eyes inside `shiv_head`; Pocket keeps its eyes in
+    /// `pocket_head` with no eye bones. Both must come out as separate pieces.
+    #[test]
+    fn real_heads_split_into_teeth_and_eyes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let roles = |hero: &str, mat: &str| -> Option<Vec<FacePrimRole>> {
+            let glb = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+            if !glb.is_file() {
+                return None;
+            }
+            let cpu = load_cpu_scene(&glb, 32, false).expect("load");
+            Some(cpu.primitives.iter().filter(|p| p.mat_name == mat).map(|p| p.face_role).collect())
+        };
+        if let Some(r) = roles("shiv", "shiv_head") {
+            assert!(r.contains(&FacePrimRole::Skin), "{r:?}");
+            assert!(r.contains(&FacePrimRole::Eyeball), "{r:?}");
+            assert!(r.contains(&FacePrimRole::MouthInner), "lower teeth ride the jaw: {r:?}");
+            assert!(r.contains(&FacePrimRole::None), "upper teeth stay rigid: {r:?}");
+        }
+        if let Some(r) = roles("pocket", "pocket_head") {
+            assert!(r.contains(&FacePrimRole::Skin) && r.contains(&FacePrimRole::Eyeball), "{r:?}");
+        }
+    }
+
+    /// Diagnostic over real heroes: which pieces does each head mesh split into?
+    #[test]
+    #[ignore]
+    fn probe_real_head_pieces() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for hero in std::env::var("SOF_PROBE_HEROES").map(|v| v.split(',').map(str::to_string).collect::<Vec<_>>()).unwrap_or_else(|_| ["pocket", "haze", "vampirebat", "chessmaster", "astro", "bebop", "necro", "shiv", "unicorn", "wraith"].iter().map(|s| s.to_string()).collect()) {
+            let hero = hero.as_str();
+            let glb = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+            if !glb.is_file() {
+                continue;
+            }
+            let cpu = load_cpu_scene(&glb, 32, false).expect("load");
+            let Some(&head) = cpu.node_by_name.get("head") else { continue };
+            let origin = cpu.static_world_mats[head].transform_point3(Vec3::ZERO);
+            let eye = |n: &str| cpu.node_by_name.get(n).map(|&i| cpu.static_world_mats[i].transform_point3(Vec3::ZERO) - origin);
+            let eyes = [eye("eye_0_L").or_else(|| eye("eye_L")), eye("eye_0_R").or_else(|| eye("eye_R"))];
+            for p in &cpu.primitives {
+                if p.face_role != FacePrimRole::Skin {
+                    continue;
+                }
+                let CpuVerts::Skinned(ref v) = p.vertices else { continue };
+                let pos: Vec<Vec3> = v.iter().map(|x| Vec3::from(x.pos) - origin).collect();
+                let hj = cpu.skins[0].joints.iter().position(|&n| n == head).map(|x| x as f32).unwrap_or(-1.0);
+                let hw: Vec<f32> = v
+                    .iter()
+                    .map(|x| (0..4).filter(|&k| (x.joints[k] - hj).abs() < 0.5).map(|k| x.weights[k]).sum())
+                    .collect();
+                let res = face_pieces::split_head(&pos, &p.indices, &hw, eyes);
+                let summary: Vec<String> = res
+                    .map(|ps| ps.iter().map(|g| format!("{:?}:{}", g.role, g.indices.len() / 3)).collect())
+                    .unwrap_or_else(|| vec!["(one piece)".into()]);
+                println!("{hero:12} {:28} eyes={} -> {}", p.mat_name, eyes.iter().flatten().count(), summary.join(" "));
+            }
         }
     }
 }
