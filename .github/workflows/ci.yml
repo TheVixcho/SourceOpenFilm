@@ -102,6 +102,9 @@ jobs:
 
           cp -r scripts "${STAGE}/scripts"
           cp -r addon "${STAGE}/addon"
+          # deadlockrigs face rules (GPL-3.0) used to build ARKit shape keys
+          mkdir -p "${STAGE}/data"
+          cp -r data/deadlockrigs "${STAGE}/data/deadlockrigs"
 
           mkdir -p "${STAGE}/assets/default_animations"
           cp assets/default_animations/*.sofanim.json "${STAGE}/assets/default_animations/"
