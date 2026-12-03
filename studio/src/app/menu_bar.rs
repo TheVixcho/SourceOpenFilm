@@ -595,6 +595,10 @@ impl StudioApp {
                 ctx.open_url(egui::OpenUrl::new_tab("https://ko-fi.com/vixcho"));
             }
             ui.separator();
+            if ui.add(item(ctx, Icon::Favorite, &self.i18n.t("menu_credits"), "")).clicked() {
+                self.show_credits = true;
+                ui.close_menu();
+            }
             if ui.add(item(ctx, Icon::Info, &self.i18n.t("menu_about"), "")).clicked() {
                 self.show_about = true;
                 ui.close_menu();
@@ -802,8 +806,44 @@ impl StudioApp {
                     ui.add_space(6.0);
                     ui.label(self.i18n.t("about_text"));
                     ui.label(egui::RichText::new(self.i18n.t("about_icons")).small().color(theme::TEXT_MUTED()));
+                    ui.add_space(6.0);
+                    if ui.add(icons::button(ctx, Icon::Favorite, &self.i18n.t("menu_credits"))).clicked() {
+                        self.show_credits = true;
+                    }
                 });
             self.show_about = open;
+        }
+
+        if self.show_credits {
+            let mut open = true;
+            egui::Window::new(self.i18n.t("menu_credits"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    ui.set_max_width(520.0);
+                    // (name, role i18n key, licence, url)
+                    for (name, role, license, url) in [
+                        ("TheVixcho", "credit_vixcho", "GPL-3.0-or-later", "https://github.com/TheVixcho/SourceOpenFilm"),
+                        ("deadlockrigs · Sirsyorrz", "credit_deadlockrigs", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
+                        ("Source 2 Viewer (ValveResourceFormat)", "credit_s2v", "MIT", "https://valveresourceformat.github.io/"),
+                        ("Blender", "credit_blender", "GPL", "https://www.blender.org/"),
+                        ("FFmpeg", "credit_ffmpeg", "LGPL / GPL", "https://ffmpeg.org/"),
+                        ("Google Material Symbols", "credit_icons", "Apache-2.0", "https://fonts.google.com/icons"),
+                        ("egui / eframe", "credit_egui", "MIT / Apache-2.0", "https://github.com/emilk/egui"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.hyperlink_to(egui::RichText::new(name).strong(), url);
+                            ui.label(egui::RichText::new(license).small().color(theme::TEXT_MUTED()));
+                        });
+                        ui.label(egui::RichText::new(self.i18n.t(role)).color(theme::TEXT_MUTED()));
+                        ui.add_space(6.0);
+                    }
+                    ui.separator();
+                    ui.label(egui::RichText::new(self.i18n.t("credit_valve")).small().color(theme::TEXT_MUTED()));
+                });
+            self.show_credits = open;
         }
     }
 }

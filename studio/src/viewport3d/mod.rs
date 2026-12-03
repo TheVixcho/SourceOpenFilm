@@ -31,6 +31,7 @@ mod facial_rig;
 mod fbo_uniforms;
 mod gltf_loader;
 mod gpu_upload;
+pub mod face_arkit;
 pub mod ik;
 mod npr_material;
 mod paint_gpu;

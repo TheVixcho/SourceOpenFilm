@@ -246,6 +246,13 @@ pub(super) fn draw_facial_subtab(
     });
 
     ui.add_space(4.0);
+    // ARKit face rig: deadlockrigs expression / viseme presets + 52 channels.
+    if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut st.face_rig, i18n) {
+        st.push_undo();
+        let f = st.current_frame.round() as i32;
+        st.facial_keyframes.insert(f, p);
+    }
+    ui.add_space(4.0);
 
     // Fine Facial Muscle Sliders (auto-adapts cleanly to Mirror L/R vs Asymmetric mode!)
     let mut fp = st.eval_facial();

@@ -224,6 +224,8 @@ pub struct EditorState {
     pub ik_selected: Option<String>,
     /// Limb whose IK handle is being dragged in the viewport.
     pub ik_drag: Option<String>,
+    /// ARKit face rig panel (expressions, visemes, channels) for the active channel.
+    pub face_rig: crate::face_presets_ui::FaceRigUi,
     /// Bottom timeline panel is shown.
     pub show_timeline: bool,
     /// Vertical zoom of every timeline track (Ctrl + wheel over the track names).
@@ -389,6 +391,7 @@ impl Default for EditorState {
             tool_panel_open: true,
             ik_selected: None,
             ik_drag: None,
+            face_rig: Default::default(),
             show_timeline: true,
             track_zoom: 1.0,
             tl_view_start: 1.0,

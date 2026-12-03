@@ -11,6 +11,7 @@ mod composition;
 mod editor;
 mod i18n;
 mod icons;
+mod face_presets_ui;
 mod render_mode_ui;
 mod ui_kit;
 mod theme;
@@ -401,6 +402,8 @@ pub(crate) struct StudioApp {
     pub(crate) show_shortcuts: bool,
     /// Help → About window.
     pub(crate) show_about: bool,
+    /// Help → Credits window.
+    pub(crate) show_credits: bool,
     /// File → New project confirmation dialog.
     pub(crate) confirm_new_project: bool,
     pub(crate) last_frame: Instant,
@@ -648,6 +651,7 @@ impl StudioApp {
             editor_project_path: None,
             show_shortcuts: false,
             show_about: false,
+            show_credits: false,
             confirm_new_project: false,
             last_frame: Instant::now(),
             editor: EditorState::default(),

@@ -123,6 +123,8 @@ pub struct AnimatorState {
     pub drag_rotate_bone: bool,
     pub show_joint_handles: bool,
     pub show_face_pins: bool,
+    /// ARKit face rig panel (expressions, visemes, channels).
+    pub face_rig: crate::face_presets_ui::FaceRigUi,
     pub face_mirror: bool,
     pub active_face_pin: Option<&'static str>,
     pub face_preset_intensity: f32,
@@ -165,6 +167,7 @@ impl Default for AnimatorState {
             drag_rotate_bone: false,
             show_joint_handles: true,
             show_face_pins: true,
+            face_rig: Default::default(),
             face_mirror: true,
             active_face_pin: None,
             face_preset_intensity: 1.0,

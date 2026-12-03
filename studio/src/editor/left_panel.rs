@@ -485,6 +485,11 @@ pub fn draw_editor_tool_panel(
             EditorSubTab::Bones => {
                 super::ik_panel::draw_ik_panel(ui, ed, limb_poses, i18n);
                 ui.add_space(8.0);
+                if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut ed.face_rig, i18n) {
+                    let f = ed.current_frame.round() as i32;
+                    ed.facial_keyframes.insert(f, p);
+                }
+                ui.add_space(8.0);
                 ui.label(egui::RichText::new(i18n.t("ed_bone_help")).small().color(theme::TEXT_MUTED()));
                 ui.add_space(4.0);
 
