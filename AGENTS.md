@@ -74,6 +74,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/npr_material.rs` | Per-material Deadlock NPR values (`<model>.npr_materials.json`: transmissive, albedo contrast/saturation/brightness, rim mask, outline tint). |
 | `viewport3d/hideout_env.rs` | Source 2 map environments & `dl_hideout` Lobby framing, lightmaps, skybox cubemaps, fog, and VMAT material recipes. |
 | `viewport3d/game_lighting.rs`, `game_fog.rs` | Game lighting for maps with `.map_lighting.json`: HDR SH2 lightmap, probes, runtime lights, exposure/filmic curve, gradient/cubemap/volumetric fog. |
+| `viewport3d/game_sky.rs`, `game_shadows.rs`, `albedo_fx.rs` | Game-lit maps: HDR equirect sky (`lighting/sky.exr`) + filmic curve; shadow map of the dynamic barn light (moonlight); Source 2 albedo correction/tint from vmat extras. |
 | `viewport3d/facial_rig.rs` | 13-pin anatomical facial landmark calibration, `FacialPose`, Character-Space basis math, and `.sofanim` types. |
 | `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
