@@ -809,7 +809,18 @@ void shade_main() {
                     direct += lcol * max(dot(n, ldir), 0.0) * atten;
                 }
             }
-            lit = lin_albedo * (1.0 - metallic) * (irr + direct) + spec_g + emissive * u_legacy_light_scale;
+            // Indirect energy (deferred_lighting, as RenderLock reads the game's BRDF LUT; analytic
+            // fit here): the baked diffuse loses what the specular takes and gains its multiple scatter.
+            vec4 ek = raw_rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+            float ea = min(ek.x * ek.x, exp2(-9.28 * ndv)) * ek.x + ek.y;
+            vec2 eab = vec2(-1.04, 1.04) * ea + ek.zw;
+            vec3 f0e = mix(vec3(0.04), lin_albedo, metallic) * clamp(max(lin_albedo.r, max(lin_albedo.g, lin_albedo.b)) * 25.0, 0.0, 1.0);
+            vec3 e_single = f0e * eab.x + eab.y;
+            float e_missing = clamp(1.0 - (eab.x + eab.y), 0.0, 1.0);
+            vec3 e_avg = f0e + (1.0 - f0e) * 0.047619;
+            vec3 e_multi = e_single * e_avg / (1.0 - e_avg * e_missing) * e_missing;
+            vec3 e_diffuse = clamp(1.0 - e_single - e_multi, 0.0, 1.0);
+            lit = lin_albedo * (1.0 - metallic) * (irr * e_diffuse + direct) + irr * e_multi + spec_g + emissive * u_legacy_light_scale;
             if (u_game_debug == 1) lit = (irr + direct) * 0.18;
             if (u_game_debug == 2) { frag_color = vec4(has_lm_uv ? vec3(fract(v_uv1 * 64.0), v_uv1.x < 0.0 ? 1.0 : 0.0) : vec3(0.0, 0.0, 1.0), 1.0); return; }
             if (u_game_debug == 3) lit = game_probe(v_world_pos, n) * 0.18;
