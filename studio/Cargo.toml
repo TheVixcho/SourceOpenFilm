@@ -12,8 +12,10 @@ path = "src/main.rs"
 [dependencies]
 eframe = "0.29"
 glam = "0.29"
-gltf = "1.4"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "webp"] }
+gltf = { version = "1.4", features = ["KHR_materials_unlit"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tga", "webp", "exr"] }
+half = "2"
+exr = "1.74"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

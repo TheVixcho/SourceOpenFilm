@@ -4,6 +4,7 @@
 pub(crate) mod asset_library;
 pub(crate) mod background_builder;
 pub(crate) mod color_page;
+pub(crate) mod dev_shot;
 pub(crate) mod editor_page;
 pub(crate) mod export_pipeline;
 pub(crate) mod map_setup;

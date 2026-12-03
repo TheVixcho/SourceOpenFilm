@@ -393,8 +393,10 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         raw_tex_jobs.push((idx, TexCap::Exact(max_dim), TexSrc::File(p)));
         Some(idx)
     };
-    let lightmap_irr_img_idx = queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048);
-    let lightmap_sh_img_idx = queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048);
+    // Maps with extracted game lighting use the HDR lightmap instead of these LDR stand-ins.
+    let game_lit = game_lighting::lighting_json(path).is_some();
+    let lightmap_irr_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048) };
+    let lightmap_sh_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048) };
     let map_recipes = load_map_material_recipes(path, &mut queue_sidecar);
 
     // 2. Scene graph nodes + ITERATIVE topological order (safe for 30,000+ node maps).
@@ -596,6 +598,13 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 .filter(|s| !s.is_empty())
                 .map(ToString::to_string)
                 .unwrap_or_else(|| format!("part_{}", prim_ord));
+            // Development aid: SOF_HIDE_MAT=a,b skips materials whose name contains a or b.
+            if let Ok(hide) = std::env::var("SOF_HIDE_MAT") {
+                let low = mat_name.to_ascii_lowercase();
+                if hide.split(',').any(|h| !h.is_empty() && low.contains(h)) {
+                    continue;
+                }
+            }
             let pbr = mat.pbr_metallic_roughness();
             let base_color = pbr.base_color_factor();
             let img_idx = pbr
@@ -623,8 +632,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let is_blend_or_layer = is_blend_or_layer_material(&mat_name);
             let recipe = map_recipes.get(&mat_name.to_ascii_lowercase());
             // alpha_mode 3 = additive unlit card; alpha_cutoff carries its brightness scale.
+            // Opaque KHR_materials_unlit (Source 2 F_UNLIT, e.g. the hideout's storm clouds):
+            // alpha_cutoff = -1 marks it (the cutoff is unused for opaque materials).
             let (alpha_mode, alpha_cutoff) = match recipe {
                 Some(r) if r.additive => (3, r.unlit_scale.clamp(0.0, 16.0)),
+                _ if alpha_mode == 0 && mat.unlit() => (0, -1.0),
                 _ => (alpha_mode, alpha_cutoff),
             };
             let img_idx = recipe.and_then(|r| r.layer2_img_idx).or(img_idx);
@@ -649,6 +661,19 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     .get(&gltf::Semantic::Weights(0))
                     .and_then(|a| AccView::from_accessor(a, &anim_source, 4));
 
+                // Maps draw skinned props (NPCs, the hideout's storm clouds placed ~340 m up by
+                // their bone) without a skeleton: bake the rest pose into node-local vertices.
+                let rest_skin: Option<Vec<Mat4>> = skin_idx.filter(|_| batch_static_map).and_then(|si| {
+                    let sk = skins.get(si)?;
+                    let to_local = world_mat.inverse();
+                    to_local.is_finite().then(|| {
+                        sk.joints
+                            .iter()
+                            .zip(&sk.inv_bind)
+                            .map(|(j, ib)| to_local * static_world_mats.get(*j).copied().unwrap_or(Mat4::IDENTITY) * *ib)
+                            .collect()
+                    })
+                });
                 let mut verts: Vec<Vertex> = Vec::with_capacity(raw_indices.len().min(pos_view.count));
                 let mut indices: Vec<u32> = Vec::with_capacity(raw_indices.len());
                 for old_i in raw_indices {
@@ -656,15 +681,29 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                         mapped
                     } else {
                         let oi = old_i as usize;
-                        let p_arr = pos_view.read_vec3(oi, [0.0; 3]);
+                        let mut p_arr = pos_view.read_vec3(oi, [0.0; 3]);
+                        let mut n_arr = nrm_view.as_ref().map(|v| v.read_vec3(oi, [0.0, 1.0, 0.0])).unwrap_or([0.0, 1.0, 0.0]);
+                        let uv_arr = uv_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]);
+                        let j_arr = j_view.as_ref().map(|v| v.read_joints4(oi)).unwrap_or([0.0; 4]);
+                        let w_arr = w_view.as_ref().map(|v| v.read_weights4(oi)).unwrap_or([1.0, 0.0, 0.0, 0.0]);
+                        if let Some(rest) = rest_skin.as_ref() {
+                            let mut m = Mat4::ZERO;
+                            for k in 0..4 {
+                                if w_arr[k] > 0.0 {
+                                    if let Some(jm) = rest.get(j_arr[k] as usize) {
+                                        m += *jm * w_arr[k];
+                                    }
+                                }
+                            }
+                            if m != Mat4::ZERO {
+                                p_arr = m.transform_point3(Vec3::from(p_arr)).to_array();
+                                n_arr = glam::Mat3::from_mat4(m).mul_vec3(Vec3::from(n_arr)).normalize_or_zero().to_array();
+                            }
+                        }
                         let p = Vec3::from(p_arr);
                         bmin = bmin.min(p);
                         bmax = bmax.max(p);
                         has_bounds = true;
-                        let n_arr = nrm_view.as_ref().map(|v| v.read_vec3(oi, [0.0, 1.0, 0.0])).unwrap_or([0.0, 1.0, 0.0]);
-                        let uv_arr = uv_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]);
-                        let j_arr = j_view.as_ref().map(|v| v.read_joints4(oi)).unwrap_or([0.0; 4]);
-                        let w_arr = w_view.as_ref().map(|v| v.read_weights4(oi)).unwrap_or([1.0, 0.0, 0.0, 0.0]);
                         let col_arr = normalize_vertex_color0(
                             col_view.as_ref().map(|v| v.read_color4(oi, col_comps)).unwrap_or([1.0, 1.0, 1.0, 1.0]),
                             is_blend_or_layer,
@@ -1616,6 +1655,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         lightmap_sh_img_idx,
         skybox_faces,
         map_fog,
+        game_lighting: if game_lit { game_lighting::load(path) } else { None },
         npr_mats: super::npr_material::load_npr_materials(path),
     })
 }

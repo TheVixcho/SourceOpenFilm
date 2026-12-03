@@ -555,6 +555,15 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
         if not vents_files:
             return None, None
         txt = vents_files[0].read_text(encoding="utf-8", errors="replace")
+        # Baked game lighting (HDR lightmap, probes, runtime lights) for the studio's game look.
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import map_lighting
+
+            slug = out_json.name.split(".map_fx.json")[0]
+            map_lighting.export_map_lighting(cli, map_vpk, slug, out_json.parent, txt)
+        except Exception as exc:  # keep the legacy extraction working
+            print(f"map lighting skipped: {exc}", file=sys.stderr)
         lights: list[dict] = []
         particles: list[dict] = []
         anchors: list[list[float]] = []

@@ -88,9 +88,38 @@ impl StudioApp {
             .and_then(|r| r.env_world_lights(&map));
         let Some(lights) = lights else { return };
         self.pending_map_setup = None;
-        self.apply_map_lights(lights);
+        let game_lit = self
+            .viewport_renderer
+            .as_ref()
+            .and_then(|r| r.lock().ok())
+            .is_some_and(|r| r.env_has_game_lighting(&map));
+        if game_lit {
+            self.drop_copied_map_lights(&lights);
+        } else {
+            self.apply_map_lights(lights);
+        }
         // First time this map is shown: keep a Library thumbnail of it.
         self.capture_map_thumbnail(&map);
+    }
+
+    /// Game-lit maps light themselves (baked lightmap + runtime lights): remove map
+    /// lights an older session copied into Lights so they are not added twice.
+    pub(crate) fn drop_copied_map_lights(&mut self, map_lights: &[SceneLight]) {
+        let names: std::collections::HashSet<&str> = map_lights.iter().map(|l| l.name.as_str()).collect();
+        let mut vp = self.viewport_settings.lock().unwrap();
+        let before = vp.lights.len();
+        vp.lights.retain(|l| !names.contains(l.name.as_str()));
+        let removed = before - vp.lights.len();
+        vp.map_lights_as_custom = false;
+        vp.use_map_lights = true;
+        if vp.lights.is_empty() {
+            vp.use_custom_lights = false;
+        }
+        drop(vp);
+        Self::push_log(
+            &self.state,
+            format!("Map setup: baked game lighting active ({removed} copied map lights removed from Lights)."),
+        );
     }
 
     pub(crate) fn apply_map_lights(&mut self, lights: Vec<SceneLight>) {

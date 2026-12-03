@@ -346,7 +346,8 @@ impl ViewportRenderer {
                             Quat::from_rotation_y(env_rot_y.to_radians()),
                             Vec3::from(env_pos),
                         );
-                        if map_fx_on && !map_lights_as_custom {
+                        // Game-lit maps draw their own runtime lights (game_lighting.rs).
+                        if map_fx_on && !map_lights_as_custom && env.game_lighting.is_none() {
                             for l in &env.map_lights {
                                 active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
                             }
@@ -564,6 +565,7 @@ impl ViewportRenderer {
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                     Self::bind_scene_env_maps(gl, self.program, Some(env), env.map_fog, self.black_tex, self.white_tex);
                     self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
+                    game_lighting::bind(gl, self.program, env.game_lighting.as_ref(), env_mat);
                     if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                         gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                     }
@@ -733,6 +735,19 @@ impl ViewportRenderer {
                 Self::upload_shadow_uniforms(gl, self.program, shadow_vp, self.shadow_tex);
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
+                {
+                    let env_game = if bg_kind == BackgroundKind::Env3D {
+                        self.env_scene.as_ref().and_then(|e| e.game_lighting.as_ref())
+                    } else {
+                        None
+                    };
+                    let env_mat = Mat4::from_scale_rotation_translation(
+                        Vec3::splat(env_scale.max(0.005)),
+                        Quat::from_rotation_y(env_rot_y.to_radians()),
+                        Vec3::from(env_pos),
+                    );
+                    game_lighting::bind(gl, self.program, env_game, env_mat);
+                }
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }
@@ -1510,6 +1525,7 @@ impl ViewportRenderer {
                 Self::upload_key_shadow_uniforms(gl, self.program, key_shadow, self.key_shadow_tex);
                 Self::bind_scene_env_maps(gl, self.program, Some(scene), scene.map_fog, self.black_tex, self.white_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
+                game_lighting::bind(gl, self.program, scene.game_lighting.as_ref(), char_matrix);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }

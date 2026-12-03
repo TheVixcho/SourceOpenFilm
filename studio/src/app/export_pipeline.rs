@@ -563,6 +563,9 @@ impl StudioApp {
     /// Silently persist the Editor to the autosave file. Cheap enough to call on
     /// edits / page switches; never prompts and never logs on success.
     pub(crate) fn autosave_editor_project(&self) {
+        if crate::app::dev_shot::active() {
+            return;
+        }
         let project = self.build_editor_project();
         let path = self.autosave_path();
         if let Some(parent) = path.parent() {

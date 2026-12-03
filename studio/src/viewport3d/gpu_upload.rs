@@ -17,14 +17,27 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         }
     }
 
-    let lightmap_irr_tex = cpu.lightmap_irr_img_idx.and_then(|i| image_tex_map.get(&i).copied());
-    let lightmap_sh_tex = cpu.lightmap_sh_img_idx.and_then(|i| image_tex_map.get(&i).copied());
+    let mut game_lighting = cpu.game_lighting.map(|g| unsafe { game_lighting::upload(gl, g) });
+    if let Some(g) = &game_lighting {
+        textures.extend(g.textures());
+    }
+    let lightmap_irr_tex = game_lighting
+        .as_ref()
+        .and_then(|g| g.dc_tex)
+        .or_else(|| cpu.lightmap_irr_img_idx.and_then(|i| image_tex_map.get(&i).copied()));
+    let lightmap_sh_tex = game_lighting
+        .as_ref()
+        .and_then(|g| g.shadows_tex)
+        .or_else(|| cpu.lightmap_sh_img_idx.and_then(|i| image_tex_map.get(&i).copied()));
     let skybox_tex = cpu
         .skybox_faces
         .as_deref()
         .and_then(|faces| unsafe { create_cubemap_texture(gl, faces).ok() });
     if let Some(st) = skybox_tex {
         textures.push(st);
+    }
+    if let Some(g) = game_lighting.as_mut() {
+        g.sky_tex = skybox_tex;
     }
 
     let npr_mats = cpu.npr_mats;
@@ -111,6 +124,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         lightmap_sh_tex,
         skybox_tex,
         map_fog: cpu.map_fog,
+        game_lighting,
     })
 }
 
@@ -284,7 +298,9 @@ pub(super) unsafe fn create_cubemap_texture(
             Some(&f.rgba),
         );
     }
-    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_MIN_FILTER, glow::LINEAR as i32);
+    // Mips: the game's cubemap fog samples blurrier sky levels for nearer fog.
+    gl.generate_mipmap(glow::TEXTURE_CUBE_MAP);
+    gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_MIN_FILTER, glow::LINEAR_MIPMAP_LINEAR as i32);
     gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_MAG_FILTER, glow::LINEAR as i32);
     gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE as i32);
     gl.tex_parameter_i32(glow::TEXTURE_CUBE_MAP, glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE as i32);

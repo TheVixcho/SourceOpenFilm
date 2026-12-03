@@ -12,7 +12,7 @@
 //! - [`render_pass`]: main multi-pass 3D frame draw & offscreen capture
 
 use eframe::glow::{self, HasContext};
-use glam::{EulerRot, Mat4, Quat, Vec3};
+use glam::{EulerRot, Mat3, Mat4, Quat, Vec3};
 use gltf::animation::util::ReadOutputs;
 use gltf::Gltf;
 use image::imageops::FilterType;
@@ -29,6 +29,8 @@ mod color_grade;
 mod shadows;
 mod facial_rig;
 mod fbo_uniforms;
+mod game_fog;
+mod game_lighting;
 mod gltf_loader;
 mod gpu_upload;
 pub mod face_arkit;
@@ -643,6 +645,8 @@ struct CpuScene {
     lightmap_sh_img_idx: Option<usize>,
     skybox_faces: Option<Box<[CpuTexture; 6]>>,
     map_fog: Option<MapFog>,
+    /// Baked map lighting (HDR lightmap, probes, runtime lights), when extracted.
+    game_lighting: Option<game_lighting::GameLightingCpu>,
     /// Per-material NPR parameters (lowercase material name), from `<model>.npr_materials.json`.
     npr_mats: HashMap<String, npr_material::NprMaterial>,
 }
@@ -747,6 +751,7 @@ struct GpuScene {
     lightmap_sh_tex: Option<glow::NativeTexture>,
     skybox_tex: Option<glow::NativeTexture>,
     map_fog: Option<MapFog>,
+    game_lighting: Option<game_lighting::GameLightingGpu>,
 }
 
 impl GpuScene {
@@ -1154,7 +1159,7 @@ pub struct ViewportRenderer {
 impl ViewportRenderer {
     pub fn new(gl: &glow::Context, settings: Arc<Mutex<ViewportSettings>>) -> Result<Self, String> {
         unsafe {
-            let program = compile_program(gl, MESH_VS, MESH_FS)?;
+            let program = compile_program(gl, MESH_VS, &mesh_fs_source())?;
             let shadow_program = compile_program(gl, MESH_VS, SHADOW_FS)?;
             let pick_program = compile_program(gl, MESH_VS, PICK_FS)?;
             let line_program = compile_program(gl, LINE_VS, LINE_FS)?;
@@ -1349,6 +1354,15 @@ impl ViewportRenderer {
             Vec3::from(g.env_pos),
         );
         Some(env.map_lights.iter().map(|l| Self::transform_map_light(l, env_mat, scl)).collect())
+    }
+
+    /// Whether the loaded 3D map `map` is drawn with its baked game lighting.
+    pub fn env_has_game_lighting(&self, map: &Path) -> bool {
+        let Ok(g) = self.settings.lock() else { return false };
+        g.loading_env.is_none()
+            && g.bg_kind == BackgroundKind::Env3D
+            && g.bg_path.as_deref() == Some(map)
+            && self.env_scene.as_ref().is_some_and(|e| e.game_lighting.is_some())
     }
 
     /// Process async loads and at most one queued capture without drawing to
@@ -2414,4 +2428,17 @@ mod face_keys_dump {
             println!("{hero}: keys {}", cpu.face_key_names.len());
         }
     }
+}
+
+/// The mesh fragment shader with the game lighting functions spliced in.
+fn mesh_fs_source() -> String {
+    MESH_FS.replacen(
+        "out vec4 frag_color;\n",
+        &format!(
+            "{}\n{}\nout vec4 frag_color;\n",
+            game_lighting::GAME_LIGHTING_GLSL,
+            game_fog::GAME_FOG_GLSL
+        ),
+        1,
+    )
 }

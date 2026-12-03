@@ -7,6 +7,7 @@ impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::ui_kit::apply_ui_scale(ctx, self.cfg.ui_scale);
         self.handle_global_shortcuts(ctx);
+        self.dev_shot_tick(ctx);
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;

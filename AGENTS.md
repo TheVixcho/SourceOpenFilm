@@ -37,7 +37,7 @@ For a full human-oriented walkthrough of how every subsystem connects, see [docs
 | `scenes/backgrounds/` | Background Builder output: `<slug>/<slug>.glb` (merged props) + `.sofbg.json` layout (git-ignored). |
 | `scenes/color_presets/` | Saved Color page grades (`.sofgrade.json`, git-ignored). |
 | `renders/` | Rendered frames and final videos (git-ignored). |
-| `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), and `.vpcf` particle parser (`parse_vpcf.py`). |
+| `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), baked game lighting export (`map_lighting.py`), and `.vpcf` particle parser (`parse_vpcf.py`). |
 | `scripts/blender/` | Headless Blender import, Deadlock NPR shader builder (`deadlock_shader.py`), and animation/editor baking (`import_glb.py`, `animations.py`). |
 | `scripts/animations/` | `build_default_dances.py`: regenerates the bundled original social-style dance loops in `assets/default_animations/`. |
 | `scripts/render/` | Blender + `ffmpeg` video rendering (`render_video.py`). |
@@ -60,6 +60,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `app/editor_page.rs` | Editor layout (tool rail, tool panel, viewport, resizable timeline) and `handle_editor_action`. |
 | `app/viewer_ui.rs` | Viewer workspace: Asset Library, VPK Explorer + live 3D/VFX preview, Sources, and Clone Gate. |
 | `app/viewport_panels.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint). |
+| `app/dev_shot.rs` | Dev harness (`SOF_SHOT=<dir>`): renders a map from fixed cameras to PNGs and quits, for look comparisons. |
 | `app/vpk_pipeline.rs` | Async VPK indexing, read-only `vpk_mirror/` cloning, asset extraction, and Blender baking/Cycles RT. |
 | `app/export_pipeline.rs` | Export page, frame-by-frame OpenGL + `ffmpeg` video capture queue, and `.sofedit.json` save/load. |
 | `app/settings_ui.rs` | Settings modal, Auto-Updater, Patch Notes, and Studio Theme selector. |
@@ -72,6 +73,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/gpu_upload.rs` | OpenGL VAO/VBO/EBO uploaders, 2D mipmapped textures, 6-face seamless cubemaps, and shader compiler. |
 | `viewport3d/npr_material.rs` | Per-material Deadlock NPR values (`<model>.npr_materials.json`: transmissive, albedo contrast/saturation/brightness, rim mask, outline tint). |
 | `viewport3d/hideout_env.rs` | Source 2 map environments & `dl_hideout` Lobby framing, lightmaps, skybox cubemaps, fog, and VMAT material recipes. |
+| `viewport3d/game_lighting.rs`, `game_fog.rs` | Game lighting for maps with `.map_lighting.json`: HDR SH2 lightmap, probes, runtime lights, exposure/filmic curve, gradient/cubemap/volumetric fog. |
 | `viewport3d/facial_rig.rs` | 13-pin anatomical facial landmark calibration, `FacialPose`, Character-Space basis math, and `.sofanim` types. |
 | `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |

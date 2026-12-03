@@ -686,6 +686,12 @@ void shade_main() {
         return;
     }
 
+    // Opaque unlit (F_UNLIT, alpha_cutoff = -1): the albedo as is, only exposed and tonemapped.
+    if (u_mat_pbr.z < 0.5 && u_mat_pbr.w < -0.5 && u_mode == 4) {
+        frag_color = vec4(u_game_lighting == 1 ? game_finish(lin_albedo, v_world_pos) : dl_tonemap(lin_albedo), 1.0);
+        return;
+    }
+
     vec3 geom_n = normalize(v_normal);
     if (u_mat_extra.y > 0.5 && u_env_flags.y > 0.5) {
         vec3 an = abs(geom_n);
@@ -718,8 +724,11 @@ void shade_main() {
     bool has_lm_uv = (u_has_lightmaps == 1) && (v_uv1.x >= -0.05) && (v_uv1.y >= -0.05);
     vec3 lm_gi = vec3(0.0);
     float lm_sun_vis = 1.0;
-    if (has_lm_uv) {
-        vec2 lm_uv = clamp(v_uv1, vec2(0.0), vec2(1.0));
+    vec2 lm_uv = clamp(v_uv1, vec2(0.0), vec2(1.0));
+    bool game_lit = u_game_lighting == 1;
+    if (has_lm_uv && game_lit) {
+        lm_gi = game_lightmap(lm_uv, n);
+    } else if (has_lm_uv) {
         vec3 lm_raw = texture(u_lm_irradiance, lm_uv).rgb;
         lm_gi = pow(max(lm_raw, vec3(0.0)), vec3(1.50)) * 2.25;
         lm_sun_vis = texture(u_lm_shadows, lm_uv).r;
@@ -742,7 +751,60 @@ void shade_main() {
         bool is_env_pbr = (u_env_flags.y > 0.5) && (u_env_flags.z < 0.5);
         vec3 lit;
 
-        if (is_env_pbr) {
+        if (is_env_pbr && game_lit) {
+            // Baked Source 2 lighting: lightmap (or probes) + the runtime lights, in game units.
+            vec3 irr = has_lm_uv ? lm_gi : game_probe(v_world_pos, n) * ao;
+            vec3 direct = vec3(0.0);
+            vec3 spec_g = vec3(0.0);
+            float r_a = max(raw_rough * raw_rough, 0.002);
+            vec3 f0 = mix(vec3(0.04), lin_albedo, metallic);
+            float ndv = clamp(dot(n, v), 1e-3, 1.0);
+            for (int i = 0; i < 24; ++i) {
+                if (i >= u_gl_count) break;
+                vec3 ld;
+                vec3 rad = game_light(i, v_world_pos, ld);
+                if (dot(rad, rad) <= 1e-12) continue;
+                float sh = game_baked_shadow(i, has_lm_uv, lm_uv);
+                if (!has_lm_uv && u_gl_pos[i].w > 1.5) sh = 0.0; // the moon: no lightmap shadow here
+                float ndl = max(dot(n, ld), 0.0);
+                if (ndl <= 0.0 || sh <= 0.0) continue;
+                vec3 li = rad * ndl * sh;
+                direct += li;
+                vec3 h = normalize(ld + v);
+                float ndh = max(dot(n, h), 0.0);
+                float a2 = r_a * r_a;
+                float dd = ndh * ndh * (a2 - 1.0) + 1.0;
+                float D = a2 / (3.14159265 * dd * dd);
+                float vis = 0.5 / max(ndl * (ndv * (1.0 - r_a) + r_a) + ndv * (ndl * (1.0 - r_a) + r_a), 1e-5);
+                vec3 F = f0 + (1.0 - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+                spec_g += li * D * vis * F;
+            }
+            if (u_use_custom_lights == 1) {
+                for (int i = 0; i < 64; ++i) {
+                    if (i >= u_light_count) break;
+                    vec4 pd = u_light_pos_dir[i];
+                    vec3 lcol = u_light_col_int[i].rgb * u_light_col_int[i].a * u_legacy_light_scale;
+                    vec3 ldir;
+                    float atten = 1.0;
+                    if (pd.w <= 0.0) {
+                        ldir = normalize(pd.xyz);
+                    } else {
+                        vec3 dl = pd.xyz - v_world_pos;
+                        float dist = length(dl);
+                        ldir = dist > 0.0001 ? dl / dist : vec3(0.0, 1.0, 0.0);
+                        float ratio = clamp(1.0 - dist / max(pd.w, 0.1), 0.0, 1.0);
+                        atten = ratio * ratio * ratio * spot_cone(i, ldir);
+                        if (u_key_shadow_light == i + 1) atten *= sample_key_shadow(v_world_pos, geom_n, ldir);
+                    }
+                    direct += lcol * max(dot(n, ldir), 0.0) * atten;
+                }
+            }
+            lit = lin_albedo * (1.0 - metallic) * (irr + direct) + spec_g + emissive * u_legacy_light_scale;
+            if (u_game_debug == 1) lit = (irr + direct) * 0.18;
+            if (u_game_debug == 2) { frag_color = vec4(has_lm_uv ? vec3(fract(v_uv1 * 64.0), v_uv1.x < 0.0 ? 1.0 : 0.0) : vec3(0.0, 0.0, 1.0), 1.0); return; }
+            if (u_game_debug == 3) lit = game_probe(v_world_pos, n) * 0.18;
+            if (u_game_debug == 4) lit = lin_albedo / u_game_exposure * 2.0;
+        } else if (is_env_pbr) {
             vec3 base_irr = has_lm_uv
                 ? (lm_gi + vec3(0.014, 0.018, 0.026))
                 : (mix(vec3(0.030, 0.036, 0.052), vec3(0.082, 0.098, 0.135), n.y * 0.5 + 0.5) * ao);
@@ -826,7 +888,19 @@ void shade_main() {
             sky_amb *= amb_lvl;
             vec3 ground_amb = mix(vec3(0.30, 0.27, 0.25), transmissive * 1.6, 0.35) * amb_lvl;
             vec3 horizon_amb = mix(ground_amb, sky_amb, 0.55);
-            if (has_lm_uv) {
+            if (game_lit) {
+                // Ambient cube from the map's light probes (props and characters).
+                vec3 hz = vec3(v.x, 0.0, v.z);
+                hz = dot(hz, hz) > 1e-6 ? normalize(hz) : vec3(0.0, 0.0, 1.0);
+                sky_amb = game_probe(v_world_pos, vec3(0.0, 1.0, 0.0));
+                ground_amb = game_probe(v_world_pos, vec3(0.0, -1.0, 0.0));
+                horizon_amb = game_probe(v_world_pos, hz);
+                if (has_lm_uv) {
+                    sky_amb = lm_gi;
+                    horizon_amb = lm_gi;
+                    ground_amb = lm_gi * 0.6;
+                }
+            } else if (has_lm_uv) {
                 sky_amb += lm_gi;
                 horizon_amb += lm_gi;
                 ground_amb += lm_gi * 0.6;
@@ -843,7 +917,8 @@ void shade_main() {
             vec3 spec_acc = vec3(0.0);
             vec3 primary_dir = normalize(vec3(0.55, 0.80, 0.68));
             float primary_shadow = 1.0;
-            float key_lit = 0.5;
+            float key_lit = game_lit ? 0.0 : 0.5;
+            float best_w_g = -1.0;
 
             if (u_use_custom_lights == 1) {
                 bool used_shadow = false;
@@ -853,7 +928,7 @@ void shade_main() {
                     if (i >= u_light_count) break;
                     vec4 pd = u_light_pos_dir[i];
                     vec4 ci = u_light_col_int[i];
-                    vec3 lcol = ci.rgb * ci.a;
+                    vec3 lcol = ci.rgb * ci.a * (game_lit ? u_legacy_light_scale : 1.0);
                     vec3 ldir;
                     float atten = 1.0;
                     if (pd.w <= 0.0) {
@@ -889,7 +964,31 @@ void shade_main() {
                     }
                 }
                 if (!have_primary) key_lit = 0.0;
-            } else {
+            }
+            if (game_lit) {
+                for (int i = 0; i < 24; ++i) {
+                    if (i >= u_gl_count) break;
+                    vec3 ldir;
+                    vec3 lcol = game_light(i, v_world_pos, ldir);
+                    if (u_gl_pos[i].w > 1.5) lcol *= has_lm_uv ? game_baked_shadow(i, true, lm_uv) : 0.0;
+                    else lcol *= game_baked_shadow(i, has_lm_uv, lm_uv);
+                    float lw = dot(lcol, vec3(0.2126, 0.7152, 0.0722));
+                    if (lw <= 1e-6) continue;
+                    float ndl = clamp(dot(n, ldir), 0.0, 1.0);
+                    float d = dl_npr_diffuse(ndl, wrap, diff_sharp, pbr_blend);
+                    direct += lcol * d;
+                    if (ndl > 0.0) {
+                        spec_acc += lcol * spec_col * dl_npr_specular(n, ldir, v, ndl, rough, spec_steps, spec_sharp) * spec_gate;
+                    }
+                    if (lw > best_w_g) {
+                        best_w_g = lw;
+                        primary_dir = ldir;
+                        primary_shadow = 1.0;
+                        key_lit = d;
+                    }
+                }
+            }
+            if (u_use_custom_lights == 0 && !game_lit) {
                 vec3 key_col = vec3(0.86, 0.80, 0.72);
                 float sh = sample_shadow(v_world_pos, geom_n, primary_dir);
                 float ndl = clamp(dot(n, primary_dir), 0.0, 1.0);
@@ -940,7 +1039,7 @@ void shade_main() {
             if (has_npr_mat) rim_k *= u_npr1.w; // TextureRimLightMask1
             vec3 rim = (direct + bounce) * rim_k;
 
-            lit = diffuse_lit + rim + spec_acc + env_spec + emissive;
+            lit = diffuse_lit + rim + spec_acc + env_spec + emissive * (game_lit ? u_legacy_light_scale : 1.0);
 
             vec3 ink = lin_albedo * transmissive * 0.35;
             if (has_npr_mat) {
@@ -957,14 +1056,14 @@ void shade_main() {
             }
         }
 
-        if (u_fog_params.w > 0.5) {
+        if (u_fog_params.w > 0.5 && !game_lit) {
             float dist_cam = length(u_cam_pos - v_world_pos);
             float fog_t = clamp((dist_cam - u_fog_params.x) / max(u_fog_params.y - u_fog_params.x, 1.0), 0.0, 1.0);
             float fog_f = smoothstep(0.0, 1.0, fog_t) * u_fog_params.z * (u_env_flags.w > 0.5 ? 0.35 : 1.0);
             lit = mix(lit, u_fog_color, fog_f);
         }
 
-        frag_color = vec4(dl_tonemap(lit), out_alpha);
+        frag_color = vec4(game_lit ? game_finish(lit, v_world_pos) : dl_tonemap(lit), out_alpha);
         return;
     }
 
