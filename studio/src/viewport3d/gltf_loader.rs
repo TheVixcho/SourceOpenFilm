@@ -395,6 +395,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     };
     // Maps with extracted game lighting use the HDR lightmap instead of these LDR stand-ins.
     let game_lit = game_lighting::lighting_json(path).is_some();
+    let albedo_fx_map = if game_lit { albedo_fx::load_all(&anim_source.doc.document) } else { HashMap::new() };
     let lightmap_irr_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048) };
     let lightmap_sh_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048) };
     let map_recipes = load_map_material_recipes(path, &mut queue_sidecar);
@@ -570,7 +571,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let uv_view = prim
                 .get(&gltf::Semantic::TexCoords(0))
                 .and_then(|a| AccView::from_accessor(a, &anim_source, 2));
-            let lm_uv_view = find_lightmap_uv_view(&prim, &anim_source);
+            let lm_uv_view = find_lightmap_uv_view(&prim, &anim_source, &vmat_shader(&prim.material()));
             let (col_view, col_comps) = match prim.get(&gltf::Semantic::Colors(0)) {
                 Some(a) => {
                     let comps = match a.dimensions() {
@@ -633,10 +634,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let recipe = map_recipes.get(&mat_name.to_ascii_lowercase());
             // alpha_mode 3 = additive unlit card; alpha_cutoff carries its brightness scale.
             // Opaque KHR_materials_unlit (Source 2 F_UNLIT, e.g. the hideout's storm clouds):
-            // alpha_cutoff = -1 marks it (the cutoff is unused for opaque materials).
+            // alpha_cutoff = -1 marks it (the cutoff is unused for opaque and blended materials;
+            // translucent unlit covers the hideout's ghosts).
             let (alpha_mode, alpha_cutoff) = match recipe {
                 Some(r) if r.additive => (3, r.unlit_scale.clamp(0.0, 16.0)),
-                _ if alpha_mode == 0 && mat.unlit() => (0, -1.0),
+                _ if (alpha_mode == 0 || alpha_mode == 2) && mat.unlit() => (alpha_mode, -1.0),
                 _ => (alpha_mode, alpha_cutoff),
             };
             let img_idx = recipe.and_then(|r| r.layer2_img_idx).or(img_idx);
@@ -1657,6 +1659,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         map_fog,
         game_lighting: if game_lit { game_lighting::load(path) } else { None },
         npr_mats: super::npr_material::load_npr_materials(path),
+        albedo_fx: albedo_fx_map,
     })
 }
 

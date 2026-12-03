@@ -29,7 +29,9 @@ mod color_grade;
 mod shadows;
 mod facial_rig;
 mod fbo_uniforms;
+mod albedo_fx;
 mod game_fog;
+mod game_sky;
 mod game_lighting;
 mod gltf_loader;
 mod gpu_upload;
@@ -649,6 +651,8 @@ struct CpuScene {
     game_lighting: Option<game_lighting::GameLightingCpu>,
     /// Per-material NPR parameters (lowercase material name), from `<model>.npr_materials.json`.
     npr_mats: HashMap<String, npr_material::NprMaterial>,
+    /// Source 2 albedo correction + tint per lowercase material name (game-lit maps).
+    albedo_fx: HashMap<String, albedo_fx::AlbedoFx>,
 }
 
 #[derive(Clone)]
@@ -721,6 +725,7 @@ struct GpuPrimitive {
     morph_rows: i32,
     /// Deadlock NPR parameters of this primitive's `.vmat`, when known.
     npr: Option<npr_material::NprMaterial>,
+    albedo_fx: Option<albedo_fx::AlbedoFx>,
 }
 
 struct GpuScene {
@@ -1166,7 +1171,7 @@ impl ViewportRenderer {
             let particle_program = compile_program(gl, PARTICLE_VS, PARTICLE_FS)?;
             let quad_program = compile_program(gl, QUAD_VS, POST_QUAD_FS)?;
             let bg_quad_program = compile_program(gl, BG_QUAD_VS, QUAD_FS)?;
-            let skybox_program = compile_program(gl, SKYBOX_VS, SKYBOX_FS)?;
+            let skybox_program = compile_program(gl, SKYBOX_VS, &SKYBOX_FS.replacen("// GAME_VIGNETTE", &format!("{}\n{}", game_lighting::GAME_VIGNETTE_GLSL, game_sky::GAME_SKY_GLSL), 1))?;
 
             let quad_vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
             let skybox_vao = create_skybox_vao(gl)?;
@@ -2435,7 +2440,10 @@ fn mesh_fs_source() -> String {
     MESH_FS.replacen(
         "out vec4 frag_color;\n",
         &format!(
-            "{}\n{}\nout vec4 frag_color;\n",
+            "{}\n{}\n{}\n{}\n{}\nout vec4 frag_color;\n",
+            albedo_fx::ALBEDO_FX_GLSL,
+            game_lighting::GAME_VIGNETTE_GLSL,
+            game_sky::GAME_SKY_GLSL,
             game_lighting::GAME_LIGHTING_GLSL,
             game_fog::GAME_FOG_GLSL
         ),

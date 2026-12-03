@@ -13,9 +13,12 @@ use serde::Deserialize;
 
 /// Fog volumes passed to the shader.
 pub(super) const MAX_FOG_VOLUMES: usize = 16;
-/// VolumetricFog.ScatteringScale (fog strength -> extinction per inch) times the
-/// deadlockrigs fit to Hideout screenshots (tools/map_fog.py).
+/// VolumetricFog.ScatteringScale (fog strength -> extinction per inch) times the deadlockrigs
+/// fit to Hideout screenshots (tools/map_fog.py), for the baked irradiance. SOF_VFOG_SCALE overrides.
 const SCATTERING_PER_INCH: f32 = 0.0022 * 0.2;
+/// Fog lights' in-scatter scale, fitted to Hideout screenshots (the green haze of
+/// `playButtonFogandLight` around the seance table, the moonlight shaft). SOF_VFOG_LIGHT overrides.
+const FOG_LIGHT_SCALE: f32 = 10.0;
 
 #[derive(Deserialize, Clone, Debug)]
 pub(super) struct FogVolume {
@@ -90,13 +93,18 @@ pub(super) unsafe fn bind_volumetric(
         gl.uniform_3_f32(Some(&l), inscatter[0], inscatter[1], inscatter[2]);
     }
     if let Some(l) = loc("u_vfog_par") {
-        let sigma = SCATTERING_PER_INCH / 0.0254 * f.strength;
+        let per_inch = std::env::var("SOF_VFOG_SCALE").ok().and_then(|v| v.parse().ok()).unwrap_or(SCATTERING_PER_INCH);
+        let sigma = per_inch / 0.0254 * f.strength;
         // A negative fade start counts back from the end.
         let (mut a, b) = (f.fade_in[0], f.fade_in[1]);
         if a < 0.0 {
             a += b;
         }
         gl.uniform_4_f32(Some(&l), sigma, a, b.max(a + 0.0254), f.draw_distance.max(1.0));
+    }
+    if let Some(l) = loc("u_vfog_light") {
+        let k = std::env::var("SOF_VFOG_LIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(FOG_LIGHT_SCALE);
+        gl.uniform_1_f32(Some(&l), k);
     }
     // Each volume as world(map) -> 0..1 box rows.
     let n = f.volumes.len().min(MAX_FOG_VOLUMES);
@@ -133,6 +141,7 @@ uniform vec3 u_vfog_min;        // controller box, map space
 uniform vec3 u_vfog_max;
 uniform vec3 u_vfog_col;        // indirect strength x tint
 uniform vec4 u_vfog_par;        // sigma per metre, fade-in start, fade-in end, draw distance
+uniform float u_vfog_light;     // fog light in-scatter scale
 uniform vec4 u_vfog_r0[16];
 uniform vec4 u_vfog_r1[16];
 uniform vec4 u_vfog_r2[16];
@@ -204,7 +213,7 @@ vec3 game_volumetric_fog(vec3 lit, vec3 world_pos) {
         for (int i = 0; i < u_gl_count; ++i) {
             if (u_gl_fog[i] <= 0.0) continue;
             vec3 ld;
-            inscatter += game_light(i, qw, ld) * u_gl_fog[i];
+            inscatter += game_light(i, qw, ld) * u_gl_fog[i] * u_vfog_light;
         }
         acc += trans * (1.0 - a) * inscatter;
         trans *= a;
@@ -215,7 +224,8 @@ vec3 game_volumetric_fog(vec3 lit, vec3 world_pos) {
 
 // Fogged and tonemapped output colour.
 vec3 game_finish(vec3 lit, vec3 world_pos) {
-    vec3 l = game_volumetric_fog(game_gradient_fog(lit, world_pos), world_pos);
-    return game_cubemap_fog(game_tonemap(l), world_pos);
+    vec3 l = game_cubemap_fog(game_gradient_fog(lit, world_pos), world_pos);
+    l = game_volumetric_fog(l, world_pos);
+    return game_tonemap(l * game_vignette());
 }
 "#;

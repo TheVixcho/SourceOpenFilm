@@ -668,9 +668,18 @@ void shade_main() {
     float out_alpha = (u_mat_pbr.z > 1.5) ? tex_alpha : 1.0;
     // Decode sRGB COLOR_0 & albedo texture cleanly to linear space (respecting g_fVertexColorStrength1).
     vec3 v_col_lin = pow(max(v_color.rgb, vec3(0.0)), vec3(2.2));
-    vec3 v_col_eff = mix(vec3(1.0), v_col_lin, clamp(u_mat_extra.z, 0.0, 1.0));
+    vec3 lin_tex = pow(max(albedo_tex.rgb, vec3(0.0)), vec3(2.2));
+    float vcol_k = clamp(u_mat_extra.z, 0.0, 1.0);
+    if (u_afx0.w > 0.5) {
+        // Source 2 albedo correction around the texture's mean (its smallest mip), then the masked tint.
+        vec3 mean = pow(max(textureLod(u_albedo, v_uv, 16.0).rgb, vec3(0.0)), vec3(2.2));
+        float m = afx_mask(albedo_tex.a);
+        lin_tex = afx_apply(lin_tex, mean, m);
+        if (u_afx2.w > 1.5) vcol_k *= m;
+    }
+    vec3 v_col_eff = mix(vec3(1.0), v_col_lin, vcol_k);
     vec3 lin_factor = max(u_base_color.rgb * v_col_eff, vec3(0.0));
-    vec3 lin_albedo = pow(max(albedo_tex.rgb, vec3(0.0)), vec3(2.2)) * lin_factor;
+    vec3 lin_albedo = lin_tex * lin_factor;
     bool has_npr_mat = (u_dl_use_mat == 1) && (u_npr0.w > 0.5);
     if (has_npr_mat) {
         // g_vAlbedoContrastSaturationBrightness1 (g_mAlbedoColorCorrect), in linear space.
@@ -686,9 +695,9 @@ void shade_main() {
         return;
     }
 
-    // Opaque unlit (F_UNLIT, alpha_cutoff = -1): the albedo as is, only exposed and tonemapped.
-    if (u_mat_pbr.z < 0.5 && u_mat_pbr.w < -0.5 && u_mode == 4) {
-        frag_color = vec4(u_game_lighting == 1 ? game_finish(lin_albedo, v_world_pos) : dl_tonemap(lin_albedo), 1.0);
+    // Unlit (F_UNLIT, alpha_cutoff = -1, opaque or blended): the albedo as is, only exposed and tonemapped.
+    if ((u_mat_pbr.z < 0.5 || (u_mat_pbr.z > 1.5 && u_mat_pbr.z < 2.5)) && u_mat_pbr.w < -0.5 && u_mode == 4) {
+        frag_color = vec4(u_game_lighting == 1 ? game_finish(lin_albedo, v_world_pos) : dl_tonemap(lin_albedo), out_alpha);
         return;
     }
 
@@ -753,7 +762,7 @@ void shade_main() {
 
         if (is_env_pbr && game_lit) {
             // Baked Source 2 lighting: lightmap (or probes) + the runtime lights, in game units.
-            vec3 irr = has_lm_uv ? lm_gi : game_probe(v_world_pos, n) * ao;
+            vec3 irr = (has_lm_uv && u_game_debug != 12) ? lm_gi : game_probe(v_world_pos, n) * ao;
             vec3 direct = vec3(0.0);
             vec3 spec_g = vec3(0.0);
             float r_a = max(raw_rough * raw_rough, 0.002);
@@ -804,6 +813,19 @@ void shade_main() {
             if (u_game_debug == 2) { frag_color = vec4(has_lm_uv ? vec3(fract(v_uv1 * 64.0), v_uv1.x < 0.0 ? 1.0 : 0.0) : vec3(0.0, 0.0, 1.0), 1.0); return; }
             if (u_game_debug == 3) lit = game_probe(v_world_pos, n) * 0.18;
             if (u_game_debug == 4) lit = lin_albedo / u_game_exposure * 2.0;
+            if (u_game_debug == 5) lit = spec_g;
+            if (u_game_debug == 6) lit = emissive * u_legacy_light_scale;
+            if (u_game_debug == 7) lit = lin_albedo * (1.0 - metallic) * (irr + direct);
+            if (u_game_debug == 8) lit = vec3(0.01, 0.03, 0.1);
+            if (u_game_debug == 9) { frag_color = vec4(game_tonemap(vec3(0.01, 0.03, 0.1)), 1.0); return; }
+            if (u_game_debug == 10) { frag_color = vec4(0.2, 0.4, 0.6, 1.0); return; }
+            if (u_game_debug == 11) { frag_color = vec4(1.0, 0.8, 0.0, 1.0); return; }
+            if (u_game_debug == 13) { frag_color = vec4(1.0, 0.0, 0.0, 1.0); return; }
+            if (u_game_debug == 14) { frag_color = vec4(irr * 0.5, 1.0); return; }
+            if (u_game_debug == 15) { frag_color = vec4(lin_albedo, 1.0); return; }
+            if (u_game_debug == 16) { frag_color = vec4(direct * 0.5, 1.0); return; }
+            if (u_game_debug == 17) { frag_color = vec4(spec_g * 0.5, 1.0); return; }
+            if (u_game_debug == 18) { frag_color = vec4(emissive * u_legacy_light_scale * 0.5, 1.0); return; }
         } else if (is_env_pbr) {
             vec3 base_irr = has_lm_uv
                 ? (lm_gi + vec3(0.014, 0.018, 0.026))
@@ -1246,14 +1268,21 @@ pub(super) const SKYBOX_FS: &str = r#"#version 330 core
 in vec3 v_dir;
 uniform samplerCube u_skybox;
 uniform int u_mode;
+// GAME_VIGNETTE
 out vec4 frag_color;
 void main() {
     vec3 d = normalize(v_dir);
+    if (u_sky_par.z > 0.5) {
+        // Game-lit map: the HDR sky through the game's exposure, vignette and filmic curve.
+        frag_color = vec4(game_tonemap(game_sky_hdr(d, 0.0) * u_sky_par.x * game_vignette()), 1.0);
+        return;
+    }
     vec3 sample_d = vec3(-d.z, d.y, d.x);
     vec3 c = texture(u_skybox, sample_d).rgb;
     float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 dusk_grad = mix(vec3(0.030, 0.040, 0.065), vec3(0.014, 0.019, 0.034), smoothstep(0.45, 0.92, h));
     vec3 lin = pow(max(c, vec3(0.0)), vec3(1.15)) * 2.4 + dusk_grad * 0.85;
+    lin *= game_vignette();
     if (u_mode == 2) {
         lin = vec3(dot(lin, vec3(0.299, 0.587, 0.114)));
     } else if (u_mode == 5) {

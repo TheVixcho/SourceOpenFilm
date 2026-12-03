@@ -277,7 +277,16 @@ impl ViewportRenderer {
             } else {
                 None
             };
-            if let Some(sky_tex) = active_skybox {
+            let (sky_game, sky_rot) = if use_editor_channels {
+                (
+                    self.env_scene.as_ref().and_then(|e| e.game_lighting.as_ref()).filter(|_| bg_kind == BackgroundKind::Env3D),
+                    glam::Mat3::from_rotation_y(env_rot_y.to_radians()),
+                )
+            } else {
+                (self.scene.as_ref().and_then(|s| s.game_lighting.as_ref()), glam::Mat3::IDENTITY)
+            };
+            let sky_hdr = sky_game.filter(|_| mode_int == 4).and_then(|g| g.sky_parts().map(|p| (g, p)));
+            if active_skybox.is_some() || sky_hdr.is_some() {
                 let sky_vp = proj * Mat4::from_mat3(glam::Mat3::from_mat4(view));
                 gl.depth_mask(false);
                 gl.depth_func(glow::LEQUAL);
@@ -288,8 +297,16 @@ impl ViewportRenderer {
                 if let Some(loc) = gl.get_uniform_location(self.skybox_program, "u_mode") {
                     gl.uniform_1_i32(Some(&loc), mode_int);
                 }
+                game_lighting::bind_vignette(gl, self.skybox_program, sky_game.is_some() && mode_int == 4);
+                game_sky::bind(
+                    gl,
+                    self.skybox_program,
+                    sky_hdr.map(|(_, p)| p),
+                    sky_rot,
+                    sky_hdr.map_or(1.0, |(g, _)| game_lighting::exposure_scale(g.exposure)),
+                );
                 gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_CUBE_MAP, Some(sky_tex));
+                gl.bind_texture(glow::TEXTURE_CUBE_MAP, active_skybox);
                 if let Some(loc) = gl.get_uniform_location(self.skybox_program, "u_skybox") {
                     gl.uniform_1_i32(Some(&loc), 0);
                 }
@@ -587,6 +604,9 @@ impl ViewportRenderer {
 
                     for pass in 0..2 {
                         let blend_pass = pass == 1;
+                        if blend_pass && dbg_skip("blend") {
+                            continue;
+                        }
                         if blend_pass {
                             gl.enable(glow::BLEND);
                             gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
@@ -680,7 +700,7 @@ impl ViewportRenderer {
                 }
 
                 // Ground contact shadows under visible non-map channels in Deadlock/RT modes.
-                if render_mode == RenderMode::RaytracedLook || render_mode == RenderMode::Deadlock {
+                if (render_mode == RenderMode::RaytracedLook || render_mode == RenderMode::Deadlock) && !dbg_skip("shadow") {
                     gl.enable(glow::BLEND);
                     gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
                     gl.use_program(Some(self.line_program));
@@ -1697,7 +1717,7 @@ impl ViewportRenderer {
             }
 
             // Render 3D Particle Emitters (User Emitters + Active Map Atmospheric FX)
-            if !particles_snap.is_empty() || !active_map_particles.is_empty() {
+            if (!particles_snap.is_empty() || !active_map_particles.is_empty()) && !dbg_skip("particles") {
                 gl.enable(glow::DEPTH_TEST);
                 gl.depth_mask(false);
                 gl.enable(glow::PROGRAM_POINT_SIZE);
@@ -1902,10 +1922,12 @@ impl ViewportRenderer {
             } else {
                 0.0
             };
-            let fx_active = if use_post_fx || dl_bloom > 0.01 { 1 } else { 0 };
+            let post_off = std::env::var_os("SOF_POST_OFF").is_some();
+            let fx_active = if !post_off && (use_post_fx || dl_bloom > 0.01) { 1 } else { 0 };
             // Stylized ink contours / Deadlock SSAO: depth texture on unit 2.
             let ink_on = stylized && self.fbo_depth.is_some();
-            let ssao_on = render_mode == RenderMode::Deadlock
+            let ssao_on = !post_off
+                && render_mode == RenderMode::Deadlock
                 && deadlock_style.ssao_enabled
                 && deadlock_style.ssao_strength > 0.001
                 && self.fbo_depth.is_some();
@@ -2107,3 +2129,8 @@ impl ViewportRenderer {
 }
 
 
+
+/// Development aid: `SOF_SKIP=shadow,particles,blend` skips those passes.
+fn dbg_skip(what: &str) -> bool {
+    std::env::var("SOF_SKIP").is_ok_and(|v| v.split(',').any(|w| w == what))
+}

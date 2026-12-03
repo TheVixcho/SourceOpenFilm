@@ -10,7 +10,7 @@
 //! GPL-3.0-or-later), itself after ValveResourceFormat's renderer (MIT).
 
 use super::*;
-use super::game_fog;
+use super::{game_fog, game_sky};
 use half::f16;
 use serde::Deserialize;
 use std::io::{Read as _, Write as _};
@@ -133,6 +133,7 @@ struct LightingJson {
     gradient_fog: Option<GradientFog>,
     cubemap_fog: Option<CubemapFog>,
     volumetric_fog: Option<game_fog::VolumetricFog>,
+    sky: Option<game_sky::SkyJson>,
 }
 
 /// CPU texture: RGB half floats or RGBA bytes, rows top-first, `d` slices.
@@ -155,6 +156,7 @@ pub(super) struct GameLightingCpu {
     gradient_fog: Option<GradientFog>,
     cubemap_fog: Option<CubemapFog>,
     volumetric_fog: Option<(game_fog::VolumetricFog, CpuTex)>,
+    sky: Option<(game_sky::SkyJson, CpuTex)>,
 }
 
 pub(super) struct GameLightingGpu {
@@ -168,15 +170,21 @@ pub(super) struct GameLightingGpu {
     pub atlas_dims: [f32; 3],
     pub gradient_fog: Option<GradientFog>,
     pub cubemap_fog: Option<CubemapFog>,
-    /// The scene's skybox cubemap (owned by the scene), the cubemap fog's colour.
+    /// HDR equirect sky, its size: the skybox and the cubemap fog's colour.
+    pub sky: Option<game_sky::SkyJson>,
     pub sky_tex: Option<glow::NativeTexture>,
+    pub sky_size: [usize; 2],
     pub volumetric_fog: Option<game_fog::VolumetricFog>,
     pub fog_tex: Option<glow::NativeTexture>,
 }
 
 impl GameLightingGpu {
+    pub(super) fn sky_parts(&self) -> Option<(&game_sky::SkyJson, glow::NativeTexture, [usize; 2])> {
+        Some((self.sky.as_ref()?, self.sky_tex?, self.sky_size))
+    }
+
     pub(super) fn textures(&self) -> impl Iterator<Item = glow::NativeTexture> + '_ {
-        [self.dc_tex, self.band_tex, self.shadows_tex, self.atlas_tex, self.fog_tex].into_iter().flatten()
+        [self.dc_tex, self.band_tex, self.shadows_tex, self.atlas_tex, self.fog_tex, self.sky_tex].into_iter().flatten()
     }
 }
 
@@ -220,6 +228,11 @@ pub(super) fn load(glb: &Path) -> Option<GameLightingCpu> {
         let tex = cached(&cache.join("fog.sofl"), &first, || load_exr_slices(&dir.join("fog"), "fog_irradiance_volume", slices))?;
         Some((f, tex))
     });
+    let sky = j.sky.and_then(|s| {
+        let path = dir.join(&s.file);
+        let tex = cached(&cache.join("sky.sofl"), &path, || load_exr_rgb(&path, 4096))?;
+        Some((s, tex))
+    });
     eprintln!(
         "[game lighting] {}: lightmap {:?} band {} shadows {} probes {} volumes, {} lights ({:.1}s)",
         glb.display(),
@@ -241,6 +254,7 @@ pub(super) fn load(glb: &Path) -> Option<GameLightingCpu> {
         gradient_fog: j.gradient_fog,
         cubemap_fog: j.cubemap_fog,
         volumetric_fog,
+        sky,
     })
 }
 
@@ -460,7 +474,13 @@ pub(super) unsafe fn upload(gl: &glow::Context, cpu: GameLightingCpu) -> GameLig
         volumes: cpu.volumes,
         gradient_fog: cpu.gradient_fog,
         cubemap_fog: cpu.cubemap_fog,
-        sky_tex: None,
+        sky_size: cpu.sky.as_ref().map_or([0, 0], |(_, t)| [t.w, t.h]),
+        sky_tex: cpu.sky.as_ref().and_then(|(_, t)| {
+            let tex = upload_2d(gl, t)?;
+            game_sky::finish_texture(gl, tex);
+            Some(tex)
+        }),
+        sky: cpu.sky.map(|(s, _)| s),
         fog_tex: cpu.volumetric_fog.as_ref().and_then(|(_, t)| upload_3d(gl, t)),
         volumetric_fog: cpu.volumetric_fog.map(|(f, _)| f),
     }
@@ -513,8 +533,10 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
         if let Some(l) = loc("u_game_lighting") {
             gl.uniform_1_i32(Some(&l), 0);
         }
+        bind_vignette(gl, program, false);
         return;
     };
+    bind_vignette(gl, program, true);
     let (scale_v, rot, _) = env_mat.to_scale_rotation_translation();
     let scl = scale_v.x.max(1e-4);
     let rot3 = Mat3::from_quat(rot);
@@ -526,9 +548,6 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
         static DEBUG: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
         let d = *DEBUG.get_or_init(|| std::env::var("SOF_GAME_DEBUG").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
         gl.uniform_1_i32(Some(&l), d);
-    }
-    if let Some(l) = loc("u_game_exposure") {
-        gl.uniform_1_f32(Some(&l), exp);
     }
     if let Some(l) = loc("u_legacy_light_scale") {
         // Studio lights were tuned for the old ~2.7x exposure; keep their look.
@@ -550,12 +569,7 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
     if let Some(l) = loc("u_probe_atlas") {
         gl.uniform_1_i32(Some(&l), 14);
     }
-    gl.active_texture(glow::TEXTURE15);
-    gl.bind_texture(glow::TEXTURE_CUBE_MAP, g.sky_tex);
-    if let Some(l) = loc("u_game_sky") {
-        gl.uniform_1_i32(Some(&l), 15);
-    }
-    gl.active_texture(glow::TEXTURE0);
+    game_sky::bind(gl, program, g.sky_parts(), rot3, exp);
     bind_fog(gl, program, g, env_mat, scl);
     game_fog::bind_volumetric(gl, program, g.volumetric_fog.as_ref().zip(g.fog_tex));
     if let Some(l) = loc("u_has_band") {
@@ -597,7 +611,8 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
     let mut a = vec![[0.0f32; MAX_GAME_LIGHTS * 4]; 7];
     let mut count = 0usize;
     let mut fog = [0.0f32; MAX_GAME_LIGHTS];
-    for l in g.lights.iter() {
+    let no_lights = std::env::var_os("SOF_NO_GAME_LIGHTS").is_some();
+    for l in g.lights.iter().filter(|_| !no_lights) {
         if count >= MAX_GAME_LIGHTS {
             break;
         }
@@ -641,11 +656,44 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
     }
 }
 
+/// The game's vignette (basepostprocess_deadlock.vpost m_vignetteParams, via deadlockrigs
+/// addon/look.py), applied to linear colour before the filmic curve.
+pub(super) const GAME_VIGNETTE_GLSL: &str = r#"
+uniform int u_game_vignette;
+uniform vec4 u_game_view;           // viewport x, y, w, h in pixels
+float game_vignette() {
+    if (u_game_vignette == 0) return 1.0;
+    const float STRENGTH = -0.5982;
+    const float RADIUS = 0.4386;
+    const float ROUNDNESS = 0.2134;
+    const float FEATHER = 0.6098;
+    float power = 2.0 / (0.25 + 0.75 * ROUNDNESS);
+    vec2 c = abs((gl_FragCoord.xy - u_game_view.xy) / max(u_game_view.zw, vec2(1.0)) * 2.0 - 1.0);
+    float r = pow(pow(c.x, power) + pow(c.y, power), 1.0 / power);
+    float e = clamp((r - RADIUS) / (2.0 * FEATHER), 0.0, 1.0);
+    return 1.0 - e * e * (3.0 - 2.0 * e) * min(-STRENGTH, 1.0);
+}
+"#;
+
+/// Switch the game vignette on or off for `program` (reads the current viewport).
+pub(super) unsafe fn bind_vignette(gl: &glow::Context, program: glow::NativeProgram, on: bool) {
+    let on = on && std::env::var_os("SOF_NO_VIGNETTE").is_none();
+    if let Some(l) = gl.get_uniform_location(program, "u_game_vignette") {
+        gl.uniform_1_i32(Some(&l), i32::from(on));
+    }
+    if on {
+        let mut vp = [0i32; 4];
+        gl.get_parameter_i32_slice(glow::VIEWPORT, &mut vp);
+        if let Some(l) = gl.get_uniform_location(program, "u_game_view") {
+            gl.uniform_4_f32(Some(&l), vp[0] as f32, vp[1] as f32, vp[2] as f32, vp[3] as f32);
+        }
+    }
+}
+
 /// GLSL for the mesh fragment shader (inserted before `out vec4 frag_color;`).
 pub(super) const GAME_LIGHTING_GLSL: &str = r#"
 // ---- Game lighting for baked Source 2 maps (viewport3d/game_lighting.rs) ----
 uniform int u_game_lighting;        // 1 = baked map lighting + the game's exposure / filmic curve
-uniform float u_game_exposure;      // 2^(ev + ExposureBias) * 2.8
 uniform int u_game_debug;           // SOF_GAME_DEBUG: 1 irradiance, 2 lightmap uv, 3 probes, 4 albedo
 uniform float u_legacy_light_scale; // studio (Lights list) lights in game units
 uniform float u_game_ref;           // 100 Source units, scaled with the map
@@ -678,7 +726,6 @@ uniform vec4 u_gfog1;        // height start, height end, vertical exponent, on
 uniform vec3 u_gfog_col;     // linear colour x strength
 uniform vec4 u_cfog0;        // env_cubemap_fog: start, end, falloff, max opacity (0 = off)
 uniform vec4 u_cfog1;        // height start, height width, height exponent, lod bias
-uniform samplerCube u_game_sky;
 
 float game_ss(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }
 
@@ -837,44 +884,17 @@ vec3 game_gradient_fog(vec3 lit, vec3 world_pos) {
     return mix(lit, u_gfog_col, clamp(amount * u_gfog0.w, 0.0, 1.0));
 }
 
-// The skybox as SKYBOX_FS displays it (display referred), blurred by lod.
-vec3 game_sky_display(vec3 d, float lod) {
-    vec3 c = textureLod(u_game_sky, vec3(-d.z, d.y, d.x), lod).rgb;
-    float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 dusk = mix(vec3(0.030, 0.040, 0.065), vec3(0.014, 0.019, 0.034), smoothstep(0.45, 0.92, h));
-    vec3 lin = pow(max(c, vec3(0.0)), vec3(1.15)) * 2.4 + dusk * 0.85;
-    return pow(clamp(lin, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
-}
-
-// env_cubemap_fog: fades display colour towards the (blurred) sky in the view direction.
-vec3 game_cubemap_fog(vec3 display, vec3 world_pos) {
-    if (u_cfog0.w <= 0.0) return display;
+// env_cubemap_fog over linear lit colour: fades towards the (blurred) HDR sky in the view direction.
+vec3 game_cubemap_fog(vec3 lit, vec3 world_pos) {
+    if (u_cfog0.w <= 0.0 || u_sky_par.z < 0.5) return lit;
     vec3 p = (u_map_inv * vec4(world_pos, 1.0)).xyz;
     vec3 c = (u_map_inv * vec4(u_cam_pos, 1.0)).xyz;
     float amount = game_fog_ramp(length(p - c), u_cfog0.x, u_cfog0.y, u_cfog0.z, 1e-4);
     if (u_cfog1.y > 0.0) amount = max(amount, game_fog_ramp(p.y, u_cfog1.x, u_cfog1.x + u_cfog1.y, u_cfog1.z, 1e-4));
     amount = clamp(amount * u_cfog0.w, 0.0, 1.0);
-    float face = float(textureSize(u_game_sky, 0).x);
-    float lod = clamp(1.0 - amount * u_cfog1.w, 0.0, 1.0) * max(log2(face) - 3.0, 0.0);
+    float lod = clamp(1.0 - amount * u_cfog1.w, 0.0, 1.0) * u_sky_par.w;
     vec3 d = normalize(world_pos - u_cam_pos);
-    return mix(display, game_sky_display(d, lod), amount);
-}
-
-// post_process.vfx: exposure, then the Uncharted 2 style curve normalized to 2^WhitePoint, then sRGB.
-vec3 game_tonemap(vec3 lit) {
-    const float A = 0.3538;
-    const float B = 0.3258;
-    const float C = 0.2528;
-    const float D = 0.6966;
-    const float F = 0.7819;
-    const float W = 15.9961; // 2^3.9996
-    vec3 x = min(max(lit, vec3(0.0)) * u_game_exposure, vec3(W));
-    vec3 cur = (x * (A * x + C * B)) / (x * (A * x + B) + D * F);
-    float white = (W * (A * W + C * B)) / (W * (A * W + B) + D * F);
-    vec3 lin = clamp(cur / white, 0.0, 1.0);
-    vec3 lo = lin * 12.92;
-    vec3 hi = 1.055 * pow(lin, vec3(1.0 / 2.4)) - 0.055;
-    return mix(lo, hi, step(vec3(0.0031308), lin));
+    return mix(lit, game_sky_hdr(d, lod) * u_sky_par.y, amount);
 }
 
 "#;

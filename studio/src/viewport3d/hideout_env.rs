@@ -87,13 +87,40 @@ pub(super) struct MapMatRecipe {
     pub(super) unlit_scale: f32,
 }
 
+/// Source 2 shader of a Source2Viewer-exported material (`extras.vmat.ShaderName`), lowercase.
+pub(super) fn vmat_shader(mat: &gltf::Material<'_>) -> String {
+    #[derive(serde::Deserialize)]
+    struct Vmat {
+        #[serde(rename = "ShaderName", default)]
+        shader: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct Extras {
+        vmat: Option<Vmat>,
+    }
+    mat.extras()
+        .as_ref()
+        .and_then(|raw| serde_json::from_str::<Extras>(raw.get()).ok())
+        .and_then(|e| e.vmat)
+        .map(|v| v.shader.to_ascii_lowercase())
+        .unwrap_or_default()
+}
+
+/// The lightmap UVs of a map primitive. Source2Viewer 21 writes them as the last
+/// TEXCOORD of a primitive with two or more, except where the extra UV set is not
+/// a lightmap one: `generic.vfx`, and `environment_blend.vfx` with fewer than three
+/// sets (its second set is the blend / overlay UV). Same rule as deadlockrigs'
+/// tools/map_rebatch.py.
 pub(super) fn find_lightmap_uv_view<'a>(
     prim: &gltf::Primitive<'_>,
     src: &'a LazyAnimSource,
+    shader: &str,
 ) -> Option<AccView<'a>> {
-    let acc = prim
-        .get(&gltf::Semantic::TexCoords(2))
-        .or_else(|| prim.get(&gltf::Semantic::TexCoords(1)))?;
+    let sets = (0..8).take_while(|&i| prim.get(&gltf::Semantic::TexCoords(i)).is_some()).count() as u32;
+    if sets < 2 || shader == "generic.vfx" || (shader == "environment_blend.vfx" && sets < 3) {
+        return None;
+    }
+    let acc = prim.get(&gltf::Semantic::TexCoords(sets - 1))?;
     let view = AccView::from_accessor(acc, src, 2)?;
     if view.count == 0 {
         return None;

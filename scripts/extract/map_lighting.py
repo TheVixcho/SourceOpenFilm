@@ -324,6 +324,51 @@ LIGHTING_FILES = (
 )
 
 
+def export_sky(cli: Path, map_vpk: Path, ents: list[dict], light_dir: Path) -> dict | None:
+    """The env_sky material's HDR sky texture (sky.vfx g_tSkyTexture, an equirect EXR) as lighting/sky.exr.
+    strength is what the cubemap fog reads (BrightnessExposureBias), render_strength what the camera sees
+    (plus RenderOnlyExposureBias), as deadlockrigs' mapbuild.py does."""
+    e = _first(ents, "env_sky")
+    name = str(e.get("skyname") or "") if e else ""
+    if not name:
+        return None
+    name = name.split(":", 1)[-1].strip('"')
+    pak = map_vpk.parent.parent / "pak01_dir.vpk"
+    vpks = [v for v in (map_vpk, pak) if v.is_file()]
+    vmat_c = name if name.endswith("_c") else name + "_c"
+    dump = ""
+    for v in vpks:
+        dump = subprocess.run([str(cli), "-i", str(v), "-f", vmat_c, "-d", "-o", "-"], capture_output=True,
+                              text=True, encoding="utf-8", errors="replace", check=False).stdout
+        if "SkyTexture" in dump:
+            break
+    m = re.search(r'"(?:g_tSkyTexture|SkyTexture)"\s+"([^"]+)"', dump)
+    if not m:
+        return None
+
+    def bias(key):
+        f = re.search(rf'"{key}"\s+"(-?[\d.e-]+)"', dump)
+        return float(f.group(1)) if f else 0.0
+    tex = re.sub(r"_SkyTexture\.[A-Za-z0-9]+$", "", m.group(1).replace("\\", "/"))
+    tex = tex.rsplit(".", 1)[0] if tex.lower().endswith((".exr", ".png", ".vtex")) else tex
+    tmp = light_dir / "_sky_tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    for v in vpks:
+        subprocess.run([str(cli), "-i", str(v), "-f", tex + ".vtex_c", "-d", "-o", str(tmp)],
+                       capture_output=True, text=True, errors="replace", check=False)
+        found = list(tmp.rglob("*.exr"))
+        if found:
+            shutil.move(str(found[0]), light_dir / "sky.exr")
+            break
+    shutil.rmtree(tmp, ignore_errors=True)
+    if not (light_dir / "sky.exr").is_file():
+        return None
+    b, rb = bias("g_flBrightnessExposureBias"), bias("g_flRenderOnlyExposureBias")
+    brightness = _num(e, "brightnessscale", 1.0)
+    return {"file": "sky.exr", "tint": _color(e, "tint_color"), "strength": brightness * 2 ** b,
+            "render_strength": brightness * 2 ** (b + rb)}
+
+
 def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ents_text: str) -> Path | None:
     """Decompile the lighting textures into `dest_dir/lighting/` and write `<slug>.map_lighting.json`."""
     ents = parse_vents(ents_text)
@@ -377,6 +422,7 @@ def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ent
         "gradient_fog": gradient_fog(ents),
         "cubemap_fog": cubemap_fog(ents),
         "volumetric_fog": volumetric_fog(ents),
+        "sky": export_sky(cli, map_vpk, ents, light_dir),
     }
     out = dest_dir / f"{slug}.map_lighting.json"
     out.write_text(json.dumps(payload, indent=1), encoding="utf-8")

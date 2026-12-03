@@ -17,7 +17,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         }
     }
 
-    let mut game_lighting = cpu.game_lighting.map(|g| unsafe { game_lighting::upload(gl, g) });
+    let game_lighting = cpu.game_lighting.map(|g| unsafe { game_lighting::upload(gl, g) });
     if let Some(g) = &game_lighting {
         textures.extend(g.textures());
     }
@@ -36,13 +36,12 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
     if let Some(st) = skybox_tex {
         textures.push(st);
     }
-    if let Some(g) = game_lighting.as_mut() {
-        g.sky_tex = skybox_tex;
-    }
 
     let npr_mats = cpu.npr_mats;
+    let albedo_fx_mats = cpu.albedo_fx;
     let mut primitives = Vec::with_capacity(cpu.primitives.len());
     for p in cpu.primitives {
+        let albedo_fx = albedo_fx_mats.get(&p.mat_name.to_ascii_lowercase()).copied();
         let npr = if npr_mats.is_empty() {
             None
         } else {
@@ -90,6 +89,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 face_role: p.face_role,
                 default_hidden: p.default_hidden,
                 npr,
+                albedo_fx,
                 morph_tex,
                 morph_slots,
                 morph_width,

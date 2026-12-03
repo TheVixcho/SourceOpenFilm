@@ -930,6 +930,7 @@ impl ViewportRenderer {
                 if prim.emissive_overlay_tex.is_some() { 1.0 } else { 0.0 },
             );
         }
+        albedo_fx::bind(gl, program, prim.albedo_fx.as_ref());
         // Per-material Deadlock NPR inputs (w of u_npr0 = 1 when the .vmat values are known).
         let npr = prim.npr;
         if let Some(loc) = gl.get_uniform_location(program, "u_npr0") {

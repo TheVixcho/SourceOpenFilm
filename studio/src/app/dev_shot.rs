@@ -69,6 +69,11 @@ impl StudioApp {
         match shot.stage {
             0 => {
                 self.page = WorkspacePage::Editor;
+                // Compare the bare map look: drop the project's environment FX clips.
+                if !self.editor.env_fx_clips.is_empty() {
+                    println!("dev shot: ignoring {} environment FX clip(s)", self.editor.env_fx_clips.len());
+                    self.editor.env_fx_clips.clear();
+                }
                 let hideout = viewport3d::is_hideout_map(&shot.map);
                 self.editor.bg_kind = BackgroundKind::Env3D;
                 self.editor.bg_path = Some(shot.map.clone());
@@ -81,6 +86,8 @@ impl StudioApp {
                     vp.env_rot_y = 0.0;
                     vp.env_scale = 1.0;
                     vp.use_map_lights = true;
+                    // The bare map look: the project's own studio lights would light the map too.
+                    vp.use_custom_lights = std::env::var_os("SOF_SHOT_CUSTOM_LIGHTS").is_some();
                     vp.show_grid = false;
                     vp.show_skeleton = false;
                 }
@@ -129,6 +136,9 @@ impl StudioApp {
                     vp.yaw = cam.yaw;
                     vp.pitch = cam.pitch;
                     vp.distance = cam.dist;
+                    if let Some(fov) = std::env::var("SOF_SHOT_FOV").ok().and_then(|v| v.parse::<f32>().ok()) {
+                        vp.fov_deg = fov;
+                    }
                 }
                 let w: i32 = std::env::var("SOF_SHOT_W").ok().and_then(|v| v.parse().ok()).unwrap_or(960);
                 let h = w * 9 / 16;
