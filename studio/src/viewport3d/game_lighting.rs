@@ -71,6 +71,10 @@ pub(super) struct GameLight {
     /// How strongly it lights the volumetric fog (0 = not at all).
     #[serde(default)]
     pub fog: f32,
+    #[serde(default)]
+    pub stationary: bool,
+    #[serde(default)]
+    pub cast_shadows: bool,
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -612,7 +616,9 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
     let mut count = 0usize;
     let mut fog = [0.0f32; MAX_GAME_LIGHTS];
     let no_lights = std::env::var_os("SOF_NO_GAME_LIGHTS").is_some();
-    for l in g.lights.iter().filter(|_| !no_lights) {
+    let only: Option<usize> = std::env::var("SOF_GAME_LIGHT_ONLY").ok().and_then(|v| v.parse().ok());
+    for (li, l) in g.lights.iter().enumerate().filter(|(li, _)| !no_lights && only.is_none_or(|o| o == *li)) {
+        let _ = li;
         if count >= MAX_GAME_LIGHTS {
             break;
         }

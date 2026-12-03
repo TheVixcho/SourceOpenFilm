@@ -393,6 +393,9 @@ impl ViewportRenderer {
                                 ch_q,
                                 Vec3::from(ch.pos),
                             );
+                            if std::env::var_os("SOF_LIGHT_DEBUG").is_some() {
+                                eprintln!("[lights] channel {:?} {} lights {} particles", ch.id, sc.map_lights.len(), sc.map_particles.len());
+                            }
                             if map_fx_on {
                                 for l in &sc.map_lights {
                                     active_map_lights.push(Self::transform_map_light(l, ch_mat, ch_scl));
@@ -567,6 +570,48 @@ impl ViewportRenderer {
                 None
             };
 
+            if std::env::var_os("SOF_LIGHT_DEBUG").is_some() {
+                eprintln!("[lights] custom={} snap={} map={} names={:?}", use_custom_lights, lights_snap.len(), active_map_lights.len(), active_map_lights.iter().map(|l| l.name.clone()).collect::<Vec<_>>());
+            }
+            // Game-lit map: shadow map of the dynamic barn light that matters at the camera.
+            let game_shadow = if use_editor_channels && bg_kind == BackgroundKind::Env3D && mode_int == 4 {
+                let env_mat = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(env_scale.max(0.005)),
+                    Quat::from_rotation_y(env_rot_y.to_radians()),
+                    Vec3::from(env_pos),
+                );
+                self.env_scene
+                    .as_ref()
+                    .and_then(|e| e.game_lighting.as_ref())
+                    .and_then(|g| game_shadows::pick(g, env_mat, cam_pos))
+                    .filter(|_| game_shadows::supported(gl))
+                    .and_then(|gs| {
+                        if self.game_shadow_fbo.is_none() {
+                            let (f, t) = Self::create_shadow_target(gl)?;
+                            self.game_shadow_fbo = Some(f);
+                            self.game_shadow_tex = Some(t);
+                        }
+                        gl.bind_framebuffer(glow::FRAMEBUFFER, self.game_shadow_fbo);
+                        gl.viewport(0, 0, shadows::SHADOW_RES, shadows::SHADOW_RES);
+                        gl.clear(glow::DEPTH_BUFFER_BIT);
+                        gl.enable(glow::POLYGON_OFFSET_FILL);
+                        gl.polygon_offset(1.6, 3.0);
+                        gl.use_program(Some(self.shadow_program));
+                        if let Some(loc) = gl.get_uniform_location(self.shadow_program, "u_vp") {
+                            gl.uniform_matrix_4_f32_slice(Some(&loc), false, gs.vp.as_ref());
+                        }
+                        Self::upload_facial_uniforms_prog(gl, self.shadow_program, None, None);
+                        self.draw_env_shadow_casters(gl, env_mat);
+                        self.draw_channel_shadow_casters(gl, &editor_channels, show_alt_bodygroups);
+                        gl.disable(glow::POLYGON_OFFSET_FILL);
+                        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+                        gl.viewport(0, 0, self.fbo_size.0, self.fbo_size.1);
+                        Some(gs)
+                    })
+            } else {
+                None
+            };
+
             if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                 if let Some(ref env) = self.env_scene {
                     let env_mat = Mat4::from_scale_rotation_translation(
@@ -583,6 +628,7 @@ impl ViewportRenderer {
                     Self::bind_scene_env_maps(gl, self.program, Some(env), env.map_fog, self.black_tex, self.white_tex);
                     self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                     game_lighting::bind(gl, self.program, env.game_lighting.as_ref(), env_mat);
+                    game_shadows::bind(gl, self.program, game_shadow.as_ref(), self.game_shadow_tex);
                     if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                         gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                     }
@@ -767,6 +813,7 @@ impl ViewportRenderer {
                         Vec3::from(env_pos),
                     );
                     game_lighting::bind(gl, self.program, env_game, env_mat);
+                    game_shadows::bind(gl, self.program, game_shadow.as_ref().filter(|_| env_game.is_some()), self.game_shadow_tex);
                 }
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
@@ -1546,6 +1593,7 @@ impl ViewportRenderer {
                 Self::bind_scene_env_maps(gl, self.program, Some(scene), scene.map_fog, self.black_tex, self.white_tex);
                 self.upload_lights_uniforms(gl, use_custom_lights, &lights_snap, ambient_strength, &active_map_lights);
                 game_lighting::bind(gl, self.program, scene.game_lighting.as_ref(), char_matrix);
+                game_shadows::bind(gl, self.program, None, None);
                 if let Some(loc) = gl.get_uniform_location(self.program, "u_vp") {
                     gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
                 }

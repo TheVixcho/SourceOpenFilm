@@ -645,9 +645,9 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let is_glass = recipe
                 .map(|r| r.is_glass)
                 .unwrap_or_else(|| mat_name.to_ascii_lowercase().contains("glass_structure_trans"));
-            let is_npr = recipe
-                .map(|r| r.is_npr)
-                .unwrap_or(!batch_static_map);
+            // Game-lit maps light every surface, F_USE_NPR_LIGHTING props too, with their baked
+            // light (as the deadlockrigs map pipeline does); NPR shading is for heroes.
+            let is_npr = !game_lit && recipe.map(|r| r.is_npr).unwrap_or(!batch_static_map);
             let vertex_color_strength = recipe.map(|r| r.vertex_color_strength).unwrap_or(1.0);
             let world_overlay_img_idx = recipe.and_then(|r| r.world_overlay_img_idx);
             let world_overlay_tiling = recipe.map(|r| r.world_overlay_tiling).unwrap_or(16.0);
@@ -740,7 +740,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     node_idx,
                     is_baked_world: false,
                     is_glass,
-                    is_npr: true,
+                    is_npr: !game_lit,
                     vertex_color_strength: 1.0,
                     skin_idx,
                     img_idx,

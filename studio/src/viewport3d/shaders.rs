@@ -757,7 +757,7 @@ void shade_main() {
         float raw_rough = clamp(orm.g * u_mat_pbr.x, 0.05, 1.0);
         vec3 emissive = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.45 + emissive_ov;
 
-        bool is_env_pbr = (u_env_flags.y > 0.5) && (u_env_flags.z < 0.5);
+        bool is_env_pbr = (u_env_flags.y > 0.5 || game_lit) && (u_env_flags.z < 0.5);
         vec3 lit;
 
         if (is_env_pbr && game_lit) {
@@ -775,6 +775,7 @@ void shade_main() {
                 if (dot(rad, rad) <= 1e-12) continue;
                 float sh = game_baked_shadow(i, has_lm_uv, lm_uv);
                 if (!has_lm_uv && u_gl_pos[i].w > 1.5) sh = 0.0; // the moon: no lightmap shadow here
+                sh *= game_dyn_shadow(i, v_world_pos + geom_n * 0.03, true);
                 float ndl = max(dot(n, ld), 0.0);
                 if (ndl <= 0.0 || sh <= 0.0) continue;
                 vec3 li = rad * ndl * sh;

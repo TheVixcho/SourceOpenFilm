@@ -74,6 +74,15 @@ impl StudioApp {
                     println!("dev shot: ignoring {} environment FX clip(s)", self.editor.env_fx_clips.len());
                     self.editor.env_fx_clips.clear();
                 }
+                // ...and its light keyframes, which switch the studio lights back on every frame.
+                if std::env::var_os("SOF_SHOT_CUSTOM_LIGHTS").is_none() && !self.editor.light_keyframes.is_empty() {
+                    println!("dev shot: ignoring {} light keyframe(s)", self.editor.light_keyframes.len());
+                    self.editor.light_keyframes.clear();
+                }
+                if !self.editor.camera_keyframes.is_empty() {
+                    println!("dev shot: ignoring {} camera keyframe(s)", self.editor.camera_keyframes.len());
+                    self.editor.camera_keyframes.clear();
+                }
                 let hideout = viewport3d::is_hideout_map(&shot.map);
                 self.editor.bg_kind = BackgroundKind::Env3D;
                 self.editor.bg_path = Some(shot.map.clone());

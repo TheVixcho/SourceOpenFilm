@@ -18,7 +18,7 @@ pub(super) const MAX_FOG_VOLUMES: usize = 16;
 const SCATTERING_PER_INCH: f32 = 0.0022 * 0.2;
 /// Fog lights' in-scatter scale, fitted to Hideout screenshots (the green haze of
 /// `playButtonFogandLight` around the seance table, the moonlight shaft). SOF_VFOG_LIGHT overrides.
-const FOG_LIGHT_SCALE: f32 = 10.0;
+const FOG_LIGHT_SCALE: f32 = 3.0;
 
 #[derive(Deserialize, Clone, Debug)]
 pub(super) struct FogVolume {
@@ -213,7 +213,7 @@ vec3 game_volumetric_fog(vec3 lit, vec3 world_pos) {
         for (int i = 0; i < u_gl_count; ++i) {
             if (u_gl_fog[i] <= 0.0) continue;
             vec3 ld;
-            inscatter += game_light(i, qw, ld) * u_gl_fog[i] * u_vfog_light;
+            inscatter += game_light(i, qw, ld) * u_gl_fog[i] * u_vfog_light * game_dyn_shadow(i, qw, false);
         }
         acc += trans * (1.0 - a) * inscatter;
         trans *= a;

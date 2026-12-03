@@ -31,6 +31,7 @@ mod facial_rig;
 mod fbo_uniforms;
 mod albedo_fx;
 mod game_fog;
+mod game_shadows;
 mod game_sky;
 mod game_lighting;
 mod gltf_loader;
@@ -1096,6 +1097,9 @@ pub struct ViewportRenderer {
     shadow_tex: Option<glow::NativeTexture>,
     key_shadow_fbo: Option<glow::NativeFramebuffer>,
     key_shadow_tex: Option<glow::NativeTexture>,
+    /// Dynamic game light shadow map (game_shadows.rs).
+    game_shadow_fbo: Option<glow::NativeFramebuffer>,
+    game_shadow_tex: Option<glow::NativeTexture>,
     /// Last frame's channel transform + node world matrices (shadow casters).
     last_channel_world: HashMap<u64, (Mat4, Vec<Mat4>)>,
     particle_tex_cache: HashMap<String, glow::NativeTexture>,
@@ -1241,6 +1245,8 @@ impl ViewportRenderer {
                 shadow_tex: None,
                 key_shadow_fbo: None,
                 key_shadow_tex: None,
+                game_shadow_fbo: None,
+                game_shadow_tex: None,
                 last_channel_world: HashMap::new(),
                 particle_tex_cache: HashMap::new(),
                 tex_overrides: HashMap::new(),
@@ -2440,11 +2446,12 @@ fn mesh_fs_source() -> String {
     MESH_FS.replacen(
         "out vec4 frag_color;\n",
         &format!(
-            "{}\n{}\n{}\n{}\n{}\nout vec4 frag_color;\n",
+            "{}\n{}\n{}\n{}\n{}\n{}\nout vec4 frag_color;\n",
             albedo_fx::ALBEDO_FX_GLSL,
             game_lighting::GAME_VIGNETTE_GLSL,
             game_sky::GAME_SKY_GLSL,
             game_lighting::GAME_LIGHTING_GLSL,
+            game_shadows::GAME_SHADOWS_GLSL,
             game_fog::GAME_FOG_GLSL
         ),
         1,
