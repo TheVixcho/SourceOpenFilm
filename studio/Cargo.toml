@@ -2,7 +2,7 @@
 name = "sourceopenfilm"
 version = "0.1.2"
 edition = "2021"
-license = "MIT"
+license = "GPL-3.0-or-later"
 description = "Open-source Rust cinematics tool for Deadlock using Source2Viewer-CLI, Blender, and ffmpeg"
 
 [[bin]]
