@@ -1604,7 +1604,8 @@ vec3 color_stage(vec3 col) {
 void main() {
     bool ink_on = u_ink.x > 0.5;
     bool ssao_on = u_ssao.x > 0.5;
-    if (u_fx_active == 0 && u_cg_on == 0 && !ink_on && !ssao_on) {
+    bool gbloom_on = u_gbloom_par.x > 0.5;
+    if (u_fx_active == 0 && u_cg_on == 0 && !ink_on && !ssao_on && !gbloom_on) {
         frag_color = texture(u_tex, v_uv);
         return;
     }
@@ -1614,6 +1615,7 @@ void main() {
     }
 
     vec3 col = u_fx_active == 1 ? editor_stage() : texture(u_tex, v_uv).rgb;
+    if (gbloom_on) col = game_bloom(col);
     if (ssao_on) {
         col *= ssao_factor();
     }

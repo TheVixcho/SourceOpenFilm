@@ -31,6 +31,7 @@ mod facial_rig;
 mod fbo_uniforms;
 mod albedo_fx;
 mod game_fog;
+mod game_bloom;
 mod game_shadows;
 mod game_sky;
 mod game_lighting;
@@ -1076,6 +1077,9 @@ pub struct ViewportRenderer {
     line_program: glow::NativeProgram,
     particle_program: glow::NativeProgram,
     quad_program: glow::NativeProgram,
+    /// Game bloom bright pass (game_bloom.rs) and its quarter-res target.
+    bloom_program: glow::NativeProgram,
+    game_bloom: Option<game_bloom::BloomTarget>,
     bg_quad_program: glow::NativeProgram,
     skybox_program: glow::NativeProgram,
     quad_vao: glow::NativeVertexArray,
@@ -1173,7 +1177,14 @@ impl ViewportRenderer {
             let pick_program = compile_program(gl, MESH_VS, PICK_FS)?;
             let line_program = compile_program(gl, LINE_VS, LINE_FS)?;
             let particle_program = compile_program(gl, PARTICLE_VS, PARTICLE_FS)?;
-            let quad_program = compile_program(gl, QUAD_VS, POST_QUAD_FS)?;
+            let post_fs = POST_QUAD_FS.replacen(
+                "vec3 editor_stage() {",
+                &format!("{}\n{}\nvec3 editor_stage() {{", game_bloom::CURVE_GLSL, game_bloom::APPLY_GLSL),
+                1,
+            );
+            let quad_program = compile_program(gl, QUAD_VS, &post_fs)?;
+            let bloom_program =
+                compile_program(gl, QUAD_VS, &game_bloom::BRIGHT_FS.replacen("// CURVE", game_bloom::CURVE_GLSL, 1))?;
             let bg_quad_program = compile_program(gl, BG_QUAD_VS, QUAD_FS)?;
             let skybox_program = compile_program(gl, SKYBOX_VS, &SKYBOX_FS.replacen("// GAME_VIGNETTE", &format!("{}\n{}", game_lighting::GAME_VIGNETTE_GLSL, game_sky::GAME_SKY_GLSL), 1))?;
 
@@ -1224,6 +1235,8 @@ impl ViewportRenderer {
                 line_program,
                 particle_program,
                 quad_program,
+                bloom_program,
+                game_bloom: None,
                 bg_quad_program,
                 skybox_program,
                 quad_vao,

@@ -1938,6 +1938,49 @@ impl ViewportRenderer {
                 }
             }
 
+            // Game bloom (game-lit maps): bright pass into a quarter-res mip chain.
+            let game_bloom_exposure = if use_editor_channels
+                && bg_kind == BackgroundKind::Env3D
+                && mode_int == 4
+                && std::env::var_os("SOF_POST_OFF").is_none()
+                && std::env::var_os("SOF_NO_BLOOM").is_none()
+            {
+                self.env_scene.as_ref().and_then(|e| e.game_lighting.as_ref()).map(|g| (game_lighting::exposure_scale(g.exposure), g.exposure.exp2()))
+            } else {
+                None
+            };
+            if let Some((exp, ev)) = game_bloom_exposure {
+                let want = ((self.fbo_size.0 / 4).max(1), (self.fbo_size.1 / 4).max(1));
+                if self.game_bloom.as_ref().is_some_and(|b| b.size != want) {
+                    if let Some(b) = self.game_bloom.take() {
+                        b.delete(gl);
+                    }
+                }
+                if self.game_bloom.is_none() {
+                    self.game_bloom = game_bloom::BloomTarget::new(gl, self.fbo_size);
+                }
+                if let Some(b) = &self.game_bloom {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(b.fbo));
+                    gl.viewport(0, 0, b.size.0, b.size.1);
+                    gl.disable(glow::DEPTH_TEST);
+                    gl.disable(glow::BLEND);
+                    gl.disable(glow::SCISSOR_TEST);
+                    gl.use_program(Some(self.bloom_program));
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(fbo_color));
+                    if let Some(loc) = gl.get_uniform_location(self.bloom_program, "u_tex") {
+                        gl.uniform_1_i32(Some(&loc), 0);
+                    }
+                    game_bloom::bind_common(gl, self.bloom_program, true, exp, ev);
+                    gl.bind_vertex_array(Some(self.quad_vao));
+                    gl.draw_arrays(glow::TRIANGLES, 0, 6);
+                    gl.bind_vertex_array(None);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(b.tex));
+                    gl.generate_mipmap(glow::TEXTURE_2D);
+                    gl.bind_texture(glow::TEXTURE_2D, None);
+                }
+            }
+
             // Blit FBO + apply live Video Editor Post-FX shader
             gl.bind_framebuffer(glow::FRAMEBUFFER, prev_fbo);
             gl.viewport(vp_rect[0], vp_rect[1], vp_rect[2], vp_rect[3]);
@@ -1953,6 +1996,18 @@ impl ViewportRenderer {
             if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_tex") {
                 gl.uniform_1_i32(Some(&loc), 0);
             }
+            match (game_bloom_exposure, self.game_bloom.as_ref()) {
+                (Some((exp, ev)), Some(b)) => {
+                    gl.active_texture(glow::TEXTURE0 + game_bloom::UNIT);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(b.tex));
+                    gl.active_texture(glow::TEXTURE0);
+                    if let Some(loc) = gl.get_uniform_location(self.quad_program, "u_gbloom") {
+                        gl.uniform_1_i32(Some(&loc), game_bloom::UNIT as i32);
+                    }
+                    game_bloom::bind_common(gl, self.quad_program, true, exp, ev);
+                }
+                _ => game_bloom::bind_common(gl, self.quad_program, false, 1.0, 1.0),
+            }
 
             let mut fade_alpha = 1.0_f32;
             if use_post_fx {
@@ -1965,7 +2020,7 @@ impl ViewportRenderer {
                 }
             }
 
-            let dl_bloom = if render_mode == RenderMode::Deadlock {
+            let dl_bloom = if render_mode == RenderMode::Deadlock && game_bloom_exposure.is_none() {
                 deadlock_style.bloom_strength.clamp(0.0, 0.85)
             } else {
                 0.0
