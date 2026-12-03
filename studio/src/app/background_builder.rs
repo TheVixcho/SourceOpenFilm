@@ -90,6 +90,7 @@ impl StudioApp {
                     selected_bone: None,
                     fx: viewport3d::ModelFx::default(),
                     all_anims: false,
+                    ik_keys: Default::default(),
                 })
                 .collect();
         }

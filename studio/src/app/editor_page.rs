@@ -26,12 +26,12 @@ fn panel_frame(margin: egui::Margin) -> egui::Frame {
 
 impl StudioApp {
     pub(crate) fn draw_editor_page(&mut self, ui: &mut egui::Ui, inp: EditorPageInputs<'_>) {
-        let (char_base_center, part_groups, scene_materials) = self
+        let (char_base_center, part_groups, scene_materials, limb_poses) = self
             .viewport_renderer
             .as_ref()
             .and_then(|r| r.lock().ok())
-            .map(|r| (r.character_center(), r.scene_part_groups(), r.active_channel_materials()))
-            .unwrap_or_else(|| (glam::Vec3::new(0.0, 1.0, 0.0), Vec::new(), Vec::new()));
+            .map(|r| (r.character_center(), r.scene_part_groups(), r.active_channel_materials(), r.active_limb_poses()))
+            .unwrap_or_else(|| (glam::Vec3::new(0.0, 1.0, 0.0), Vec::new(), Vec::new(), Vec::new()));
 
         let mut actions: Vec<EditorAction> = Vec::new();
 
@@ -84,6 +84,7 @@ impl StudioApp {
                             inp.vpk_particles,
                             self.render_fps,
                             inp.busy,
+                            &limb_poses,
                         ));
                     }
                 });

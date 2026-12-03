@@ -89,6 +89,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `color/{mod,ui}.rs` | Color page grade model (serial corrector nodes, wheels, curves, HSL qualifier, `.cube` LUTs, spatial FX), CPU 33³ LUT bake, and widgets. |
 | `app/color_page.rs` | Color page (after Editor): read-only timeline viewer with before/after wipe, node graph, palettes. Grade applies only on Color + Export. |
 | `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |
+| `viewport3d/ik.rs`, `editor/ik_panel.rs` | Live two-bone IK rig (arms/legs, limb defs from deadlockrigs, GPL-3.0): per-channel `ik_keys`, solved in `evaluate_nodes_raw`; Bones tool "IK Rig" section + draggable viewport handles. |
 | `render_mode_ui.rs` | Blender-style viewport shading dropdown (`RenderMode`) with painter-drawn sphere icons, plus the Stylized ink settings bar. |
 
 ---

@@ -454,7 +454,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         }
     }
 
-    let static_world_mats = evaluate_nodes_raw(&nodes, &topo_order, None, 0.0, None, None, &[]);
+    let static_world_mats = evaluate_nodes_raw(&nodes, &topo_order, None, 0.0, None, None, &[], None);
 
     // 3. Skins (zero-copy buffer slices).
     let mut skins = Vec::new();

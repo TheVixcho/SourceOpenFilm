@@ -286,6 +286,7 @@ pub(super) fn evaluate_nodes_raw(
     overrides: Option<(&HashMap<String, BTreeMap<i32, BonePoseDelta>>, &HashMap<String, usize>, f32, AnimEasing)>,
     facial: Option<(&HashMap<String, usize>, &[Quat], &[Quat], FacialPose, &FaceCalibration)>,
     extra_anims: &[&LoadedAnim],
+    ik: Option<(&[super::ik::Limb], &super::ik::IkTracks, f32)>,
 ) -> Vec<Mat4> {
     let n = nodes.len();
     let mut t_arr: Vec<Vec3> = nodes.iter().map(|nd| nd.base_t).collect();
@@ -319,13 +320,26 @@ pub(super) fn evaluate_nodes_raw(
         }
     }
 
-    let mut world = vec![Mat4::IDENTITY; n];
-    for &idx in topo_order {
-        let local = Mat4::from_scale_rotation_translation(s_arr[idx], r_arr[idx], t_arr[idx]);
-        world[idx] = match nodes[idx].parent {
-            Some(p) => world[p] * local,
-            None => local,
-        };
+    let compose = |r_arr: &[Quat]| {
+        let mut world = vec![Mat4::IDENTITY; n];
+        for &idx in topo_order {
+            let local = Mat4::from_scale_rotation_translation(s_arr[idx], r_arr[idx], t_arr[idx]);
+            world[idx] = match nodes[idx].parent {
+                Some(p) => world[p] * local,
+                None => local,
+            };
+        }
+        world
+    };
+    let world = compose(&r_arr);
+    // Live IK on top of the clip + manual bone keys.
+    if let Some((limbs, tracks, frame)) = ik {
+        if !limbs.is_empty() && !tracks.is_empty() {
+            let parents: Vec<Option<usize>> = nodes.iter().map(|nd| nd.parent).collect();
+            if super::ik::apply_ik(limbs, tracks, frame, &parents, &world, &mut r_arr) {
+                return compose(&r_arr);
+            }
+        }
     }
     world
 }
@@ -336,6 +350,7 @@ pub(super) fn evaluate_nodes(
     time_raw: f32,
     overrides: Option<(&HashMap<String, BTreeMap<i32, BonePoseDelta>>, f32, AnimEasing)>,
     facial: Option<FacialPose>,
+    ik: Option<(&super::ik::IkTracks, f32)>,
 ) -> Vec<Mat4> {
     let facial_arg = facial.filter(|f| !f.is_neutral()).map(|fp| {
         (
@@ -354,6 +369,7 @@ pub(super) fn evaluate_nodes(
         overrides.map(|(m, f, e)| (m, &scene.node_by_name, f, e)),
         facial_arg,
         &[],
+        ik.map(|(tracks, frame)| (scene.ik_limbs.as_slice(), tracks, frame)),
     )
 }
 
@@ -362,7 +378,7 @@ pub(super) fn evaluate_nodes(
 /// each glTF animation drives a different NPC / prop.
 pub(super) fn evaluate_nodes_all_anims(scene: &GpuScene, time_raw: f32) -> Vec<Mat4> {
     let anims: Vec<&LoadedAnim> = scene.animations.iter().filter(|a| a.channels.is_some()).collect();
-    evaluate_nodes_raw(&scene.nodes, &scene.topo_order, None, time_raw, None, None, &anims)
+    evaluate_nodes_raw(&scene.nodes, &scene.topo_order, None, time_raw, None, None, &anims, None)
 }
 
 /// Compile and inject all user-authored `.sofanim.json` animations into a `GpuScene`

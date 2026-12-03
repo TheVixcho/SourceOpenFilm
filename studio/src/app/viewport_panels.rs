@@ -34,6 +34,16 @@ impl StudioApp {
             } else {
                 Vec::new()
             };
+            // IK limbs of the active channel (handles for pinned hands / feet).
+            let limb_poses: Vec<viewport3d::LimbPose> = if editor_mode {
+                self.viewport_renderer
+                    .as_ref()
+                    .and_then(|r| r.lock().ok())
+                    .map(|r| r.active_limb_poses())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
             {
                 let mut vp = self.viewport_settings.lock().unwrap();
@@ -329,6 +339,48 @@ impl StudioApp {
                 let alt_held = ui.input(|i| i.modifiers.alt);
                 let shift_held = ui.input(|i| i.modifiers.shift);
 
+                // ── IK handles: drag a hand / foot whose IK is on, in the camera plane ──
+                let ik_handles: Vec<(String, egui::Pos2)> = limb_poses
+                    .iter()
+                    .filter(|l| self.editor.ik_active_at(&l.id))
+                    .filter_map(|l| {
+                        let s = l.end_screen?;
+                        Some((
+                            l.id.clone(),
+                            egui::pos2(render_rect.left() + s[0] * render_rect.width(), render_rect.top() + s[1] * render_rect.height()),
+                        ))
+                    })
+                    .collect();
+                if editor_mode && response.drag_started_by(egui::PointerButton::Primary) {
+                    let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                    self.editor.ik_drag = press.and_then(|p| {
+                        ik_handles
+                            .iter()
+                            .filter(|(_, h)| h.distance(p) <= 14.0)
+                            .min_by(|a, b| a.1.distance(p).total_cmp(&b.1.distance(p)))
+                            .map(|(id, _)| id.clone())
+                    });
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    self.editor.ik_drag = None;
+                }
+                let ik_drag_active = editor_mode
+                    && self.editor.ik_drag.is_some()
+                    && response.dragged_by(egui::PointerButton::Primary);
+                if ik_drag_active {
+                    let d = response.drag_delta();
+                    let offset = glam::Vec3::new(vp.pitch.cos() * vp.yaw.sin(), vp.pitch.sin(), vp.pitch.cos() * vp.yaw.cos());
+                    let forward = -offset.normalize_or_zero();
+                    let right = glam::Vec3::new(vp.yaw.cos(), 0.0, -vp.yaw.sin());
+                    let up = right.cross(forward).normalize_or_zero();
+                    let speed = 0.0024 * vp.distance.max(0.5);
+                    let world_delta = (right * d.x - up * d.y) * speed;
+                    let id = self.editor.ik_drag.clone().unwrap_or_default();
+                    let pose = limb_poses.iter().find(|l| l.id == id).cloned();
+                    self.editor.move_ik_target(&id, world_delta, pose.as_ref());
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+
                 // ── Direct bone posing: Shift + drag (or Bones mouse mode) on a joint ──
                 let bones_mode = editor_mode && self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
                 let pose_input = editor_mode && (bones_mode || shift_held);
@@ -346,7 +398,7 @@ impl StudioApp {
                         .min_by(|a, b| (a.1 + a.0.depth * 4.0).total_cmp(&(b.1 + b.0.depth * 4.0)))
                         .map(|(b, _)| b)
                 };
-                if pose_input && response.drag_started_by(egui::PointerButton::Primary) {
+                if pose_input && !ik_drag_active && self.editor.ik_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
                     let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
                     self.editor.drag_bone = press
                         .and_then(|p| joint_at(p, if bones_mode { 40.0 } else { 16.0 }))
@@ -360,10 +412,9 @@ impl StudioApp {
                         self.editor.selected_bone = Some(b.name.clone());
                     }
                 }
-                let bone_drag_active = editor_mode
-                    && self.editor.drag_bone.is_some()
-                    && response.dragged_by(egui::PointerButton::Primary);
-                if bone_drag_active {
+                let bone_drag_active = ik_drag_active
+                    || (editor_mode && self.editor.drag_bone.is_some() && response.dragged_by(egui::PointerButton::Primary));
+                if bone_drag_active && !ik_drag_active {
                     let bone = self.editor.drag_bone.clone().unwrap_or_default();
                     if let Some(pb) = proj_bones.iter().find(|b| b.name == bone) {
                         let d = response.drag_delta();
@@ -537,6 +588,21 @@ impl StudioApp {
                             egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()),
                         );
 
+                        // IK handles on hands / feet whose IK is on.
+                        if !ik_handles.is_empty() {
+                            let hp = ui.painter_at(render_rect);
+                            let hover = response.hover_pos();
+                            for (id, p) in &ik_handles {
+                                let dragging = self.editor.ik_drag.as_deref() == Some(id.as_str());
+                                let hov = hover.map(|h| h.distance(*p) <= 14.0).unwrap_or(false);
+                                let col = if dragging { theme::ACCENT_AMBER() } else { theme::ACCENT_BLUE() };
+                                hp.circle_stroke(*p, if hov || dragging { 11.0 } else { 9.0 }, egui::Stroke::new(2.5_f32, col));
+                                hp.circle_filled(*p, 3.0, col);
+                                if hov && !dragging {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                }
+                            }
+                        }
                         // Joint handles while posing (Bones mode or Shift held).
                         if pose_input && !proj_bones.is_empty() {
                             let jp = ui.painter_at(render_rect);

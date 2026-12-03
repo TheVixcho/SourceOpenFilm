@@ -21,6 +21,7 @@ use std::path::PathBuf;
 pub mod bone_pose;
 pub mod effects;
 pub mod transform_keys;
+mod ik_panel;
 mod left_panel;
 mod timeline_header;
 mod timeline_toolbar;
@@ -219,6 +220,10 @@ pub struct EditorState {
     pub vfx_filter: String,
     /// Tool panel next to the left tool rail is expanded.
     pub tool_panel_open: bool,
+    /// Limb expanded in the IK Rig section (`arm_L`, ...).
+    pub ik_selected: Option<String>,
+    /// Limb whose IK handle is being dragged in the viewport.
+    pub ik_drag: Option<String>,
     /// Bottom timeline panel is shown.
     pub show_timeline: bool,
     /// Vertical zoom of every timeline track (Ctrl + wheel over the track names).
@@ -311,6 +316,8 @@ pub struct ModelChannel {
     pub track_scale: f32,
     /// Timeline row folded to a thin strip (FX lane hidden).
     pub collapsed: bool,
+    /// Live IK keys per limb (`arm_L`, `leg_R`, ...), see `viewport3d::ik`.
+    pub ik_keys: crate::viewport3d::ik::IkTracks,
 }
 
 impl ModelChannel {
@@ -336,6 +343,7 @@ impl ModelChannel {
             map_entities: false,
             track_scale: 1.0,
             collapsed: false,
+            ik_keys: Default::default(),
         }
     }
 }
@@ -379,6 +387,8 @@ impl Default for EditorState {
             local_vfx_search: String::new(),
             vfx_filter: String::new(),
             tool_panel_open: true,
+            ik_selected: None,
+            ik_drag: None,
             show_timeline: true,
             track_zoom: 1.0,
             tl_view_start: 1.0,
@@ -696,6 +706,7 @@ impl EditorState {
                     },
                     fx: effects::eval_fx(&ch.fx_clips, f),
                     all_anims: ch.map_entities,
+                    ik_keys: ch.ik_keys.clone(),
                 }
             })
             .collect();
@@ -1142,6 +1153,8 @@ pub struct SavedModelChannel {
     pub track_scale: f32,
     #[serde(default)]
     pub collapsed: bool,
+    #[serde(default)]
+    pub ik_keys: crate::viewport3d::ik::IkTracks,
 }
 
 fn default_track_scale() -> f32 {
@@ -1255,6 +1268,7 @@ impl EditorState {
                         map_entities: ch.map_entities,
                         track_scale: ch.track_scale,
                         collapsed: ch.collapsed,
+                        ik_keys: ch.ik_keys.clone(),
                     }
                 } else {
                     SavedModelChannel {
@@ -1275,6 +1289,7 @@ impl EditorState {
                         map_entities: ch.map_entities,
                         track_scale: ch.track_scale,
                         collapsed: ch.collapsed,
+                        ik_keys: ch.ik_keys.clone(),
                     }
                 }
             })
@@ -1369,6 +1384,7 @@ impl EditorState {
                         map_entities: sc.map_entities,
                         track_scale: sc.track_scale,
                         collapsed: sc.collapsed,
+                        ik_keys: sc.ik_keys.clone(),
                     }
                 })
                 .collect();
@@ -1404,6 +1420,7 @@ impl EditorState {
                 map_entities: false,
                 track_scale: 1.0,
                 collapsed: false,
+                ik_keys: Default::default(),
             };
             self.channels = vec![ch];
             self.active_channel = usize::MAX;

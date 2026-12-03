@@ -718,6 +718,7 @@ impl ViewportRenderer {
                     gl.disable(glow::BLEND);
                 }
 
+                self.last_active_limbs.clear();
                 if draw_overlays {
                     self.last_projected_channels.clear();
                     self.last_projected_bones.clear();
@@ -812,7 +813,7 @@ impl ViewportRenderer {
                         std::borrow::Cow::Owned(wm)
                     } else if all_baked_static {
                         std::borrow::Cow::Borrowed(&[])
-                    } else if ch_anim.is_none() && ch_overrides.is_none() && ch_facial.is_none() {
+                    } else if ch_anim.is_none() && ch_overrides.is_none() && ch_facial.is_none() && ch.ik_keys.is_empty() {
                         if ch_matrix == Mat4::IDENTITY {
                             std::borrow::Cow::Borrowed(&sc.static_world_mats)
                         } else {
@@ -825,7 +826,14 @@ impl ViewportRenderer {
                         }
                     } else {
                         let mut wm =
-                            evaluate_nodes(sc, ch_anim, ch.current_time, ch_overrides, ch_facial);
+                            evaluate_nodes(
+                                sc,
+                                ch_anim,
+                                ch.current_time,
+                                ch_overrides,
+                                ch_facial,
+                                (!ch.ik_keys.is_empty()).then_some((&ch.ik_keys, editor_frame)),
+                            );
                         for m in &mut wm {
                             *m = ch_matrix * *m;
                         }
@@ -1003,6 +1011,25 @@ impl ViewportRenderer {
                             }
                         }
 
+                        // IK limbs of the active channel (model space + projected end joint).
+                        if active_channel_id == Some(ch.id) && !ch_world.is_empty() {
+                            let inv = ch_matrix.inverse();
+                            self.last_active_limbs = sc
+                                .ik_limbs
+                                .iter()
+                                .filter(|l| l.end < ch_world.len())
+                                .map(|l| {
+                                    let p = |i: usize| inv.transform_point3(ch_world[i].w_axis.truncate()).to_array();
+                                    let we = ch_world[l.end].w_axis.truncate();
+                                    let clip = vp * we.extend(1.0);
+                                    let end_screen = (clip.w > 1e-4).then(|| {
+                                        let ndc = clip.truncate() / clip.w;
+                                        [(ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5]
+                                    });
+                                    LimbPose { id: l.id.clone(), upper: p(l.upper), lower: p(l.lower), end: p(l.end), end_screen }
+                                })
+                                .collect();
+                        }
                         // Project the active channel's joints for direct bone posing in the viewport.
                         if draw_overlays && active_channel_id == Some(ch.id) && !ch_world.is_empty() {
                             if let Some(skin) = sc.skins.first() {
@@ -1177,7 +1204,7 @@ impl ViewportRenderer {
                     }
                 } else {
                     let mut wm =
-                        evaluate_nodes(scene, anim, cur_time, overrides_ref, active_facial);
+                        evaluate_nodes(scene, anim, cur_time, overrides_ref, active_facial, None);
                     for m in &mut wm {
                         *m = char_matrix * *m;
                     }

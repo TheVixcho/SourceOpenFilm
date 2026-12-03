@@ -159,6 +159,7 @@ pub fn draw_editor_tool_panel(
     vpk_particles: &[String],
     fps: u32,
     busy: bool,
+    limb_poses: &[crate::viewport3d::LimbPose],
 ) -> EditorAction {
     let mut action = EditorAction::None;
 
@@ -482,6 +483,8 @@ pub fn draw_editor_tool_panel(
             }
 
             EditorSubTab::Bones => {
+                super::ik_panel::draw_ik_panel(ui, ed, limb_poses, i18n);
+                ui.add_space(8.0);
                 ui.label(egui::RichText::new(i18n.t("ed_bone_help")).small().color(theme::TEXT_MUTED()));
                 ui.add_space(4.0);
 

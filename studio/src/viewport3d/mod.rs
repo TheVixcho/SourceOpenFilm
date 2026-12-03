@@ -31,6 +31,7 @@ mod facial_rig;
 mod fbo_uniforms;
 mod gltf_loader;
 mod gpu_upload;
+pub mod ik;
 mod npr_material;
 mod paint_gpu;
 mod particles;
@@ -707,6 +708,8 @@ struct GpuScene {
     textures: Vec<glow::NativeTexture>,
     nodes: Vec<NodeData>,
     node_by_name: HashMap<String, usize>,
+    /// IK-able arms / legs found in the skeleton (see `ik::find_limbs`).
+    ik_limbs: Vec<ik::Limb>,
     topo_order: Vec<usize>,
     skins: Vec<SkinData>,
     animations: Vec<LoadedAnim>,
@@ -930,6 +933,19 @@ pub struct ChannelRenderState {
     pub fx: ModelFx,
     /// Play every animation of the model at once (map entity layers).
     pub all_anims: bool,
+    /// Live IK tracks (limb id → frame → key), see `ik`.
+    pub ik_keys: ik::IkTracks,
+}
+
+/// Joint positions of one IK limb of the active channel (model space) and the
+/// end joint projected to the viewport (normalized 0..1, None when off-screen).
+#[derive(Clone, Debug)]
+pub struct LimbPose {
+    pub id: String,
+    pub upper: [f32; 3],
+    pub lower: [f32; 3],
+    pub end: [f32; 3],
+    pub end_screen: Option<[f32; 2]>,
 }
 
 /// Screen-space bounding box & pivot projected for a visible Editor channel,
@@ -1101,6 +1117,7 @@ pub struct ViewportRenderer {
     custom_anims: Vec<CustomAnimation>,
     /// Projected screen-space joint positions from the most recent rendered frame.
     last_projected_bones: Vec<ProjectedBone>,
+    last_active_limbs: Vec<LimbPose>,
     /// Projected 3D facial control handles for the interactive Face Editor overlay.
     last_projected_face_pins: Vec<ProjectedFacePin>,
     /// Screen-space head basis for camera-aware Face Editor pin dragging.
@@ -1233,6 +1250,7 @@ impl ViewportRenderer {
                 pending_bg: None,
                 custom_anims: Vec::new(),
                 last_projected_bones: Vec::new(),
+                last_active_limbs: Vec::new(),
                 last_projected_face_pins: Vec::new(),
                 last_face_screen_basis: FaceScreenBasis::default(),
                 last_projected_channels: Vec::new(),
@@ -1490,6 +1508,11 @@ impl ViewportRenderer {
                 inject_custom_animations(sc, &self.custom_anims);
             }
         }
+    }
+
+    /// IK limbs of the active Editor channel at the current frame.
+    pub fn active_limb_poses(&self) -> Vec<LimbPose> {
+        self.last_active_limbs.clone()
     }
 
     pub fn projected_bones(&self) -> Vec<ProjectedBone> {
@@ -2126,9 +2149,9 @@ mod map_entities_tests {
             }
         }
         let anims: Vec<&LoadedAnim> = cpu.animations.iter().filter(|a| a.channels.is_some()).collect();
-        let rest = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, 0.0, None, None, &[]);
+        let rest = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, 0.0, None, None, &[], None);
         let mut moving_at = |t: f32| {
-            let posed = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, t, None, None, &anims);
+            let posed = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, t, None, None, &anims, None);
             rest.iter().zip(&posed).filter(|(a, b)| !a.abs_diff_eq(**b, 1e-3)).count()
         };
         let moved_a = moving_at(0.7);
@@ -2138,25 +2161,47 @@ mod map_entities_tests {
     }
 }
 
+
 #[cfg(test)]
-mod hideout_tower_probe {
+mod ik_real_skeleton_tests {
     use super::*;
 
-    /// Diagnostic (ignored): does the backdrop tower (y > 300 m) survive loading?
+    /// IK on a real Deadlock hero: every limb is found, and moving each
+    /// hand / foot target 15 cm puts the joint exactly there.
     #[test]
-    #[ignore]
-    fn probe_hideout_tower() {
+    fn ik_moves_real_hero_limbs_onto_targets() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let map_path = root.join("assets/maps/dl_hideout/dl_hideout.glb");
-        let cpu = load_cpu_scene(&map_path, 256, false).expect("load");
-        for p in &cpu.primitives {
-            if let CpuVerts::Static(v) = &p.vertices {
-                let ymax = v.iter().map(|x| x.pos[1]).fold(f32::MIN, f32::max);
-                let used_max = p.indices.iter().map(|&i| v[i as usize].pos[1]).fold(f32::MIN, f32::max);
-                if ymax > 150.0 || p.mat_name.contains("backdrop_building") {
-                    println!("{} baked={} verts={} idx={} ymax={:.0} used_ymax={:.0} alpha={} img={:?}", p.mat_name, p.is_baked_world, v.len(), p.indices.len(), ymax, used_max, p.alpha_mode, p.img_idx);
-                }
-            }
+        let glb = root.join("assets/heroes/pocket/pocket.glb");
+        if !glb.is_file() {
+            println!("pocket.glb not present, skipping");
+            return;
+        }
+        let cpu = load_cpu_scene(&glb, 64, false).expect("load pocket");
+        let limbs = ik::find_limbs(&cpu.node_by_name);
+        let ids: Vec<&str> = limbs.iter().map(|l| l.id.as_str()).collect();
+        assert!(ids.contains(&"arm_L") && ids.contains(&"arm_R") && ids.contains(&"leg_L") && ids.contains(&"leg_R"), "{ids:?}");
+
+        let fk = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, 0.0, None, None, &[], None);
+        let mut tracks = ik::IkTracks::new();
+        let mut want = Vec::new();
+        for l in &limbs {
+            let (a, b, c) = (fk[l.upper].w_axis.truncate(), fk[l.lower].w_axis.truncate(), fk[l.end].w_axis.truncate());
+            // Pull the hand / foot 15 cm toward the upper joint so it stays reachable.
+            let target = c + (a - c).normalize() * 0.15;
+            want.push((l.end, target));
+            tracks.insert(
+                l.id.clone(),
+                BTreeMap::from([(1, ik::IkKey { target: target.to_array(), pole: ik::default_pole(a, b, c).to_array(), blend: 1.0 })]),
+            );
+        }
+        let posed = evaluate_nodes_raw(&cpu.nodes, &cpu.topo_order, None, 0.0, None, None, &[], Some((&limbs, &tracks, 1.0)));
+        for (end, target) in want {
+            let got = posed[end].w_axis.truncate();
+            assert!((got - target).length() < 2e-3, "joint {} at {got:?}, wanted {target:?}", cpu.nodes[end].name);
+        }
+        // Bones outside the limbs are untouched.
+        if let Some(&head) = cpu.node_by_name.get("head") {
+            assert!((posed[head].w_axis - fk[head].w_axis).length() < 1e-5);
         }
     }
 }
