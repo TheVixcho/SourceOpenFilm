@@ -384,6 +384,9 @@ impl ViewportRenderer {
                     gl.delete_vertex_array(p.vao);
                     gl.delete_buffer(p.vbo);
                     gl.delete_buffer(p.ebo);
+                    if let Some(t) = p.morph_tex {
+                        gl.delete_texture(t);
+                    }
                 }
                 for t in scene.textures {
                     gl.delete_texture(t);
@@ -584,6 +587,56 @@ impl ViewportRenderer {
         }
     }
 
+    /// ARKit weights per scene shape key for a face pose (zeros when neutral).
+    pub(super) fn face_key_weights(names: &[String], pose: Option<FacialPose>) -> Vec<f32> {
+        let Some(p) = pose.filter(|p| !p.is_neutral()) else {
+            return Vec::new();
+        };
+        if names.is_empty() {
+            return Vec::new();
+        }
+        let w = super::face_arkit::from_facial_pose(&p);
+        names.iter().map(|n| w.get(n).copied().unwrap_or(0.0)).collect()
+    }
+
+    /// Bind a primitive's shape keys (texture unit 12) with this frame's weights.
+    pub(super) unsafe fn upload_morph_uniforms(
+        gl: &glow::Context,
+        program: glow::NativeProgram,
+        prim: &GpuPrimitive,
+        key_weights: &[f32],
+    ) {
+        let active = prim.morph_tex.is_some()
+            && !prim.morph_slots.is_empty()
+            && prim.morph_slots.iter().any(|&k| key_weights.get(k as usize).copied().unwrap_or(0.0).abs() > 1e-4);
+        if !active {
+            if let Some(loc) = gl.get_uniform_location(program, "u_morph_count") {
+                gl.uniform_1_i32(Some(&loc), 0);
+            }
+            return;
+        }
+        let slots = prim.morph_slots.len().min(64);
+        let w: Vec<f32> = prim.morph_slots[..slots].iter().map(|&k| key_weights.get(k as usize).copied().unwrap_or(0.0)).collect();
+        gl.active_texture(glow::TEXTURE12);
+        gl.bind_texture(glow::TEXTURE_2D, prim.morph_tex);
+        gl.active_texture(glow::TEXTURE0);
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_tex") {
+            gl.uniform_1_i32(Some(&loc), 12);
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_w") {
+            gl.uniform_1_f32_slice(Some(&loc), &w);
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_width") {
+            gl.uniform_1_i32(Some(&loc), prim.morph_width.max(1));
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_rows") {
+            gl.uniform_1_i32(Some(&loc), prim.morph_rows.max(1));
+        }
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_count") {
+            gl.uniform_1_i32(Some(&loc), slots as i32);
+        }
+    }
+
     pub(super) unsafe fn upload_facial_uniforms_prog(
         gl: &glow::Context,
         program: glow::NativeProgram,
@@ -596,6 +649,9 @@ impl ViewportRenderer {
             }
             _ => None,
         };
+        if let Some(loc) = gl.get_uniform_location(program, "u_morph_count") {
+            gl.uniform_1_i32(Some(&loc), 0);
+        }
         let Some((c, p)) = active else {
             if let Some(loc) = gl.get_uniform_location(program, "u_face_active") {
                 gl.uniform_1_i32(Some(&loc), 0);

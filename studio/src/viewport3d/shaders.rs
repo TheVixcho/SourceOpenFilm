@@ -15,6 +15,27 @@ uniform mat4 u_model;
 uniform int u_is_skinned;
 uniform sampler2D u_joint_tex;
 
+// ARKit shape keys built from the hero's own head (deadlockrigs face rules):
+// slot k, vertex v at (v % width, k * rows + v / width). When a primitive has
+// them they replace the procedural face deform below.
+uniform sampler2D u_morph_tex;
+uniform int u_morph_count;
+uniform int u_morph_width;
+uniform int u_morph_rows;
+uniform float u_morph_w[64];
+
+vec3 morph_disp() {
+    vec3 d = vec3(0.0);
+    int v = gl_VertexID;
+    for (int k = 0; k < 64; ++k) {
+        if (k >= u_morph_count) break;
+        float w = u_morph_w[k];
+        if (abs(w) < 1e-4) continue;
+        d += w * texelFetch(u_morph_tex, ivec2(v % u_morph_width, k * u_morph_rows + v / u_morph_width), 0).xyz;
+    }
+    return d;
+}
+
 // Real-time anatomical GPU facial solver (auto-calibrated per hero: Haze, Necro, Chessmaster, etc.).
 // Supports per-primitive roles (0=None/Rigid, 1=Skin, 2=Eyeball rigid sphere, 3=Brows/Lashes),
 // TMJ jaw hinge rotation, spherical eyelid wrap, nose protection, and finite-difference normals.
@@ -327,22 +348,24 @@ vec3 compute_face_deform(vec3 pos, int role) {
 }
 
 void main() {
-    vec3 base_disp = compute_face_deform(a_pos, u_face_role);
+    bool use_morph = u_morph_count > 0;
+    int role = use_morph ? 0 : u_face_role;
+    vec3 base_disp = use_morph ? morph_disp() : compute_face_deform(a_pos, role);
     vec3 local_pos = a_pos + base_disp;
     vec3 local_nrm = a_normal;
 
     if (u_face_active != 0 && u_is_skinned != 0 && u_head_joint >= 0) {
-        if (u_face_role == 2 && (abs(u_face_d.z) > 0.001 || abs(u_face_d.w) > 0.001)) {
+        if (role == 2 && (abs(u_face_d.z) > 0.001 || abs(u_face_d.w) > 0.001)) {
             local_nrm = rot_eyeball_vec(a_normal, u_face_d.z, u_face_d.w);
-        } else if (u_face_role == 1 && dot(base_disp, base_disp) > 1e-10) {
+        } else if (role == 1 && dot(base_disp, base_disp) > 1e-10) {
             // Finite-difference tangent normal recomputation for sculpted, natural facial lighting!
             vec3 n0 = normalize(a_normal);
             vec3 up = abs(n0.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
             vec3 t1 = normalize(cross(up, n0));
             vec3 t2 = normalize(cross(n0, t1));
             float eps = 0.003;
-            vec3 p1 = (a_pos + t1 * eps) + compute_face_deform(a_pos + t1 * eps, u_face_role);
-            vec3 p2 = (a_pos + t2 * eps) + compute_face_deform(a_pos + t2 * eps, u_face_role);
+            vec3 p1 = (a_pos + t1 * eps) + compute_face_deform(a_pos + t1 * eps, role);
+            vec3 p2 = (a_pos + t2 * eps) + compute_face_deform(a_pos + t2 * eps, role);
             vec3 dn = cross(p1 - local_pos, p2 - local_pos);
             if (dot(dn, dn) > 1e-12) {
                 vec3 nn = normalize(dn);

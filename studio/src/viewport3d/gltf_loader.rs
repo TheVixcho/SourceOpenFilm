@@ -721,6 +721,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     alpha_mode,
                     alpha_cutoff,
                     face_role: FacePrimRole::None,
+                    face_morph: Vec::new(),
                     default_hidden: false,
                 });
             } else if batch_static_map {
@@ -926,6 +927,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     alpha_mode,
                     alpha_cutoff,
                     face_role: FacePrimRole::None,
+                    face_morph: Vec::new(),
                     default_hidden: false,
                 });
             }
@@ -966,6 +968,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             alpha_mode: b.alpha_mode,
             alpha_cutoff: b.alpha_cutoff,
             face_role: FacePrimRole::None,
+            face_morph: Vec::new(),
             default_hidden: false,
         });
     }
@@ -1574,7 +1577,18 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     // distance haze, so far backdrops (the hideout tower) read against the sky.
     let map_fog = map_fog.or_else(|| skybox_faces.as_deref().map(sky_haze_fog));
 
+    // ARKit shape keys from the hero's own head (deadlockrigs face rules).
+    let face_key_names = match (node_by_name.get("head"), skins.first()) {
+        (Some(&head), Some(skin0)) => {
+            let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
+            let origin = static_world_mats[head].transform_point3(Vec3::ZERO);
+            super::face_keys::attach_face_morphs(path, &mut primitives, &names, &skin0.joints, head, origin)
+        }
+        _ => Vec::new(),
+    };
+
     Ok(CpuScene {
+        face_key_names,
         textures: decoded_textures,
         primitives,
         nodes,

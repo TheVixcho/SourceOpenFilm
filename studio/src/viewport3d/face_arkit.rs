@@ -176,6 +176,64 @@ pub fn to_facial_pose(w: &ArkitWeights) -> FacialPose {
     }
 }
 
+/// Inverse of `to_facial_pose`: drive ARKit shape keys from a studio face pose
+/// (so every existing face key animates heroes with real shape keys).
+pub fn from_facial_pose(f: &FacialPose) -> ArkitWeights {
+    let pos = |v: f32| v.max(0.0).min(1.0);
+    let neg = |v: f32| (-v).max(0.0).min(1.0);
+    let mut w = ArkitWeights::new();
+    let mut put = |k: &str, v: f32| {
+        if v > 1e-4 {
+            w.insert(k.to_string(), v.min(1.0));
+        }
+    };
+    let sl = f.smile_l + f.smile;
+    let sr = f.smile_r + f.smile;
+    put("mouthSmileLeft", pos(sl));
+    put("mouthSmileRight", pos(sr));
+    put("mouthFrownLeft", neg(sl));
+    put("mouthFrownRight", neg(sr));
+    put("jawOpen", pos(f.mouth_open));
+    put("mouthPucker", pos(f.mouth_pucker));
+    put("mouthStretchLeft", neg(f.mouth_pucker));
+    put("mouthStretchRight", neg(f.mouth_pucker));
+    put("mouthUpperUpLeft", pos(f.upper_lip_up));
+    put("mouthUpperUpRight", pos(f.upper_lip_up));
+    put("mouthRollUpper", neg(f.upper_lip_up));
+    put("mouthLowerDownLeft", pos(f.lower_lip_dn));
+    put("mouthLowerDownRight", pos(f.lower_lip_dn));
+    put("mouthRollLower", neg(f.lower_lip_dn));
+    put("mouthLeft", pos(f.mouth_shift));
+    put("mouthRight", neg(f.mouth_shift));
+    put("jawLeft", pos(f.jaw_shift));
+    put("jawRight", neg(f.jaw_shift));
+    put("noseSneerLeft", pos(f.sneer));
+    put("noseSneerRight", pos(f.sneer));
+    put("cheekPuff", pos(f.cheek_puff));
+    let bl = f.brow_raise + f.brow_l;
+    let br = f.brow_raise + f.brow_r;
+    put("browOuterUpLeft", pos(bl));
+    put("browOuterUpRight", pos(br));
+    put("browDownLeft", pos(f.brow_angry + neg(bl)));
+    put("browDownRight", pos(f.brow_angry + neg(br)));
+    put("browInnerUp", pos(f.brow_sad + 0.5 * pos(f.brow_raise)));
+    put("eyeBlinkLeft", pos(f.blink_l));
+    put("eyeBlinkRight", pos(f.blink_r));
+    put("eyeWideLeft", pos(f.eye_wide));
+    put("eyeWideRight", pos(f.eye_wide));
+    put("eyeSquintLeft", pos(f.squint));
+    put("eyeSquintRight", pos(f.squint));
+    put("eyeLookOutLeft", pos(f.eye_gaze_x));
+    put("eyeLookInRight", pos(f.eye_gaze_x));
+    put("eyeLookInLeft", neg(f.eye_gaze_x));
+    put("eyeLookOutRight", neg(f.eye_gaze_x));
+    put("eyeLookUpLeft", pos(f.eye_gaze_y));
+    put("eyeLookUpRight", pos(f.eye_gaze_y));
+    put("eyeLookDownLeft", neg(f.eye_gaze_y));
+    put("eyeLookDownRight", neg(f.eye_gaze_y));
+    w
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,6 +263,11 @@ mod tests {
         let angry = to_facial_pose(&ex["face_ex_angry"]);
         assert!(angry.brow_angry > 0.9 && angry.sneer > 0.3);
         assert!(to_facial_pose(&ArkitWeights::new()).is_neutral());
+        // The inverse keeps the main channels of a preset.
+        let back = from_facial_pose(&to_facial_pose(&ex["face_ex_smile"]));
+        assert!(back["mouthSmileLeft"] > 0.5 && back["mouthSmileRight"] > 0.5);
+        let back = from_facial_pose(&to_facial_pose(&ex["face_ex_wink_l"]));
+        assert!(back["eyeBlinkLeft"] > 0.9 && !back.contains_key("eyeBlinkRight"));
         let half = to_facial_pose(&scaled(&ex["face_ex_surprised"], 0.5));
         assert!(half.mouth_open > 0.1 && half.mouth_open < to_facial_pose(&ex["face_ex_surprised"]).mouth_open);
     }

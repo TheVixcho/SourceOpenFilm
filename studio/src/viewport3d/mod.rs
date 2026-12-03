@@ -32,6 +32,7 @@ mod fbo_uniforms;
 mod gltf_loader;
 mod gpu_upload;
 pub mod face_arkit;
+mod face_keys;
 mod face_pieces;
 pub mod ik;
 mod npr_material;
@@ -611,12 +612,17 @@ struct CpuPrimitive {
     alpha_cutoff: f32,
     face_role: FacePrimRole,
     default_hidden: bool,
+    /// ARKit shape keys touching this primitive: (key index into the scene's
+    /// `face_key_names`, delta per vertex in model space).
+    face_morph: Vec<(u16, Vec<[f32; 3]>)>,
 }
 
 struct CpuScene {
     textures: Vec<CpuTexture>,
     primitives: Vec<CpuPrimitive>,
     nodes: Vec<NodeData>,
+    /// ARKit shape key names built for this model (deadlockrigs face rules).
+    face_key_names: Vec<String>,
     node_by_name: HashMap<String, usize>,
     topo_order: Vec<usize>,
     skins: Vec<SkinData>,
@@ -703,6 +709,12 @@ struct GpuPrimitive {
     alpha_cutoff: f32,
     face_role: FacePrimRole,
     default_hidden: bool,
+    /// ARKit morph deltas (RGBA32F): slot k, vertex v at (v % width, k * rows + v / width).
+    morph_tex: Option<glow::NativeTexture>,
+    /// Scene key index of each slot.
+    morph_slots: Vec<u16>,
+    morph_width: i32,
+    morph_rows: i32,
     /// Deadlock NPR parameters of this primitive's `.vmat`, when known.
     npr: Option<npr_material::NprMaterial>,
 }
@@ -711,6 +723,8 @@ struct GpuScene {
     primitives: Vec<GpuPrimitive>,
     textures: Vec<glow::NativeTexture>,
     nodes: Vec<NodeData>,
+    /// ARKit shape key names (indices used by `GpuPrimitive::morph_slots`).
+    face_key_names: Vec<String>,
     node_by_name: HashMap<String, usize>,
     /// IK-able arms / legs found in the skeleton (see `ik::find_limbs`).
     ik_limbs: Vec<ik::Limb>,
@@ -2276,6 +2290,128 @@ mod face_pieces_real_tests {
                     .unwrap_or_else(|| vec!["(one piece)".into()]);
                 println!("{hero:12} {:28} eyes={} -> {}", p.mat_name, eyes.iter().flatten().count(), summary.join(" "));
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod face_keys_real_tests {
+    use super::*;
+
+    /// Gather the head of a loaded hero (head-weighted skin-0 primitives) as a `HeadMesh`.
+    fn head_keys(hero: &str) -> Option<(Vec<Vec3>, face_keys::FaceKeys)> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let glb = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+        if !glb.is_file() {
+            return None;
+        }
+        let fs = face_keys::face_spec_for(&glb).expect("face spec");
+        let spec = fs.rules;
+        let cpu = load_cpu_scene(&glb, 32, false).expect("load");
+        let head = *cpu.node_by_name.get("head")?;
+        let origin = cpu.static_world_mats[head].transform_point3(Vec3::ZERO);
+        let joints = &cpu.skins[0].joints;
+        let hj = joints.iter().position(|&n| n == head)? as f32;
+        let (mut pos, mut tris, mut bw, mut mat, mut bl, mut br) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        for p in &cpu.primitives {
+            let CpuVerts::Skinned(ref v) = p.vertices else { continue };
+            if p.skin_idx != Some(0) || p.default_hidden {
+                continue;
+            }
+            let head_share = v.iter().filter(|x| (0..4).any(|k| (x.joints[k] - hj).abs() < 0.5 && x.weights[k] > 0.3)).count();
+            if head_share * 3 < v.len() {
+                continue;
+            }
+            let base = pos.len() as u32;
+            for x in v {
+                pos.push(Vec3::from(x.pos));
+                bw.push((0..4).filter(|&k| x.weights[k] > 0.0).map(|k| (cpu.nodes[joints[x.joints[k] as usize]].name.clone(), x.weights[k])).collect::<Vec<_>>());
+                mat.push(p.mat_name.clone());
+                let eye = p.face_role == FacePrimRole::Eyeball;
+                bl.push(eye && x.pos[0] > 0.0);
+                br.push(eye && x.pos[0] <= 0.0);
+            }
+            tris.extend(p.indices.iter().map(|i| i + base));
+        }
+        let mesh = face_keys::HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: origin };
+        let keys = face_keys::build_face_keys(&spec, &mesh, fs.painted)?;
+        Some((pos.iter().map(|p| *p - origin).collect(), keys))
+    }
+
+    #[test]
+    fn real_heroes_get_sane_arkit_keys() {
+        for hero in ["haze", "vampirebat", "pocket", "shiv"] {
+            let t0 = std::time::Instant::now();
+            let Some((rel, keys)) = head_keys(hero) else { continue };
+            let names: Vec<&str> = keys.iter().map(|(n, _)| n.as_str()).collect();
+            let mut moving = 0;
+            for (name, d) in &keys {
+                let mut max = 0.0_f32;
+                for v in d {
+                    assert!(v.iter().all(|c| c.is_finite()), "{hero} {name}: NaN");
+                    max = max.max(Vec3::from(*v).length());
+                }
+                assert!(max < 0.06, "{hero} {name}: moves {max} m");
+                if max > 1e-4 {
+                    moving += 1;
+                }
+            }
+            // jawOpen moves the chin / lower lip down; blink moves the upper lid down.
+            let get = |n: &str| keys.iter().find(|(k, _)| k == n).map(|(_, d)| d);
+            let jaw = get("jawOpen").expect("jawOpen");
+            let down: f32 = jaw.iter().zip(&rel).filter(|(_, p)| p.y < 0.0 && p.z > 0.05).map(|(d, _)| d[1].min(0.0)).sum();
+            println!("{hero}: {} keys ({moving} moving) in {:.2}s, jaw down sum {down:.3}", names.len(), t0.elapsed().as_secs_f32());
+            assert!(down < -0.01, "{hero}: jawOpen should pull the lower face down");
+            assert!(moving >= 30, "{hero}: only {moving} keys move");
+            if let Some(blink) = get("eyeBlinkLeft") {
+                let lid: f32 = blink.iter().map(|d| d[1].min(0.0)).sum();
+                println!("{hero}: blink down sum {lid:.4}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod face_keys_dump {
+    use super::*;
+
+    /// Diagnostic (ignored): write head vertices (front view) for a few keys to $SOF_FACE_DUMP.
+    #[test]
+    #[ignore]
+    fn dump_face_keys() {
+        let Ok(out) = std::env::var("SOF_FACE_DUMP") else { return };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for hero in ["vampirebat", "shiv", "pocket", "haze"] {
+            let glb = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+            let Ok(cpu) = load_cpu_scene(&glb, 32, false) else { continue };
+            let head = cpu.node_by_name["head"];
+            let o = cpu.static_world_mats[head].transform_point3(Vec3::ZERO);
+            let mut txt = String::new();
+            for (pose, keys) in [
+                ("neutral", vec![]),
+                ("jawOpen", vec!["jawOpen"]),
+                ("blinkL", vec!["eyeBlinkLeft"]),
+                ("smile", vec!["mouthSmileLeft", "mouthSmileRight"]),
+            ] {
+                let ids: Vec<u16> = keys.iter().filter_map(|k| cpu.face_key_names.iter().position(|n| n == k)).map(|i| i as u16).collect();
+                for p in &cpu.primitives {
+                    let CpuVerts::Skinned(ref v) = p.vertices else { continue };
+                    if p.face_morph.is_empty() {
+                        continue;
+                    }
+                    for (vi, x) in v.iter().enumerate() {
+                        let mut q = Vec3::from(x.pos) - o;
+                        for (k, d) in &p.face_morph {
+                            if ids.contains(k) {
+                                q += Vec3::from(d[vi]);
+                            }
+                        }
+                        txt.push_str(&format!("{pose},{},{:.5},{:.5},{:.5}\n", p.face_role as i32, q.x, q.y, q.z));
+                    }
+                }
+            }
+            std::fs::write(format!("{out}/{hero}.csv"), txt).unwrap();
+            println!("{hero}: keys {}", cpu.face_key_names.len());
         }
     }
 }

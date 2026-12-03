@@ -1,0 +1,2144 @@
+[
+ {
+  "slug": "abrams",
+  "name": "Abrams",
+  "codename": "atlas",
+  "model": "models/heroes_wip/abrams/abrams.vmdl",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "hold_clip": "game_hideout_stand_idle",
+  "props": [
+   {
+    "name": "Book",
+    "bone": "object_hand_L",
+    "chain": [
+     "chain_0",
+     "chain_1",
+     "chain_2",
+     "chain_3",
+     "chain_4",
+     "chain_5",
+     "chain_6",
+     "chain_7"
+    ],
+    "chain_end": "chain_end",
+    "anchor": "book_scale"
+   }
+  ],
+  "face": {
+   "part": "abrams_face_model",
+   "mesh": "abrams_face_model",
+   "builder": "bonekeys.py",
+   "attach": [
+    "cig_0"
+   ]
+  }
+ },
+ {
+  "slug": "apollo",
+  "name": "Apollo",
+  "codename": "fencer",
+  "model": "models/heroes_wip/fencer/fencer.vmdl",
+  "hold_arm": true,
+  "hold_clip": "game_out_of_combat_stand_idle",
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "builder": "handkeys.py"
+  }
+ },
+ {
+  "slug": "baba",
+  "name": "Baba",
+  "codename": "baba",
+  "model": "models/heroes_wip/baba/baba.vmdl",
+  "parts": [
+   {"key": "cane", "name": "Cane", "bones": ["offhand"]}
+  ],
+  "split": {
+   "Head": {
+    "mats": [
+     "baba_head"
+    ],
+    "bones": [
+     "baba_head"
+    ],
+    "mesh": "base_model"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "bone": "baba_head",
+   "eyes": [
+    0.0388,
+    0.012,
+    2.39
+   ],
+   "builder": "handkeys.py"
+ },
+ "hold_clip": "game_shoot_idle",
+ "hold_hand": false,
+ "body_group_defaults": {
+  "default": "hexing_brew"
+ }
+ },
+ {
+  "slug": "bebop",
+  "name": "Bebop",
+  "codename": "bebop",
+  "model": "models/heroes_staging/bebop/bebop.vmdl",
+  "sliders": {
+   "Gun Fold": {
+    "clip": "game_primary_gun_open",
+    "frames": [
+     18,
+     0
+    ],
+    "bones": "gun.*"
+   },
+   "Hyperbeam": {
+    "clip": "game_hyperbeam_gun_open",
+    "frames": [
+     "rest",
+     28
+    ],
+    "bones": "gun.*"
+   }
+  },
+  "part_sets": {
+   "Arm": {
+    "Hand": {},
+    "Gun": {
+     "hand": 1,
+     "weapon_front": 1,
+     "weapon_base": 1
+    },
+    "Forearm": {
+     "hand": 1
+    }
+   }
+  },
+  "mech_parts": {
+   "jaw": {
+    "bone": "head",
+    "boxes": [
+     [
+      -60,
+      -250,
+      -100,
+      60,
+      -20,
+      -40
+     ],
+     [
+      -60,
+      -250,
+      -40,
+      60,
+      -20,
+      -15
+     ]
+    ],
+    "head": [
+     0,
+     -40,
+     -30
+    ],
+    "tail": [
+     0,
+     -190,
+     -50
+    ],
+    "limits": {
+     "rot_x": [
+      -45,
+      3
+     ]
+    }
+   },
+   "monocle": {
+    "bone": "head",
+    "boxes": [
+     [
+      40,
+      -200,
+      -20,
+      140,
+      -60,
+      90
+     ]
+    ],
+    "head": [
+     85,
+     -75,
+     35
+    ],
+    "tail": [
+     85,
+     -165,
+     35
+    ],
+    "limits": {
+     "loc_y": [
+      -5,
+      60
+     ],
+     "loc_x": [
+      0,
+      0
+     ],
+     "loc_z": [
+      0,
+      0
+     ]
+    }
+   },
+   "switch_R": {
+    "bone": "head",
+    "boxes": [
+     [
+      -100,
+      -120,
+      140,
+      -50,
+      -50,
+      250
+     ]
+    ],
+    "head": [
+     -77,
+     -91,
+     147
+    ],
+    "tail": [
+     -90,
+     -100,
+     180
+    ]
+   },
+   "switch_L": {
+    "bone": "head",
+    "boxes": [
+     [
+      50,
+      -120,
+      140,
+      100,
+      -50,
+      250
+     ]
+    ],
+    "head": [
+     77,
+     -91,
+     147
+    ],
+    "tail": [
+     90,
+     -100,
+     180
+    ]
+   },
+   "switch_top": {
+    "bone": "head",
+    "boxes": [
+     [
+      -100,
+      -50,
+      140,
+      -20,
+      20,
+      250
+     ]
+    ],
+    "head": [
+     -63,
+     -20,
+     173
+    ],
+    "tail": [
+     -63,
+     -20,
+     205
+    ]
+   }
+  },
+  "extra_models": {
+   "Hook Hand": {
+    "model": "models/heroes_staging/bebop/bebop_hand_projectile.vmdl",
+    "at": "hand_R",
+    "align": true,
+    "follow": true
+   },
+   "Sticky Bomb": {
+    "model": "models/heroes_staging/bebop/bebop_sticky_bomb.vmdl",
+    "at": "hand_R"
+   }
+  }
+ },
+ {
+  "slug": "billy",
+  "name": "Billy",
+  "codename": "punkgoat",
+  "model": "models/heroes_wip/punkgoat/punkgoat.vmdl",
+  "parts": [
+   {"key": "bat", "name": "Bat", "bones": ["bat_0"]}
+  ],
+  "hold_clip": "game_weapon_stand_idle",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "props": [
+   {
+    "bone": "bottle_attach"
+   }
+  ],
+  "face": {
+   "part": "punkgoat_model",
+   "mesh": "punkgoat_model",
+   "builder": "morphs.py"
+  },
+  "extra_models": {
+   "Chain": {
+    "model": "models/heroes_wip/punkgoat/punkgoat_chain.vmdl",
+    "at": "hand_L"
+   },
+   "Nail": {
+    "model": "models/heroes_wip/punkgoat/punkgoat_nail.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "calico",
+  "name": "Calico",
+  "codename": "nano",
+  "model": "models/heroes_staging/nano/nano_v2/nano.vmdl",
+  "split": {
+   "Head": [
+    "nanov2_head"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.045,
+    -0.082,
+    2.15
+   ]
+  },
+  "extra_models": {
+   "Gloom Bomb": {
+    "model": "models/heroes_staging/nano/roller/calico_clawball_bomb.vmdl",
+    "at": "hand_L"
+   },
+   "Cat Statue": {
+    "model": "models/heroes_staging/nano/cat_statue/cat_statue.vmdl",
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "celeste",
+  "name": "Celeste",
+  "codename": "unicorn",
+  "model": "models/heroes_wip/unicorn/unicorn.vmdl",
+  "split": {
+   "Head": [
+    "unicorn_headv2",
+    "unicorn_eye"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Star Dagger": {
+    "model": "models/abilities/unicorn_star_dagger.vmdl",
+    "offset": [
+     1,
+     -1.5,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "deadman_danny",
+  "name": "Deadman Danny",
+  "codename": "deadpack",
+  "model": "models/heroes_wip/deadpack/deadpack.vmdl"
+ },
+ {
+  "slug": "drifter",
+  "name": "Drifter",
+  "codename": "drifter",
+  "model": "models/heroes_wip/drifter/drifter.vmdl",
+  "face": {
+   "part": "drifter_head_neutral",
+   "mesh": "drifter_head_neutral",
+   "builder": "handkeys.py"
+  }
+ },
+ {
+  "slug": "dynamo",
+  "name": "Dynamo",
+  "codename": "dynamo",
+  "model": "models/heroes_wip/dynamo/dynamo.vmdl"
+ },
+ {
+  "slug": "graves",
+  "name": "Graves",
+  "codename": "necro",
+  "model": "models/heroes_wip/necro/necro.vmdl",
+  "hold_clip": "game_weapon_stand_idle",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "props": [
+   {
+    "bone": "jar"
+   }
+  ],
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Grasping Hand": {
+    "model": "models/heroes_wip/necro/hand/necro_hand.vmdl",
+    "clips": true,
+    "offset": [
+     1,
+     -2,
+     0.0
+    ]
+   },
+   "Zombie": {
+    "model": "models/heroes_wip/necro/necro_shambler.vmdl",
+    "clips": true,
+    "offset": [
+     -1,
+     -2,
+     0.0
+    ]
+   },
+   "Gravestone": {
+    "model": "models/particle/blend/necro_gravestone.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -3,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "grey_talon",
+  "name": "Grey Talon",
+  "codename": "orion",
+  "model": "models/heroes_staging/archer/archer.vmdl",
+  "split": {
+   "Head": [
+    "orion_head"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.046,
+    -0.19,
+    1.932
+   ],
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Spirit Owl": {
+    "model": "models/heroes_staging/grey_talon/grey_talon_owl.vmdl",
+    "clips": true,
+    "offset": [
+     0,
+     -2,
+     1
+    ]
+   }
+  }
+ },
+ {
+  "slug": "haze",
+  "name": "Haze",
+  "codename": "haze",
+  "model": "models/heroes_staging/haze/haze.vmdl",
+  "split": {
+   "Head": [
+    "hazev2_head"
+   ]
+  },
+  "face": {
+   "builder": "handkeys.py",
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.04,
+    -0.129,
+    2.14
+   ],
+   "painted_eye": [
+    0.021,
+    0.0095,
+    0.04,
+    2.14,
+    15
+   ]
+  },
+  "extra_models": {
+   "Sleep Dagger": {
+    "model": "models/abilities/haze_dagger_model.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "holliday",
+  "name": "Holliday",
+  "codename": "astro",
+  "model": "models/heroes_staging/astro/astro.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "astro_v2"
+    ],
+    "bones": [
+     "head"
+    ]
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.047,
+    -0.113,
+    2.123
+   ]
+  },
+  "extra_models": {
+   "Bounce Pad": {
+    "model": "models/particle/cowboy_launchpad.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   },
+   "Powder Keg": {
+    "model": "models/abilities/astro_explosive.vmdl",
+    "offset": [
+     1,
+     -1.5,
+     0.45
+    ]
+   },
+   "Hat": {
+    "model": "models/heroes_staging/astro/astro_hat.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "infernus",
+  "name": "Infernus",
+  "codename": "inferno",
+  "model": "models/heroes_wip/inferno/inferno.vmdl",
+  "parts": [
+   {"key": "hat", "name": "Hat", "bones": ["hat_0"]},
+   {"key": "toothpick", "name": "Toothpick", "bones": ["toothpick_0"]}
+  ],
+  "split": {
+   "Head": {
+    "mats": [
+     "inferno_body"
+    ],
+    "bones": [
+     "head"
+    ]
+   },
+   "Toothpick": {
+    "mats": [
+     "inferno_clothes"
+    ],
+    "bones": [
+     "toothpick_0"
+    ],
+    "mesh": "inferno"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.046,
+    -0.133,
+    2.335
+   ],
+   "ride": [
+    "Toothpick"
+   ]
+  }
+ },
+ {
+  "slug": "ivy",
+  "name": "Ivy",
+  "codename": "tengu",
+  "model": "models/heroes_wip/ivy/ivy.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "ivy_bodyv3",
+     "vertcolor_pbr_basic"
+    ],
+    "bones": [
+     "head"
+    ]
+   },
+   "NoseRing": {
+    "mats": [
+     "ivy_gearv3"
+    ],
+    "mesh": "ivy",
+    "near": [
+     0,
+     -0.4945,
+     1.9475
+    ],
+    "r": 0.045
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": "vertcolor_pbr_basic",
+   "builder": "handkeys.py",
+   "ride": [
+    "NoseRing"
+   ],
+   "pin": {
+    "NoseRing": "snout_1"
+   }
+  },
+  "extra_models": {
+   "Bramble": {
+    "model": "models/abilities/ivy_bramble_model_fx.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   },
+   "Kudzu Bomb": {
+    "model": "models/abilities/ivy_thornbomb_model.vmdl",
+    "clips": true,
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "kelvin",
+  "name": "Kelvin",
+  "codename": "kelvin",
+  "model": "models/heroes_staging/kelvin_v2/kelvin.vmdl",
+  "split": {
+   "Head": [
+    "kelvin_explorer_head",
+    "kelvin_explorer_eye"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": "kelvin_explorer_eye"
+  },
+  "extra_models": {
+   "Ice Dome": {
+    "model": "models/abilities/ice_dome.vmdl"
+   },
+   "Ice Path": {
+    "model": "models/props_gameplay/ice_path_body.vmdl",
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "lady_geist",
+  "name": "Lady Geist",
+  "codename": "ghost",
+  "model": "models/heroes_wip/geist/geist.vmdl",
+  "split": {
+   "Head": [
+    "geist_head"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Spectre Hand": {
+    "model": "models/heroes_staging/ghost/ghost_spectre_hand.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -1.5,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "lash",
+  "name": "Lash",
+  "codename": "lash",
+  "model": "models/heroes_wip/lash/lash.vmdl",
+  "parts": [
+   {"key": "glove", "name": "Glove", "bones": ["glove"]}
+  ],
+  "split": {
+   "Head": {
+    "mats": [
+     "lash_body"
+    ],
+    "bones": [
+     "head"
+    ],
+    "mesh": "lash_body"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.0362,
+    -0.1216,
+    2.4503
+   ],
+   "estimate_jaw": true
+  },
+  "extra_models": {
+   "Flog Whip": {
+    "model": "models/abilities/lash_flog_whip_fx.vmdl",
+    "clips": true,
+    "at": "hand_R"
+   }
+  }
+ },
+ {
+  "slug": "mcginnis",
+  "name": "McGinnis",
+  "codename": "forge",
+  "model": "models/heroes_wip/mcginnis/mcginnis.vmdl",
+  "hold_clip": "game_ui_hero_info",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "face": {
+   "part": "face",
+   "mesh": "face",
+   "builder": "bonekeys.py"
+  },
+  "extra_models": {
+   "Turret": {
+    "model": "models/heroes_wip/mcginnis/turret/turret.vmdl",
+    "clips": true,
+    "offset": [
+     1,
+     -1.5,
+     0.0
+    ]
+   },
+   "Healing Canister": {
+    "model": "models/heroes_wip/mcginnis/healing_canister/healing_canister.vmdl",
+    "clips": true,
+    "offset": [
+     -1,
+     -1.5,
+     0.0
+    ]
+   },
+   "Spectral Wall": {
+    "model": "models/abilities/engineer_wall.vmdl",
+    "offset": [
+     0.0,
+     -4,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "mina",
+  "name": "Mina",
+  "codename": "vampirebat",
+  "model": "models/heroes_wip/vampirebat/vampirebat.vmdl",
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "builder": "handkeys.py"
+  },
+  "props": [
+   {
+    "bone": "umbrella",
+    "follow": "clavicle_R"
+   }
+  ],
+  "extra_models": {
+   "Dagger": {
+    "model": "models/abilities/haze_dagger_model.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "mirage",
+  "name": "Mirage",
+  "codename": "mirage",
+  "model": "models/heroes_staging/mirage_v2/mirage.vmdl",
+  "parts": [
+   {"key": "urn", "name": "Urn", "bones": ["attachHand_L"]}
+  ],
+  "split": {
+   "Head": [
+    "miragev3_head",
+    "miragev3_vertcolor"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.035,
+    -0.02,
+    2.332
+   ]
+  },
+  "extra_models": {
+   "Fire Beetle": {
+    "model": "models/weapons/hornet/hornet_drone.vmdl",
+    "clips": true,
+    "offset": [
+     0,
+     -1.5,
+     1.2
+    ]
+   }
+  }
+ },
+ {
+  "slug": "mo_krill",
+  "name": "Mo & Krill",
+  "codename": "krill",
+  "model": "models/heroes_staging/digger/digger.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "digger_rider_shape"
+    ],
+    "bones": [
+     "rider_head"
+    ],
+    "mesh": "rider"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "bone": "rider_head",
+   "builder": "handkeys.py",
+   "eyes": [
+    0.036,
+    -0.7001,
+    1.0707
+   ]
+  },
+  "rider_idle": true,
+  "mech_parts": {
+   "snout": {
+    "bone": "head",
+    "mesh": "body",
+    "sphere": [0, -470, -150, 50, 110],
+    "head": [0, -330, -150],
+    "tail": [0, -500, -150]
+   }
+  }
+ },
+ {
+  "slug": "nurse_harrow",
+  "name": "Nurse Harrow",
+  "codename": "nurse",
+  "model": "models/heroes_wip/nurse/nurse.vmdl",
+  "drop_materials": [
+   "nurse_visdev"
+  ],
+  "face": {
+   "part": "nurse_head_static_model",
+   "mesh": "nurse_head_static_model",
+   "eyes": "nurse_eye",
+   "builder": "handkeys.py"
+  },
+  "props": [
+   {
+    "bone": "bag_0",
+    "follow": "pelvis"
+   }
+  ],
+  "extra_models": {
+   "Leech": {
+    "model": "models/heroes_wip/nurse/nurse_leech.vmdl",
+    "clips": true,
+    "offset": [
+     0.6,
+     -1,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "paige",
+  "name": "Paige",
+  "codename": "bookworm",
+  "model": "models/heroes_wip/bookworm/bookworm.vmdl",
+  "parts": [
+   {"key": "books", "name": "Books", "bones": ["book_top", "book_a", "book_b", "book_c", "book_d", "pages"]}
+  ],
+  "hold_clip": "game_out_of_combat_idle",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Dragon": {
+    "model": "models/heroes_wip/bookworm/bookworm_dragon_fullbody.vmdl",
+    "clips": true,
+    "offset": [
+     0,
+     -3,
+     1
+    ]
+   },
+   "Horse Knight": {
+    "model": "models/particle/bookworm_horse_knight.vmdl",
+    "clips": true,
+    "offset": [
+     1.5,
+     -2.5,
+     0.0
+    ]
+   },
+   "Knight Shield": {
+    "model": "models/heroes_wip/bookworm/bookworm_shield.vmdl",
+    "offset": [
+     0,
+     -1.2,
+     0.8
+    ]
+   },
+   "Knight Sword": {
+    "model": "models/heroes_wip/bookworm/bookworm_sword.vmdl",
+    "offset": [
+     0.6,
+     -1.2,
+     0.58
+    ]
+   },
+   "Large Sword": {
+    "model": "models/heroes_wip/bookworm/bookworm_sword_large.vmdl",
+    "offset": [
+     -1.5,
+     -2,
+     0.0
+    ]
+   },
+   "Stone": {
+    "model": "models/heroes_wip/bookworm/bookworm_stone.vmdl",
+    "offset": [
+     -1.5,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "paradox",
+  "name": "Paradox",
+  "codename": "chrono",
+  "model": "models/heroes_staging/chrono/chrono.vmdl",
+  "mech_parts": {
+   "hourglass": {
+    "bone": "head",
+    "boxes": [
+     [
+      -40,
+      -55,
+      -40,
+      40,
+      25,
+      145
+     ]
+    ],
+    "head": [
+     0,
+     -15,
+     52
+    ],
+    "tail": [
+     0,
+     -15,
+     170
+    ],
+    "mesh": "headhourglass"
+   }
+  }
+ },
+ {
+  "slug": "pocket",
+  "name": "Pocket",
+  "codename": "synth",
+  "model": "models/heroes_wip/pocket/pocket.vmdl",
+  "split": {
+   "Head": [
+    "pocket_head"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.044,
+    -0.12,
+    2.17
+   ],
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Frog": {
+    "model": "models/abilities/pocket_frog_small.vmdl",
+    "clips": true,
+    "offset": [
+     0.6,
+     -1,
+     0.0
+    ]
+   },
+   "Satchel": {
+    "model": "models/abilities/pocket_briefcase_model.vmdl",
+    "clips": true,
+    "offset": [
+     0,
+     -1.5,
+     0.3
+    ]
+   }
+  }
+ },
+ {
+  "slug": "rat_king",
+  "name": "Rat King",
+  "codename": "ratking",
+  "model": "models/heroes_wip/ratking/ratking.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "ratking_head",
+     "ratking_eyes",
+     "ratking_whiskers"
+    ],
+    "bones": [
+     "head"
+    ]
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": "ratking_eyes",
+   "builder": "handkeys.py"
+  },
+  "hands": {
+   "scale": 2.1,
+   "clear": 0.18
+  },
+  "hold_arm": true,
+  "extra_models": {
+   "Ult Diorama": {
+    "model": "models/heroes_wip/ratking/ratking_ult_diorama.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -3.05,
+     0.0
+    ]
+   },
+   "Rat": {
+    "model": "models/heroes_wip/ratking/ratking_minion.vmdl",
+    "clips": true,
+    "offset": [
+     0.6,
+     -1,
+     0.0
+    ]
+   },
+   "Scrap Grenade": {
+    "model": "models/heroes_wip/ratking/ratking_grenade.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "rem",
+  "name": "Rem",
+  "codename": "familiar",
+  "model": "models/heroes_wip/familiar/familiar_wip.vmdl",
+  "hold_clip": "game_out_of_combat_stand_idle",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "props": [
+   {
+    "bone": "pillow_attach"
+   }
+  ],
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "builder": "morphs.py"
+  },
+  "extra_models": {
+   "Helper": {
+    "model": "models/abilities/familiar/familiar_helper_npc.vmdl",
+    "clips": true,
+    "offset": [
+     0.6,
+     -1,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "seven",
+  "name": "Seven",
+  "codename": "gigawatt",
+  "model": "models/heroes_staging/gigawatt_prisoner/gigawatt_prisoner.vmdl"
+ },
+ {
+  "slug": "shiv",
+  "name": "Shiv",
+  "codename": "shiv",
+  "model": "models/heroes_staging/shiv/shiv.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "shiv_head"
+    ],
+    "mesh": "body"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.04,
+    -0.13,
+    2.372
+   ],
+   "painted_eye": [
+    0.018,
+    0.0065,
+    0.04,
+    2.372,
+    8
+   ],
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Serrated Knife": {
+    "model": "models/heroes_staging/shiv/shiv_dagger_model.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "silver",
+  "name": "Silver",
+  "codename": "werewolf",
+  "model": "models/heroes_wip/werewolf/werewolf.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "werewolf_head",
+     "werewolf_eye",
+     "werewolf_teeth"
+    ],
+    "cards": {
+     "mats": [
+      "werewolf_hair"
+     ],
+     "box": [
+      [
+       -0.092,
+       -0.13,
+       2.343
+      ],
+      [
+       0.092,
+       -0.06,
+       2.395
+      ]
+     ]
+    }
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py"
+  },
+  "hold_arm": "root",
+  "extra_models": {
+   "Bola": {
+    "model": "models/heroes_wip/werewolf/werewolf_bola.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "sinclair",
+  "name": "Sinclair",
+  "codename": "magician",
+  "model": "models/heroes_staging/magician_v2/magician.vmdl",
+  "extra_models": {
+   "Rabbit": {
+    "model": "models/abilities/rabbit/rabbit.vmdl",
+    "clips": true,
+    "offset": [
+     0.6,
+     -1.2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "solomon",
+  "name": "Solomon",
+  "codename": "chessmaster",
+  "model": "models/heroes_wip/chessmaster/chessmaster.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "chessmaster_head",
+     "chessmaster_eyes"
+    ],
+    "bones": [
+     "head"
+    ],
+    "mesh": "chessmaster"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": "chessmaster_eyes"
+  },
+  "extra_models": {
+   "Hand": {
+    "model": "models/heroes_wip/chessmaster/chessmaster_hand.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -3,
+     0.0
+    ]
+   },
+   "Queen": {
+    "model": "models/particle/blend/chessmaster_queen.vmdl",
+    "offset": [
+     2,
+     -3,
+     0.0
+    ]
+   },
+   "Rook": {
+    "model": "models/particle/blend/chessmaster_chesspiece_rook.vmdl",
+    "offset": [
+     -1.5,
+     -2,
+     0.0
+    ]
+   },
+   "Knight": {
+    "model": "models/particle/blend/chessmaster_chesspiece_knight.vmdl",
+    "offset": [
+     1.5,
+     -2,
+     0.0
+    ]
+   },
+   "Bishop": {
+    "model": "models/particle/blend/chessmaster_chesspiece_bishop.vmdl",
+    "offset": [
+     -3,
+     -3,
+     0
+    ]
+   },
+   "Knight Shield": {
+    "model": "models/heroes_wip/chessmaster/chessmaster_knightshield.vmdl",
+    "offset": [
+     0.0,
+     -1,
+     0.0
+    ]
+   },
+   "Tile": {
+    "model": "models/abilities/chessmaster_tile_model.vmdl",
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "the_doorman",
+  "name": "The Doorman",
+  "codename": "doorman",
+  "model": "models/heroes_wip/doorman_v2/doorman.vmdl",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "hold_clip": "game_out_of_combat_stand_idle",
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "follow": {
+    "doorman": [
+     "head"
+    ]
+   }
+  },
+  "extra_models": {
+   "Door": {
+    "model": "models/heroes_wip/doorman/doorman_door.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   },
+   "Luggage Cart": {
+    "model": "models/heroes_wip/doorman/doorman_luggagetrolley.vmdl",
+    "offset": [
+     1.5,
+     -2,
+     0.0
+    ]
+   },
+   "Bell": {
+    "model": "models/heroes_wip/doorman/doorman_bell.vmdl",
+    "at": "hand_L"
+   },
+   "Ult Key": {
+    "model": "models/heroes_wip/doorman/blender/doorman_ult_key.vmdl",
+    "offset": [
+     -1.5,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "venator",
+  "name": "Venator",
+  "codename": "priest",
+  "model": "models/heroes_wip/priest/priest.vmdl",
+  "face": {
+   "part": "head",
+   "mesh": "head",
+   "ride": [
+    "cigar"
+   ]
+  },
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "hold_clip": "game_ui_hero_info",
+  "extra_models": {
+   "Snap Trap": {
+    "model": "models/particle/blend/priest_snaptrap.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -1.5,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "victor",
+  "name": "Victor",
+  "codename": "frank",
+  "model": "models/heroes_wip/frank/frank.vmdl",
+  "hold_clip": "game_weapon_stand_idle",
+  "hold_arm": "root",
+  "hold_offhand": true,
+  "face": {
+   "part": "frank",
+   "mesh": "frank",
+   "builder": "morphs.py"
+  },
+  "extra_models": {
+   "Hover Death": {
+    "model": "models/abilities/frank_hover_death_anim_fx_model.vmdl",
+    "clips": true,
+    "offset": [
+     2.2,
+     -1.5,
+     0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "vindicta",
+  "name": "Vindicta",
+  "codename": "hornet",
+  "model": "models/heroes_staging/hornet_v3/hornet.vmdl",
+  "split": {
+   "Head": [
+    "vindicta_headv2"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.039,
+    -0.086,
+    2.155
+   ]
+  },
+  "extra_models": {
+   "Crow": {
+    "model": "models/heroes_staging/vindicta/crow/crow_open_wing.vmdl",
+    "clips": true,
+    "offset": [
+     0,
+     -1.5,
+     1.5
+    ]
+   }
+  }
+ },
+ {
+  "slug": "violet",
+  "name": "Violet",
+  "codename": "artist",
+  "model": "models/heroes_wip/artist/artist.vmdl",
+  "rename": {
+   "artist": "Body",
+   "head": "Head"
+  },
+  "drop": [
+   "jar"
+  ],
+  "split": {
+   "Portfolio": [
+    "artist_portfolio",
+    "artist_portfolio_paper",
+    "artist_portfolio_stickers"
+   ],
+   "Brush": [
+    "artist_weapon"
+   ]
+  },
+  "props": [
+   {
+    "bone": "portfolio_shoulder",
+    "hold": false
+   }
+  ],
+  "face": {
+   "part": "head",
+   "mesh": "Head",
+   "builder": "keys.py",
+   "controls": {
+    "landmarks": {
+     "lid": [
+      0.044,
+      -0.082,
+      2.163
+     ],
+     "lidlow": [
+      0.046,
+      -0.078,
+      2.128
+     ],
+     "brow": [
+      0.05,
+      -0.088,
+      2.192
+     ],
+     "cheek": [
+      0.058,
+      -0.076,
+      2.105
+     ],
+     "nose": [
+      0.019,
+      -0.1,
+      2.096
+     ],
+     "corner": [
+      0.033,
+      -0.088,
+      2.067
+     ],
+     "lipup": [
+      0.012,
+      -0.104,
+      2.082
+     ],
+     "liplow": [
+      0.012,
+      -0.1,
+      2.05
+     ]
+    },
+    "brow_mid": [
+     0,
+     -0.095,
+     2.18
+    ],
+    "mouth": [
+     0,
+     -0.112,
+     2.066
+    ],
+    "jaw": [
+     0,
+     -0.098,
+     2.012
+    ],
+    "eye_target": [
+     0,
+     -0.55,
+     2.147
+    ],
+    "eye_spacing": 0.044,
+    "face_box": [
+     0.0,
+     -0.06,
+     2.43
+    ]
+   }
+  },
+  "cloth_links": [
+   [
+    "apron_outer_0_L",
+    "apron_inner_0_L"
+   ],
+   [
+    "apron_inner_0_L",
+    "apron_inner_0_R"
+   ],
+   [
+    "apron_inner_0_R",
+    "apron_outer_0_R"
+   ]
+  ]
+ },
+ {
+  "slug": "viscous",
+  "name": "Viscous",
+  "codename": "viscous",
+  "model": "models/heroes_staging/viscous/viscous.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "viscous_head",
+     "viscous_eyes"
+    ],
+    "bones": [
+     "head"
+    ],
+    "mesh": "body"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.072,
+    -0.25,
+    2.199
+   ],
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Goo Cube": {
+    "model": "models/abilities/viscous_cube.vmdl",
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "vyper",
+  "name": "Vyper",
+  "codename": "viper",
+  "model": "models/heroes_staging/viper/viper.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "viper_body"
+    ],
+    "bones": [
+     "head"
+    ]
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.08,
+    -0.44,
+    2.441
+   ],
+   "builder": "handkeys.py"
+  },
+  "extra_models": {
+   "Dagger": {
+    "model": "models/abilities/haze_dagger_model.vmdl",
+    "at": "hand_L"
+   }
+  }
+ },
+ {
+  "slug": "warden",
+  "name": "Warden",
+  "codename": "warden",
+  "model": "models/heroes_staging/warden/warden.vmdl",
+  "split": {
+   "Head": {
+    "mats": [
+     "warden_temp"
+    ],
+    "bones": [
+     "head"
+    ],
+    "mesh": "body"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.04,
+    -0.17,
+    2.5
+   ],
+   "painted_eye": [
+    0.02,
+    0.007,
+    0.04,
+    2.5,
+    0
+   ],
+   "mirror_keys": true,
+   "follow": {
+    "hat": [
+     "head"
+    ]
+   },
+   "jaw_deg": 20,
+   "gain": {
+    "brow": 3.0,
+    "eyeWide": 3.0,
+    "eyeSquint": 2.0,
+    "cheek": 1.5,
+    "noseSneer": 2.0,
+    "mouthSmile": 1.4,
+    "mouthFrown": 2.0,
+    "mouthUpperUp": 1.5,
+    "mouthLowerDown": 2.0,
+    "mouthStretch": 1.5,
+    "browInnerUp": 1.5,
+    "browOuterUp": 2.0
+   },
+   "card_follow": [
+    [
+     -0.0009,
+     -0.2023,
+     2.4495
+    ],
+    [
+     -0.023,
+     -0.1956,
+     2.3294
+    ],
+    [
+     0.0213,
+     -0.1956,
+     2.3294
+    ]
+   ]
+  },
+  "extra_models": {
+   "Ghost": {
+    "model": "models/abilities/warden_ghost_model.vmdl",
+    "clips": true,
+    "offset": [
+     0.0,
+     -2,
+     0.0
+    ]
+   }
+  }
+ },
+ {
+  "slug": "wraith",
+  "name": "Wraith",
+  "codename": "wraith",
+  "model": "models/heroes_wip/wraith/wraith.vmdl",
+  "split": {
+   "Head": [
+    "wraith_head"
+   ]
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.046,
+    -0.08,
+    2.242
+   ],
+   "painted_eye": [
+    0.018,
+    0.0085,
+    0.046,
+    2.242,
+    10
+   ]
+  }
+ },
+ {
+  "slug": "yamato",
+  "name": "Yamato",
+  "codename": "yamato",
+  "model": "models/heroes_staging/yamato_v2/yamato.vmdl",
+  "parts": [
+   {"key": "scabbard", "name": "Scabbard", "bones": ["scabbard_jiggle"]}
+  ],
+  "split": {
+   "Head": {
+    "mats": [
+     "yamato_shape"
+    ],
+    "bones": [
+     "head"
+    ],
+    "mesh": "yamato_model"
+   }
+  },
+  "face": {
+   "part": "Head",
+   "mesh": "Head",
+   "eyes": [
+    0.035,
+    -0.1,
+    2.56
+   ],
+   "painted_eye": [
+    0.017,
+    0.0065,
+    0.031,
+    2.547,
+    35
+   ]
+  }
+ },
+ {
+  "slug": "silver_wolf",
+  "name": "Silver (Wolf)",
+  "codename": "werewolf",
+  "model": "models/heroes_wip/werewolf/transform/werewolf_transform.vmdl",
+  "form": "silver"
+ },
+ {
+  "slug": "calico_cat",
+  "name": "Calico (Cat)",
+  "codename": "nano",
+  "model": "models/abilities/nano_catform_model.vmdl",
+  "form": "calico"
+ },
+ {
+  "slug": "baba_pigeon",
+  "name": "Baba (Pigeon)",
+  "codename": "baba",
+  "model": "models/heroes_wip/baba/baba_pigeon_transform.vmdl",
+  "form": "baba",
+  "limb_prefixes": {
+   "leg": [
+    "pigeon_"
+   ]
+  }
+ },
+ {
+  "slug": "ivy_stone",
+  "name": "Ivy (Stone Form)",
+  "codename": "tengu",
+  "model": "models/particle/tengu_stone_form_model_fx.vmdl",
+  "form": "ivy",
+  "material": "materials/particle/abilities/tengu/tengu_stone_form_model.vmat"
+ },
+ {
+  "slug": "guardian",
+  "name": "Guardian",
+  "codename": "boss_tier_01_brazier_guardian",
+  "model": "models/npc/boss_tier_01_brazier_guardian/boss_tier_01_brazier_guardian.vmdl",
+  "npc": true,
+  "idle": "game_boss_tier1_stand_idle"
+ },
+ {
+  "slug": "hidden_king",
+  "name": "Hidden King",
+  "codename": "patron_amber",
+  "model": "models/npc/patron_amber/patron_amber.vmdl",
+  "npc": true,
+  "extra_models": {
+   "Weakened": {
+    "model": "models/npc/core_amber/core_amber.vmdl",
+    "vmat_shading": true,
+    "offset": [
+     0,
+     0,
+     8.89
+    ],
+    "clips": true,
+    "particles": [
+     "particles/npc/patron_amber/patron_amber_core_energy.vpcf"
+    ]
+   },
+   "Effigy": {
+    "model": "models/npc/effigy_amber/effigy_amber_model.vmdl",
+    "stage": "Patron",
+    "vmat_shading": true,
+    "particles": [
+     "particles/npc/patron_amber/patron_amber_flame.vpcf"
+    ]
+   }
+  },
+  "stages": [
+   "Patron",
+   "Weakened"
+  ],
+  "idle": "game_idle"
+ },
+ {
+  "slug": "archmother",
+  "name": "Archmother",
+  "codename": "patron_sapphire",
+  "model": "models/npc/patron_sapphire/patron_sapphire.vmdl",
+  "npc": true,
+  "extra_models": {
+   "Weakened": {
+    "model": "models/npc/core_sapphire/core_sapphire.vmdl",
+    "vmat_shading": true,
+    "offset": [
+     0,
+     0,
+     8.89
+    ],
+    "clips": true,
+    "particles": [
+     "particles/npc/patron_sapphire/patron_sapphire_ambient.vpcf"
+    ]
+   },
+   "Effigy": {
+    "model": "models/npc/effigy_sapphire/effigy_sapphire_model.vmdl",
+    "stage": "Patron",
+    "vmat_shading": true,
+    "particles": [
+     "particles/npc/mother/mother_obelisk.vpcf"
+    ]
+   }
+  },
+  "stages": [
+   "Patron",
+   "Weakened"
+  ],
+  "stage_scale": {
+   "Patron": 0.8
+  },
+  "idle": "game_patron_sapphire_phase1_idle"
+ },
+ {
+  "slug": "midboss",
+  "name": "Mid-boss",
+  "codename": "midboss",
+  "model": "models/npc/midboss/midboss.vmdl",
+  "npc": true,
+  "idle": "game_idle"
+ },
+ {
+  "slug": "walker",
+  "name": "Walker",
+  "codename": "boss_tier_02_sun_walker",
+  "model": "models/npc/boss_tier_02_sun_walker_v2/boss_tier_02_sun_walker.vmdl",
+  "npc": true,
+  "idle": "game_unshielded_idle"
+ },
+ {
+  "slug": "base_guardian",
+  "name": "Base Guardian",
+  "codename": "boss_defense",
+  "model": "models/npc/boss_defense/boss_defense.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "amber_base_guardian",
+  "name": "Amber Base Guardian",
+  "codename": "t3_watcher_amber",
+  "model": "models/props_endgame/t3_watcher/t3_watcher_amber.vmdl",
+  "npc": true,
+  "idle": "game_idle"
+ },
+ {
+  "slug": "sapphire_base_guardian",
+  "name": "Sapphire Base Guardian",
+  "codename": "t3_watcher_sapphire",
+  "model": "models/props_endgame/t3_watcher/t3_watcher_sapphire.vmdl",
+  "npc": true,
+  "idle": "game_idle"
+ },
+ {
+  "slug": "amber_trooper",
+  "name": "Amber Trooper",
+  "codename": "amber_trooper_01",
+  "model": "models/npc_units/troopers/amber_trooper_01/amber_trooper_01.vmdl",
+  "npc": true,
+  "idle": "game_primary_idle_no_target"
+ },
+ {
+  "slug": "amber_melee_trooper",
+  "name": "Amber Melee Trooper",
+  "codename": "amber_trooper_01_melee",
+  "model": "models/npc_units/troopers/amber_trooper_01_melee/amber_trooper_01_melee.vmdl",
+  "npc": true,
+  "idle": "game_primary_idle"
+ },
+ {
+  "slug": "amber_medic",
+  "name": "Amber Medic",
+  "codename": "amber_medic_01",
+  "model": "models/npc_units/troopers/amber_medic_01/amber_medic_01.vmdl",
+  "npc": true,
+  "idle": "game_idle_no_target"
+ },
+ {
+  "slug": "sapphire_trooper",
+  "name": "Sapphire Trooper",
+  "codename": "sapphire_trooper_01",
+  "model": "models/npc_units/troopers/sapphire_trooper_01/sapphire_trooper_01.vmdl",
+  "npc": true,
+  "idle": "game_primary_idle_no_target"
+ },
+ {
+  "slug": "sapphire_melee_trooper",
+  "name": "Sapphire Melee Trooper",
+  "codename": "sapphire_trooper_01_melee",
+  "model": "models/npc_units/troopers/sapphire_trooper_01_melee/sapphire_trooper_01_melee.vmdl",
+  "npc": true,
+  "idle": "game_primary_idle"
+ },
+ {
+  "slug": "sapphire_medic",
+  "name": "Sapphire Medic",
+  "codename": "sapphire_medic_01",
+  "model": "models/npc_units/troopers/sapphire_medic_01/sapphire_medic_01.vmdl",
+  "npc": true,
+  "idle": "game_idle_no_target"
+ },
+ {
+  "slug": "underhand",
+  "name": "Underhand",
+  "codename": "neutral_underhand_01",
+  "model": "models/npc_units/neutral_underhand_01/neutral_underhand_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "barrel_mimic",
+  "name": "Barrel Mimic",
+  "codename": "neutral_barrel_mimic_01",
+  "model": "models/npc_units/neutral_barrel_mimic_01/neutral_barrel_mimic_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "barrel_mimic_2",
+  "name": "Barrel Mimic 2",
+  "codename": "neutral_barrel_mimic_02",
+  "model": "models/npc_units/neutral_barrel_mimic_02/neutral_barrel_mimic_02.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "chest_mimic",
+  "name": "Chest Mimic",
+  "codename": "neutral_chest_mimic_01",
+  "model": "models/npc_units/neutral_chest_mimic_01/neutral_chest_mimic_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "lantern",
+  "name": "Lantern",
+  "codename": "neutral_ct_lantern",
+  "model": "models/npc_units/neutral_ct_lanterns/neutral_ct_lantern.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "lantern_elite",
+  "name": "Lantern Elite",
+  "codename": "neutral_ct_lantern_elite",
+  "model": "models/npc_units/neutral_ct_lanterns/neutral_ct_lantern_elite.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "bookmoth",
+  "name": "Bookmoth",
+  "codename": "neutral_library_bookmoth",
+  "model": "models/npc_units/neutral_library_bookmoth/neutral_library_bookmoth.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "library_watcher",
+  "name": "Library Watcher",
+  "codename": "neutral_library_watcher_01",
+  "model": "models/npc_units/neutral_library_watcher_01/neutral_library_watcher_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "mushroom_large",
+  "name": "Large Mushroom",
+  "codename": "neutral_mushroom_large_01",
+  "model": "models/npc_units/neutral_mushroom_large_01/neutral_mushroom_large_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "mushroom_small",
+  "name": "Small Mushroom",
+  "codename": "neutral_mushroom_small_01",
+  "model": "models/npc_units/neutral_mushroom_small_01/neutral_mushroom_small_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "park_watcher",
+  "name": "Park Watcher",
+  "codename": "neutral_park_watcher_01",
+  "model": "models/npc_units/neutral_park_watcher_01/neutral_park_watcher_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "plant_large",
+  "name": "Large Plant",
+  "codename": "neutral_plant_large_01",
+  "model": "models/npc_units/neutral_plant_large_01/neutral_plant_large_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "plant_small",
+  "name": "Small Plant",
+  "codename": "neutral_plant_small_01",
+  "model": "models/npc_units/neutral_plant_small_01/neutral_plant_small_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "specimen",
+  "name": "Specimen",
+  "codename": "neutral_specimen_01",
+  "model": "models/npc_units/neutral_specimens/neutral_specimen_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "puppeteer",
+  "name": "Puppeteer",
+  "codename": "neutral_theatre_puppeteer_01",
+  "model": "models/npc_units/neutral_theatre_puppeteer_01/neutral_theatre_puppeteer_01.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "puppeteer_2",
+  "name": "Puppeteer 2",
+  "codename": "neutral_theatre_puppeteer_02",
+  "model": "models/npc_units/neutral_theatre_puppeteer_02/neutral_theatre_puppeteer_02.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "puppeteer_3",
+  "name": "Puppeteer 3",
+  "codename": "neutral_theatre_puppeteer_03",
+  "model": "models/npc_units/neutral_theatre_puppeteer_03/neutral_theatre_puppeteer_03.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "drain_creature",
+  "name": "Drain Creature",
+  "codename": "neutral_drain_creature",
+  "model": "models/npc/neutral_drain_creature/neutral_drain_creature.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "drain_creature_large",
+  "name": "Large Drain Creature",
+  "codename": "neutral_drain_creature_large",
+  "model": "models/npc/neutral_drain_creature/neutral_drain_creature_large.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "rat_king_rat",
+  "name": "Rat King Rat",
+  "codename": "ratking_minion",
+  "model": "models/heroes_wip/ratking/ratking_minion.vmdl",
+  "npc": true
+ }
+]

@@ -42,6 +42,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         let world_overlay_tex = p.world_overlay_img_idx.and_then(|i| image_tex_map.get(&i).copied());
         let emissive_overlay_tex = p.emissive_overlay_img_idx.and_then(|i| image_tex_map.get(&i).copied());
         let is_flat_stub = p.img_idx.is_none_or(|i| stub_imgs.contains(&i));
+        let (morph_tex, morph_slots, morph_width, morph_rows) = unsafe { upload_morphs(gl, &p.face_morph) };
         if let Ok((vao, vbo, ebo)) = unsafe { upload_primitive(gl, &p.vertices, &p.indices) } {
             primitives.push(GpuPrimitive {
                 vao,
@@ -76,6 +77,10 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 face_role: p.face_role,
                 default_hidden: p.default_hidden,
                 npr,
+                morph_tex,
+                morph_slots,
+                morph_width,
+                morph_rows,
             });
         }
     }
@@ -85,6 +90,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         textures,
         nodes: cpu.nodes,
         ik_limbs: ik::find_limbs(&cpu.node_by_name),
+        face_key_names: cpu.face_key_names,
         node_by_name: cpu.node_by_name,
         topo_order: cpu.topo_order,
         skins: cpu.skins,
@@ -106,6 +112,53 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         skybox_tex,
         map_fog: cpu.map_fog,
     })
+}
+
+/// Upload a primitive's ARKit morph deltas as an RGBA32F texture: slot k,
+/// vertex v at (v % width, k * rows + v / width). Returns (texture, slot key
+/// indices, width, rows); no texture when the primitive has no morphs.
+pub(super) unsafe fn upload_morphs(
+    gl: &glow::Context,
+    morph: &[(u16, Vec<[f32; 3]>)],
+) -> (Option<glow::NativeTexture>, Vec<u16>, i32, i32) {
+    let Some(first) = morph.first() else {
+        return (None, Vec::new(), 0, 0);
+    };
+    let nv = first.1.len().max(1);
+    let width = nv.min(4096);
+    let rows = nv.div_ceil(width);
+    let mut data = vec![0.0_f32; width * rows * morph.len() * 4];
+    for (k, (_, deltas)) in morph.iter().enumerate() {
+        for (v, d) in deltas.iter().enumerate() {
+            let o = ((k * rows + v / width) * width + v % width) * 4;
+            data[o..o + 3].copy_from_slice(d);
+        }
+    }
+    let Ok(tex) = gl.create_texture() else {
+        return (None, Vec::new(), 0, 0);
+    };
+    gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+    gl.tex_image_2d(
+        glow::TEXTURE_2D,
+        0,
+        glow::RGBA32F as i32,
+        width as i32,
+        (rows * morph.len()) as i32,
+        0,
+        glow::RGBA,
+        glow::FLOAT,
+        Some(std::slice::from_raw_parts(data.as_ptr() as *const u8, data.len() * 4)),
+    );
+    for (p, v) in [
+        (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+        (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+        (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+        (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+    ] {
+        gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+    }
+    gl.bind_texture(glow::TEXTURE_2D, None);
+    (Some(tex), morph.iter().map(|(k, _)| *k).collect(), width as i32, rows as i32)
 }
 
 pub(super) unsafe fn upload_primitive(

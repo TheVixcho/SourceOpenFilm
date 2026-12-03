@@ -189,24 +189,24 @@ pub(super) fn draw_facial_subtab(
                 .color(theme::ACCENT_GREEN()),
         );
     }
-    ui.label(
-        egui::RichText::new(i18n.t("an_face_pins_hint"))
-            .small()
-            .color(theme::TEXT_MUTED()),
-    );
 
-    // 1-click Natural Facial Expression Presets + Intensity Control
+    // 1-click Natural Facial Expression Presets + Intensity Control (collapsed by
+    // default so the simple "pick a face part" grid is what first-time users see).
     ui.add_space(4.0);
-    theme::card_frame().show(ui, |ui| {
+    egui::CollapsingHeader::new(
+        egui::RichText::new(i18n.t("an_facial_presets"))
+            .strong()
+            .color(theme::ACCENT_BLUE()),
+    )
+    .id_salt("an_presets_header")
+    .default_open(false)
+    .show(ui, |ui| {
         ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(i18n.t("an_facial_presets")).color(theme::ACCENT_BLUE()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(
-                    egui::Slider::new(&mut st.face_preset_intensity, 0.25..=1.50)
-                        .custom_formatter(|v, _| format!("{}%", (v * 100.0).round() as i32))
-                        .prefix(format!("{} ", i18n.t("an_preset_intensity"))),
-                );
-            });
+            ui.label(egui::RichText::new(i18n.t("an_preset_intensity")).small());
+            ui.add(
+                egui::Slider::new(&mut st.face_preset_intensity, 0.25..=1.50)
+                    .custom_formatter(|v, _| format!("{}%", (v * 100.0).round() as i32)),
+            );
         });
         ui.horizontal_wrapped(|ui| {
             for (id, key) in [
@@ -232,151 +232,186 @@ pub(super) fn draw_facial_subtab(
                     .small()
                     .color(theme::TEXT_MUTED()),
             );
-            for (id, lbl) in [
-                ("vis_a", "Ah"),
-                ("vis_e", "Ee"),
-                ("vis_o", "Oh"),
-                ("vis_m", "Mm"),
-            ] {
+            for (id, lbl) in [("vis_a", "Ah"), ("vis_e", "Ee"), ("vis_o", "Oh"), ("vis_m", "Mm")] {
                 if ui.button(lbl).clicked() {
                     st.apply_facial_preset(id, bones, bone_basis);
                 }
             }
         });
+        ui.add_space(4.0);
+        // ARKit face rig: deadlockrigs expression / viseme presets + 52 channels.
+        if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut st.face_rig, i18n) {
+            st.push_undo();
+            let f = st.current_frame.round() as i32;
+            st.facial_keyframes.insert(f, p);
+        }
     });
 
-    ui.add_space(4.0);
-    // ARKit face rig: deadlockrigs expression / viseme presets + 52 channels.
-    if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut st.face_rig, i18n) {
-        st.push_undo();
-        let f = st.current_frame.round() as i32;
-        st.facial_keyframes.insert(f, p);
-    }
-    ui.add_space(4.0);
+    // ── "Pick a face part" grid ──────────────────────────────────────────────
+    // Each card is one face feature, colored like its 3D pin dots. Clicking a
+    // card (or a 3D point on the face) reveals only that part's controls below.
+    ui.add_space(6.0);
+    ui.label(
+        egui::RichText::new(i18n.t("an_pick_part_hint"))
+            .small()
+            .color(theme::TEXT_MUTED()),
+    );
+    ui.add_space(3.0);
+    draw_face_part_grid(ui, st, i18n);
 
-    // Fine Facial Muscle Sliders (auto-adapts cleanly to Mirror L/R vs Asymmetric mode!)
+    // ── Selected face part controls ──────────────────────────────────────────
     let mut fp = st.eval_facial();
     let mut fp_changed = false;
     let mut fp_drag_started = false;
     let cur_f = st.current_frame.round() as i32;
 
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(egui::RichText::new(i18n.t("an_facial_controls")).color(theme::ACCENT_AMBER()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(i18n.t("ed_btn_del_key")).clicked() {
-                    st.push_undo();
-                    st.facial_keyframes.remove(&cur_f);
+    if let Some(cat) = st.active_face_category {
+        theme::card_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(egui::RichText::new(i18n.t(cat.title_key())).color(cat.color()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(i18n.t("ed_btn_del_key")).clicked() {
+                        st.push_undo();
+                        st.facial_keyframes.remove(&cur_f);
+                    }
+                    if ui.button(i18n.t("ed_btn_add_key")).clicked() {
+                        st.push_undo();
+                        st.facial_keyframes.insert(cur_f, fp);
+                    }
+                });
+            });
+            ui.label(
+                egui::RichText::new(i18n.t(face_category_hint_key(cat)))
+                    .small()
+                    .color(theme::TEXT_MUTED()),
+            );
+            ui.add_space(2.0);
+
+            let slider_row = |ui: &mut egui::Ui, label_key: &str, val: &mut f32, range: std::ops::RangeInclusive<f32>| -> (bool, bool) {
+                let mut ds = false;
+                let mut ch = false;
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(i18n.t(label_key)).small());
+                    let r = ui.add(egui::Slider::new(val, range).max_decimals(2));
+                    ds = r.drag_started();
+                    ch = r.changed();
+                });
+                (ds, ch)
+            };
+
+            match cat {
+                FaceCategory::Mouth => {
+                    {
+                        let (ds, ch) = slider_row(ui, "an_sl_smile", &mut fp.smile, -1.0..=1.0);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                    if !st.face_mirror || fp.smile_l.abs() > 0.001 || fp.smile_r.abs() > 0.001 {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(i18n.t("an_sl_smile_lr")).small().color(theme::TEXT_MUTED()));
+                            let rl = ui.add(egui::DragValue::new(&mut fp.smile_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
+                            let rr = ui.add(egui::DragValue::new(&mut fp.smile_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
+                            fp_drag_started |= rl.drag_started() || rr.drag_started();
+                            fp_changed |= rl.changed() || rr.changed();
+                        });
+                    }
+                    for (k, v, r) in [
+                        ("an_sl_pucker", &mut fp.mouth_pucker, -1.0..=1.0),
+                        ("an_sl_upper_lip", &mut fp.upper_lip_up, -1.0..=1.0),
+                        ("an_sl_lower_lip", &mut fp.lower_lip_dn, -1.0..=1.0),
+                        ("an_sl_mouth_shift", &mut fp.mouth_shift, -1.0..=1.0),
+                        ("an_sl_sneer", &mut fp.sneer, 0.0..=1.0),
+                    ] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
                 }
-                if ui.button(i18n.t("ed_btn_add_key")).clicked() {
-                    st.push_undo();
-                    st.facial_keyframes.insert(cur_f, fp);
+                FaceCategory::Jaw => {
+                    for (k, v, r) in [
+                        ("an_sl_mouth_open", &mut fp.mouth_open, 0.0..=1.0),
+                        ("an_sl_jaw_shift", &mut fp.jaw_shift, -1.0..=1.0),
+                    ] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
                 }
-            });
-        });
-
-        let slider_row = |ui: &mut egui::Ui, label_key: &str, val: &mut f32, range: std::ops::RangeInclusive<f32>| -> (bool, bool) {
-            let mut ds = false;
-            let mut ch = false;
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t(label_key)).small());
-                let r = ui.add(egui::Slider::new(val, range).max_decimals(2));
-                ds = r.drag_started();
-                ch = r.changed();
-            });
-            (ds, ch)
-        };
-
-        // Mouth & Jaw
-        ui.label(egui::RichText::new(i18n.t("an_sec_mouth")).small().strong().color(theme::ACCENT_BLUE()));
-        {
-            let (ds, ch) = slider_row(ui, "an_sl_smile", &mut fp.smile, -1.0..=1.0);
-            fp_drag_started |= ds;
-            fp_changed |= ch;
-        }
-        if !st.face_mirror || fp.smile_l.abs() > 0.001 || fp.smile_r.abs() > 0.001 {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t("an_sl_smile_lr")).small().color(theme::TEXT_MUTED()));
-                let rl = ui.add(egui::DragValue::new(&mut fp.smile_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
-                let rr = ui.add(egui::DragValue::new(&mut fp.smile_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
-                fp_drag_started |= rl.drag_started() || rr.drag_started();
-                fp_changed |= rl.changed() || rr.changed();
-            });
-        }
-        for (k, v, r) in [
-            ("an_sl_mouth_open", &mut fp.mouth_open, 0.0..=1.0),
-            ("an_sl_pucker", &mut fp.mouth_pucker, -1.0..=1.0),
-            ("an_sl_upper_lip", &mut fp.upper_lip_up, -1.0..=1.0),
-            ("an_sl_lower_lip", &mut fp.lower_lip_dn, -1.0..=1.0),
-            ("an_sl_mouth_shift", &mut fp.mouth_shift, -1.0..=1.0),
-            ("an_sl_jaw_shift", &mut fp.jaw_shift, -1.0..=1.0),
-            ("an_sl_sneer", &mut fp.sneer, 0.0..=1.0),
-            ("an_sl_cheek", &mut fp.cheek_puff, -1.0..=1.0),
-        ] {
-            let (ds, ch) = slider_row(ui, k, v, r);
-            fp_drag_started |= ds;
-            fp_changed |= ch;
-        }
-
-        ui.separator();
-        // Eyes & Eyebrows
-        ui.label(egui::RichText::new(i18n.t("an_sec_eyes_brows")).small().strong().color(theme::ACCENT_BLUE()));
-        {
-            let (ds, ch) = slider_row(ui, "an_sl_brow_raise", &mut fp.brow_raise, -1.0..=1.0);
-            fp_drag_started |= ds;
-            fp_changed |= ch;
-        }
-        if !st.face_mirror || fp.brow_l.abs() > 0.001 || fp.brow_r.abs() > 0.001 {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(i18n.t("an_sl_brow_lr")).small().color(theme::TEXT_MUTED()));
-                let rl = ui.add(egui::DragValue::new(&mut fp.brow_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
-                let rr = ui.add(egui::DragValue::new(&mut fp.brow_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
-                fp_drag_started |= rl.drag_started() || rr.drag_started();
-                fp_changed |= rl.changed() || rr.changed();
-            });
-        }
-        for (k, v, r) in [
-            ("an_sl_brow_angry", &mut fp.brow_angry, 0.0..=1.0),
-            ("an_sl_brow_sad", &mut fp.brow_sad, 0.0..=1.0),
-        ] {
-            let (ds, ch) = slider_row(ui, k, v, r);
-            fp_drag_started |= ds;
-            fp_changed |= ch;
-        }
-
-        // Linked Blink slider + independent L/R drag values
-        let mut blink_both = (fp.blink_l + fp.blink_r) * 0.5;
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(i18n.t("an_sl_blink")).small());
-            let r = ui.add(egui::Slider::new(&mut blink_both, 0.0..=1.0).max_decimals(2));
-            if r.drag_started() {
-                fp_drag_started = true;
-            }
-            if r.changed() {
-                fp.blink_l = blink_both;
-                fp.blink_r = blink_both;
-                fp_changed = true;
+                FaceCategory::Brows => {
+                    {
+                        let (ds, ch) = slider_row(ui, "an_sl_brow_raise", &mut fp.brow_raise, -1.0..=1.0);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                    if !st.face_mirror || fp.brow_l.abs() > 0.001 || fp.brow_r.abs() > 0.001 {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(i18n.t("an_sl_brow_lr")).small().color(theme::TEXT_MUTED()));
+                            let rl = ui.add(egui::DragValue::new(&mut fp.brow_l).prefix("L ").range(-1.0..=1.0).speed(0.02));
+                            let rr = ui.add(egui::DragValue::new(&mut fp.brow_r).prefix("R ").range(-1.0..=1.0).speed(0.02));
+                            fp_drag_started |= rl.drag_started() || rr.drag_started();
+                            fp_changed |= rl.changed() || rr.changed();
+                        });
+                    }
+                    for (k, v, r) in [
+                        ("an_sl_brow_angry", &mut fp.brow_angry, 0.0..=1.0),
+                        ("an_sl_brow_sad", &mut fp.brow_sad, 0.0..=1.0),
+                    ] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                }
+                FaceCategory::Eyes => {
+                    // Linked Blink slider + independent L/R drag values
+                    let mut blink_both = (fp.blink_l + fp.blink_r) * 0.5;
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(i18n.t("an_sl_blink")).small());
+                        let r = ui.add(egui::Slider::new(&mut blink_both, 0.0..=1.0).max_decimals(2));
+                        if r.drag_started() {
+                            fp_drag_started = true;
+                        }
+                        if r.changed() {
+                            fp.blink_l = blink_both;
+                            fp.blink_r = blink_both;
+                            fp_changed = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("L / R:").small().color(theme::TEXT_MUTED()));
+                        let rl = ui.add(egui::DragValue::new(&mut fp.blink_l).prefix("L ").range(0.0..=1.0).speed(0.02));
+                        let rr = ui.add(egui::DragValue::new(&mut fp.blink_r).prefix("R ").range(0.0..=1.0).speed(0.02));
+                        fp_drag_started |= rl.drag_started() || rr.drag_started();
+                        fp_changed |= rl.changed() || rr.changed();
+                    });
+                    for (k, v, r) in [
+                        ("an_sl_eye_wide", &mut fp.eye_wide, 0.0..=1.0),
+                        ("an_sl_squint", &mut fp.squint, 0.0..=1.0),
+                    ] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                }
+                FaceCategory::Gaze => {
+                    for (k, v, r) in [
+                        ("an_eye_gaze_x", &mut fp.eye_gaze_x, -1.0..=1.0),
+                        ("an_eye_gaze_y", &mut fp.eye_gaze_y, -1.0..=1.0),
+                    ] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                }
+                FaceCategory::Cheeks => {
+                    for (k, v, r) in [("an_sl_cheek", &mut fp.cheek_puff, -1.0..=1.0)] {
+                        let (ds, ch) = slider_row(ui, k, v, r);
+                        fp_drag_started |= ds;
+                        fp_changed |= ch;
+                    }
+                }
             }
         });
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("L / R:").small().color(theme::TEXT_MUTED()));
-            let rl = ui.add(egui::DragValue::new(&mut fp.blink_l).prefix("L ").range(0.0..=1.0).speed(0.02));
-            let rr = ui.add(egui::DragValue::new(&mut fp.blink_r).prefix("R ").range(0.0..=1.0).speed(0.02));
-            fp_drag_started |= rl.drag_started() || rr.drag_started();
-            fp_changed |= rl.changed() || rr.changed();
-        });
-
-        for (k, v, r) in [
-            ("an_sl_eye_wide", &mut fp.eye_wide, 0.0..=1.0),
-            ("an_sl_squint", &mut fp.squint, 0.0..=1.0),
-            ("an_eye_gaze_x", &mut fp.eye_gaze_x, -1.0..=1.0),
-            ("an_eye_gaze_y", &mut fp.eye_gaze_y, -1.0..=1.0),
-        ] {
-            let (ds, ch) = slider_row(ui, k, v, r);
-            fp_drag_started |= ds;
-            fp_changed |= ch;
-        }
-    });
+    }
 
     if fp_drag_started {
         st.push_undo();
@@ -522,6 +557,69 @@ pub(super) fn draw_facial_subtab(
     action
 }
 
+/// i18n key of the one-line "what this part does" hint shown above its sliders.
+fn face_category_hint_key(cat: FaceCategory) -> &'static str {
+    match cat {
+        FaceCategory::Brows => "an_cat_hint_brows",
+        FaceCategory::Eyes => "an_cat_hint_eyes",
+        FaceCategory::Gaze => "an_cat_hint_gaze",
+        FaceCategory::Cheeks => "an_cat_hint_cheeks",
+        FaceCategory::Mouth => "an_cat_hint_mouth",
+        FaceCategory::Jaw => "an_cat_hint_jaw",
+    }
+}
+
+/// A clickable grid of face-part cards (3 per row). Selecting a card sets the
+/// active face part; clicking the active card again closes it back to the grid.
+/// Each card carries its part's accent color so it reads like the 3D face pins.
+pub(super) fn draw_face_part_grid(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) {
+    const PER_ROW: usize = 3;
+    let gap = ui.spacing().item_spacing.x;
+    let card_w = ((ui.available_width() - gap * (PER_ROW as f32 - 1.0)) / PER_ROW as f32).max(60.0);
+    let card_h = 42.0_f32;
+
+    let cats = FaceCategory::ALL;
+    for row in cats.chunks(PER_ROW) {
+        ui.horizontal(|ui| {
+            for &cat in row {
+                let selected = st.active_face_category == Some(cat);
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(card_w, card_h), egui::Sense::click());
+                if ui.is_rect_visible(rect) {
+                    let col = cat.color();
+                    let p = ui.painter();
+                    let fill = if selected {
+                        col.gamma_multiply(0.30)
+                    } else if resp.hovered() {
+                        theme::BG_WIDGET_HOVER()
+                    } else {
+                        theme::BG_PANEL()
+                    };
+                    p.rect(
+                        rect,
+                        egui::Rounding::same(8.0),
+                        fill,
+                        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, col),
+                    );
+                    // Color dot (mirrors the 3D pin) + part name.
+                    let dot_c = egui::pos2(rect.left() + 12.0, rect.center().y);
+                    p.circle_filled(dot_c, 4.5, col);
+                    p.text(
+                        egui::pos2(dot_c.x + 10.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        i18n.t(cat.title_key()),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        if selected { egui::Color32::WHITE } else { theme::TEXT_PRIMARY() },
+                    );
+                }
+                if resp.clicked() {
+                    st.active_face_category = if selected { None } else { Some(cat) };
+                }
+            }
+        });
+    }
+}
+
 pub(super) fn draw_pose_subtab(
     ui: &mut egui::Ui,
     st: &mut AnimatorState,
@@ -627,48 +725,121 @@ pub(super) fn draw_pose_subtab(
 
     ui.separator();
 
+    // ── "Pick a body part" grid (same idea as the Face Editor) ───────────────
+    // Each card is one body region, colored to tell parts apart. Selecting a
+    // card (or clicking a 3D joint) reveals only that part's joints below.
+    ui.label(
+        egui::RichText::new(i18n.t("an_pick_body_hint"))
+            .small()
+            .color(theme::TEXT_MUTED()),
+    );
+    ui.add_space(3.0);
+    draw_body_part_grid(ui, st, i18n);
+
     // Selected bone inspector (Character-Space calibrated!)
+    ui.add_space(4.0);
     draw_selected_bone_inspector(ui, st, i18n, bones, bone_basis);
 
-    ui.separator();
+    // ── Joints of the selected body part ─────────────────────────────────────
+    if let Some(part) = st.active_body_part {
+        ui.add_space(4.0);
+        theme::card_frame().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong(egui::RichText::new(i18n.t(part.title_key())).color(part.color()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(
+                        egui::RichText::new(i18n.t("ed_bone_search"))
+                            .small()
+                            .color(theme::TEXT_MUTED()),
+                    );
+                    ui.add(egui::TextEdit::singleline(&mut st.bone_search).desired_width(120.0));
+                });
+            });
+            ui.label(
+                egui::RichText::new(i18n.t(part.hint_key()))
+                    .small()
+                    .color(theme::TEXT_MUTED()),
+            );
+            ui.add_space(2.0);
 
-    // Bone group chips + filter search
-    ui.horizontal_wrapped(|ui| {
-        for (grp, key) in [
-            (AnimatorBoneGroup::All, "ed_bone_group_all"),
-            (AnimatorBoneGroup::Face, "an_grp_face"),
-            (AnimatorBoneGroup::Torso, "ed_bone_group_torso"),
-            (AnimatorBoneGroup::ArmL, "ed_bone_group_arm_l"),
-            (AnimatorBoneGroup::ArmR, "ed_bone_group_arm_r"),
-            (AnimatorBoneGroup::Hands, "an_grp_hands"),
-            (AnimatorBoneGroup::Legs, "ed_bone_group_legs"),
-            (AnimatorBoneGroup::Props, "an_grp_props"),
-        ] {
-            ui.selectable_value(&mut st.bone_group, grp, i18n.t(key));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label(i18n.t("ed_bone_search"));
-        ui.text_edit_singleline(&mut st.bone_search);
-    });
-
-    let q = st.bone_search.trim().to_lowercase();
-    for bone in bones {
-        if !matches_animator_bone_group(bone, st.bone_group) {
-            continue;
-        }
-        if !q.is_empty() && !bone.to_lowercase().contains(&q) {
-            continue;
-        }
-        let has_kfs = st.bone_keyframes.get(bone).map(|m| !m.is_empty()).unwrap_or(false);
-        let lbl = if has_kfs { format!("* {bone}") } else { bone.clone() };
-        let is_sel = st.selected_bone.as_deref() == Some(bone.as_str());
-        if ui.selectable_label(is_sel, lbl).clicked() {
-            st.selected_bone = Some(bone.clone());
-        }
+            let q = st.bone_search.trim().to_lowercase();
+            let mut any = false;
+            for bone in bones {
+                if !matches_animator_bone_group(bone, part) {
+                    continue;
+                }
+                if !q.is_empty() && !bone.to_lowercase().contains(&q) {
+                    continue;
+                }
+                any = true;
+                let has_kfs = st.bone_keyframes.get(bone).map(|m| !m.is_empty()).unwrap_or(false);
+                let lbl = if has_kfs { format!("★ {bone}") } else { bone.clone() };
+                let is_sel = st.selected_bone.as_deref() == Some(bone.as_str());
+                if ui.selectable_label(is_sel, lbl).clicked() {
+                    st.selected_bone = Some(bone.clone());
+                }
+            }
+            if !any {
+                ui.label(
+                    egui::RichText::new(i18n.t("an_grp_no_bones"))
+                        .small()
+                        .color(theme::TEXT_MUTED()),
+                );
+            }
+        });
     }
 
     AnimatorAction::None
+}
+
+/// A clickable grid of body-part cards (2 per row). Selecting a card sets the
+/// active body part (and the viewport joint filter); clicking it again returns
+/// to the grid. Mirrors `draw_face_part_grid` so both editors feel the same.
+pub(super) fn draw_body_part_grid(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) {
+    const PER_ROW: usize = 2;
+    let gap = ui.spacing().item_spacing.x;
+    let card_w = ((ui.available_width() - gap * (PER_ROW as f32 - 1.0)) / PER_ROW as f32).max(80.0);
+    let card_h = 40.0_f32;
+
+    let parts = AnimatorBoneGroup::PARTS;
+    for row in parts.chunks(PER_ROW) {
+        ui.horizontal(|ui| {
+            for &part in row {
+                let selected = st.active_body_part == Some(part);
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(card_w, card_h), egui::Sense::click());
+                if ui.is_rect_visible(rect) {
+                    let col = part.color();
+                    let p = ui.painter();
+                    let fill = if selected {
+                        col.gamma_multiply(0.30)
+                    } else if resp.hovered() {
+                        theme::BG_WIDGET_HOVER()
+                    } else {
+                        theme::BG_PANEL()
+                    };
+                    p.rect(
+                        rect,
+                        egui::Rounding::same(8.0),
+                        fill,
+                        egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, col),
+                    );
+                    let dot_c = egui::pos2(rect.left() + 12.0, rect.center().y);
+                    p.circle_filled(dot_c, 4.5, col);
+                    p.text(
+                        egui::pos2(dot_c.x + 10.0, rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        i18n.t(part.title_key()),
+                        egui::TextStyle::Button.resolve(ui.style()),
+                        if selected { egui::Color32::WHITE } else { theme::TEXT_PRIMARY() },
+                    );
+                }
+                if resp.clicked() {
+                    st.active_body_part = if selected { None } else { Some(part) };
+                }
+            }
+        });
+    }
 }
 
 pub(super) fn draw_selected_bone_inspector(

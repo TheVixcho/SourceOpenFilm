@@ -796,6 +796,7 @@ impl ViewportRenderer {
                         None
                     };
                     let ch_facial = combine_facial_poses(ch_clip_facial, ch_ov_facial);
+                    let ch_key_w = Self::face_key_weights(&sc.face_key_names, ch_facial);
                     let ch_overrides = if !ch.bone_keyframes.is_empty() {
                         Some((&ch.bone_keyframes, editor_frame, AnimEasing::Linear))
                     } else {
@@ -890,6 +891,7 @@ impl ViewportRenderer {
                             if let Some(loc) = gl.get_uniform_location(self.program, "u_face_role") {
                                 gl.uniform_1_i32(Some(&loc), prim.face_role as i32);
                             }
+                            Self::upload_morph_uniforms(gl, self.program, prim, &ch_key_w);
                             if let Some(loc) = gl.get_uniform_location(self.program, "u_is_skinned") {
                                 gl.uniform_1_i32(Some(&loc), if is_skinned { 1 } else { 0 });
                             }
@@ -1179,6 +1181,7 @@ impl ViewportRenderer {
                     None
                 };
                 let active_facial = combine_facial_poses(clip_facial, override_facial);
+                let key_w = Self::face_key_weights(&scene.face_key_names, active_facial);
 
                 let overrides_ref = if use_overrides && !bone_kfs.is_empty() {
                     Some((&bone_kfs, editor_frame, bone_easing))
@@ -1552,6 +1555,7 @@ impl ViewportRenderer {
                         if let Some(loc) = gl.get_uniform_location(self.program, "u_face_role") {
                             gl.uniform_1_i32(Some(&loc), prim.face_role as i32);
                         }
+                        Self::upload_morph_uniforms(gl, self.program, prim, &key_w);
                         if let Some(loc) = gl.get_uniform_location(self.program, "u_is_skinned") {
                             gl.uniform_1_i32(Some(&loc), if is_skinned { 1 } else { 0 });
                         }

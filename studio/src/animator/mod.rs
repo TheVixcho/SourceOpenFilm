@@ -42,7 +42,70 @@ pub enum AnimatorSubTab {
     Library,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// A simplified facial feature group, matching the 3D face pins' `FacePinGroup`,
+/// used to drive the Face Editor's "pick a face part" grid: selecting a part (in
+/// the grid or by clicking its 3D point on the face) reveals only that part's
+/// sliders, so first-time users never face every slider at once.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FaceCategory {
+    Brows,
+    Eyes,
+    Gaze,
+    Cheeks,
+    Mouth,
+    Jaw,
+}
+
+impl FaceCategory {
+    pub const ALL: [FaceCategory; 6] = [
+        FaceCategory::Brows,
+        FaceCategory::Eyes,
+        FaceCategory::Gaze,
+        FaceCategory::Cheeks,
+        FaceCategory::Mouth,
+        FaceCategory::Jaw,
+    ];
+
+    /// i18n key of the short card title for this face part.
+    pub fn title_key(self) -> &'static str {
+        match self {
+            FaceCategory::Brows => "an_cat_brows",
+            FaceCategory::Eyes => "an_cat_eyes",
+            FaceCategory::Gaze => "an_cat_gaze",
+            FaceCategory::Cheeks => "an_cat_cheeks",
+            FaceCategory::Mouth => "an_cat_mouth",
+            FaceCategory::Jaw => "an_cat_jaw",
+        }
+    }
+
+    /// Accent color of this face part, matching its 3D pin dots on the viewport.
+    pub fn color(self) -> Color32 {
+        match self {
+            FaceCategory::Brows => Color32::from_rgb(78, 196, 255),
+            FaceCategory::Eyes => Color32::from_rgb(255, 200, 72),
+            FaceCategory::Gaze => Color32::from_rgb(82, 232, 152),
+            FaceCategory::Cheeks => Color32::from_rgb(245, 138, 148),
+            FaceCategory::Mouth => Color32::from_rgb(255, 148, 72),
+            FaceCategory::Jaw => Color32::from_rgb(255, 112, 102),
+        }
+    }
+
+    /// Which face part a 3D face pin belongs to (keeps the grid and the 3D pins
+    /// in sync: clicking a pin opens its part, selecting a part highlights its pins).
+    pub fn from_pin_id(pin_id: &str) -> Option<FaceCategory> {
+        Some(match pin_id {
+            "brow_in_l" | "brow_in_r" | "brow_out_l" | "brow_out_r" => FaceCategory::Brows,
+            "lid_l" | "lid_r" => FaceCategory::Eyes,
+            "gaze" => FaceCategory::Gaze,
+            "cheek_l" | "cheek_r" => FaceCategory::Cheeks,
+            "mouth_l" | "mouth_r" | "upper_lip" => FaceCategory::Mouth,
+            "jaw" => FaceCategory::Jaw,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AnimatorBoneGroup {
     All,
     Face,
@@ -52,6 +115,62 @@ pub enum AnimatorBoneGroup {
     Hands,
     Legs,
     Props,
+}
+
+impl AnimatorBoneGroup {
+    /// Body-part groups shown as cards in the Pose grid (excludes `All`, which is
+    /// the "show everything" fallback behind the grid).
+    pub const PARTS: [AnimatorBoneGroup; 7] = [
+        AnimatorBoneGroup::Torso,
+        AnimatorBoneGroup::ArmL,
+        AnimatorBoneGroup::ArmR,
+        AnimatorBoneGroup::Hands,
+        AnimatorBoneGroup::Legs,
+        AnimatorBoneGroup::Face,
+        AnimatorBoneGroup::Props,
+    ];
+
+    /// i18n key of the short card title for this body part.
+    pub fn title_key(self) -> &'static str {
+        match self {
+            AnimatorBoneGroup::All => "ed_bone_group_all",
+            AnimatorBoneGroup::Face => "an_grp_face",
+            AnimatorBoneGroup::Torso => "ed_bone_group_torso",
+            AnimatorBoneGroup::ArmL => "ed_bone_group_arm_l",
+            AnimatorBoneGroup::ArmR => "ed_bone_group_arm_r",
+            AnimatorBoneGroup::Hands => "an_grp_hands",
+            AnimatorBoneGroup::Legs => "ed_bone_group_legs",
+            AnimatorBoneGroup::Props => "an_grp_props",
+        }
+    }
+
+    /// i18n key of the one-line "what this part is" hint shown above its bones.
+    pub fn hint_key(self) -> &'static str {
+        match self {
+            AnimatorBoneGroup::All => "an_grp_hint_all",
+            AnimatorBoneGroup::Face => "an_grp_hint_face",
+            AnimatorBoneGroup::Torso => "an_grp_hint_torso",
+            AnimatorBoneGroup::ArmL => "an_grp_hint_arm_l",
+            AnimatorBoneGroup::ArmR => "an_grp_hint_arm_r",
+            AnimatorBoneGroup::Hands => "an_grp_hint_hands",
+            AnimatorBoneGroup::Legs => "an_grp_hint_legs",
+            AnimatorBoneGroup::Props => "an_grp_hint_props",
+        }
+    }
+
+    /// Accent color for the card (left/right arms kept visually distinct).
+    pub fn color(self) -> Color32 {
+        match self {
+            AnimatorBoneGroup::All => Color32::from_rgb(150, 160, 175),
+            AnimatorBoneGroup::Face => Color32::from_rgb(255, 148, 72),
+            AnimatorBoneGroup::Torso => Color32::from_rgb(120, 200, 255),
+            AnimatorBoneGroup::ArmL => Color32::from_rgb(130, 220, 160),
+            AnimatorBoneGroup::ArmR => Color32::from_rgb(90, 190, 230),
+            AnimatorBoneGroup::Hands => Color32::from_rgb(235, 200, 110),
+            AnimatorBoneGroup::Legs => Color32::from_rgb(210, 140, 235),
+            AnimatorBoneGroup::Props => Color32::from_rgb(200, 120, 120),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,7 +222,6 @@ pub enum AnimatorAction {
 
 pub struct AnimatorState {
     pub sub_tab: AnimatorSubTab,
-    pub bone_group: AnimatorBoneGroup,
     pub model_glb: Option<PathBuf>,
     pub anim_name: String,
     pub author: String,
@@ -127,10 +245,19 @@ pub struct AnimatorState {
     pub face_rig: crate::face_presets_ui::FaceRigUi,
     pub face_mirror: bool,
     pub active_face_pin: Option<&'static str>,
+    /// Face part whose sliders are shown in the Face Editor grid. `None` shows
+    /// the "pick a face part" grid itself. Set by clicking a grid card or a 3D pin.
+    pub active_face_category: Option<FaceCategory>,
     pub face_preset_intensity: f32,
     pub face_cal_offset: FaceCalOffset,
     pub show_alt_bodygroups: bool,
     pub selected_bone: Option<String>,
+    /// Body part whose bones are shown in the Pose grid. `None` shows the
+    /// "pick a body part" grid. Set by clicking a grid card or a 3D joint.
+    pub active_body_part: Option<AnimatorBoneGroup>,
+    /// Joint latched for Shift + drag posing in the viewport (like the Editor).
+    /// Kept while the primary button is held so the drag continues off the dot.
+    pub drag_bone: Option<String>,
     pub bone_search: String,
     pub library_search: String,
     pub pose_clipboard: HashMap<String, BonePoseDelta>,
@@ -147,7 +274,6 @@ impl Default for AnimatorState {
     fn default() -> Self {
         Self {
             sub_tab: AnimatorSubTab::Facial,
-            bone_group: AnimatorBoneGroup::All,
             model_glb: None,
             anim_name: "my_custom_anim".to_string(),
             author: String::new(),
@@ -170,10 +296,13 @@ impl Default for AnimatorState {
             face_rig: Default::default(),
             face_mirror: true,
             active_face_pin: None,
+            active_face_category: None,
             face_preset_intensity: 1.0,
             face_cal_offset: FaceCalOffset::default(),
             show_alt_bodygroups: false,
             selected_bone: None,
+            active_body_part: None,
+            drag_bone: None,
             bone_search: String::new(),
             library_search: String::new(),
             pose_clipboard: HashMap::new(),
@@ -415,6 +544,40 @@ impl AnimatorState {
         let (qw, qp) = basis_for(basis, bone);
         let local = char_delta_to_bone_local(qw, qp, char_rot_deg, char_pos);
         self.set_bone_delta(bone, local);
+    }
+
+    /// Pose a bone by dragging it on screen, trackball style, exactly like the
+    /// Editor's Shift + drag: a screen drag rotates the bone around the camera's
+    /// up / right axes in world space, then the rotation is conjugated into the
+    /// bone's local frame so it reads naturally at any camera angle.
+    pub fn pose_bone_from_drag(
+        &mut self,
+        bone: &str,
+        world_rot: Quat,
+        cam_right: glam::Vec3,
+        cam_up: glam::Vec3,
+        dx: f32,
+        dy: f32,
+    ) {
+        let old = self.eval_bone(bone);
+        let sens = 0.009;
+        let q_world = Quat::from_axis_angle(cam_up.normalize_or_zero(), dx * sens)
+            * Quat::from_axis_angle(cam_right.normalize_or_zero(), dy * sens);
+        let rw = world_rot.normalize();
+        let dq = rw.inverse() * q_world * rw;
+        let q_old = Quat::from_euler(
+            glam::EulerRot::XYZ,
+            old.rot_deg[0].to_radians(),
+            old.rot_deg[1].to_radians(),
+            old.rot_deg[2].to_radians(),
+        );
+        let q_new = (q_old * dq).normalize();
+        let (ex, ey, ez) = q_new.to_euler(glam::EulerRot::XYZ);
+        let new = BonePoseDelta {
+            rot_deg: [ex.to_degrees(), ey.to_degrees(), ez.to_degrees()],
+            pos_offset: old.pos_offset,
+        };
+        self.set_bone_delta(bone, new);
     }
 
     pub fn key_all_modified_bones(&mut self) {
@@ -1044,10 +1207,39 @@ pub fn is_facial_bone(name: &str) -> bool {
         || b.contains("frown")
 }
 
+/// Which Pose grid body part a bone belongs to (first matching specific part;
+/// used to keep the side-panel grid in sync with a joint clicked in 3D).
+pub fn body_part_of_bone(bone: &str) -> Option<AnimatorBoneGroup> {
+    AnimatorBoneGroup::PARTS
+        .iter()
+        .copied()
+        .find(|&g| matches_animator_bone_group(bone, g))
+}
+
+/// True if `b` (lowercase) contains `_<side>` used as a left/right marker, i.e.
+/// `_l` or `_r` followed by the end of the name or a non-letter (so `arm_lower_R`
+/// is right-only: the `_l` inside "lower" is not a side token, the trailing `_r` is).
+fn has_side_token(b: &str, side: char) -> bool {
+    let bytes = b.as_bytes();
+    let pat = [b'_', side as u8];
+    let mut i = 0;
+    while i + 2 <= bytes.len() {
+        if bytes[i] == pat[0] && bytes[i + 1] == pat[1] {
+            match bytes.get(i + 2) {
+                None => return true,
+                Some(c) if !c.is_ascii_alphabetic() => return true,
+                _ => {}
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 pub fn matches_animator_bone_group(bone: &str, group: AnimatorBoneGroup) -> bool {
     let b = bone.to_lowercase();
-    let is_left = b.contains("_l") || b.contains("left") || b.ends_with(".l");
-    let is_right = b.contains("_r") || b.contains("right") || b.ends_with(".r");
+    let is_left = has_side_token(&b, 'l') || b.contains("left") || b.ends_with(".l");
+    let is_right = has_side_token(&b, 'r') || b.contains("right") || b.ends_with(".r");
     let is_hand =
         b.contains("hand") || b.contains("finger") || b.contains("thumb") || b.contains("wrist");
     let is_arm = b.contains("arm")
@@ -1284,6 +1476,32 @@ pub fn delete_custom_animation(root: &Path, path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod animator_tests {
     use super::*;
+
+    #[test]
+    fn body_part_of_bone_classifies_common_source2_joints() {
+        assert_eq!(body_part_of_bone("spine_2"), Some(AnimatorBoneGroup::Torso));
+        assert_eq!(body_part_of_bone("arm_upper_L"), Some(AnimatorBoneGroup::ArmL));
+        assert_eq!(body_part_of_bone("arm_lower_R"), Some(AnimatorBoneGroup::ArmR));
+        assert_eq!(body_part_of_bone("leg_calf_L"), Some(AnimatorBoneGroup::Legs));
+        assert_eq!(body_part_of_bone("head"), Some(AnimatorBoneGroup::Face));
+    }
+
+    #[test]
+    fn shift_drag_poses_selected_bone_and_keys_it() {
+        let mut st = AnimatorState::default();
+        st.auto_key = true;
+        st.current_frame = 5.0;
+        let wr = Quat::IDENTITY;
+        let right = glam::Vec3::X;
+        let up = glam::Vec3::Y;
+        // A horizontal drag must rotate the bone and store a keyframe at frame 5.
+        st.pose_bone_from_drag("arm_upper_L", wr, right, up, 40.0, 0.0);
+        let tr = st.bone_keyframes.get("arm_upper_L").expect("bone track created");
+        assert!(tr.contains_key(&5), "drag should key the current frame");
+        let d = &tr[&5];
+        let moved = d.rot_deg.iter().any(|v| v.abs() > 1.0);
+        assert!(moved, "drag should rotate the bone, got {:?}", d.rot_deg);
+    }
 
     #[test]
     fn mirror_bone_pairs_source2_names() {

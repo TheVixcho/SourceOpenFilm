@@ -23,10 +23,10 @@ use icons::Icon;
 use render_mode_ui::{render_mode_menu, stylized_style_bar};
 
 use animator::{
-    custom_anims_dir, delete_custom_animation, draw_animator_left_panel, draw_animator_timeline,
+    body_part_of_bone, custom_anims_dir, delete_custom_animation, draw_animator_left_panel, draw_animator_timeline,
     import_custom_animation_file as import_sofanim_file, import_custom_animation_json,
     is_facial_bone, matches_animator_bone_group, save_custom_animation, scan_custom_animations,
-    AnimatorAction, AnimatorState, AnimatorSubTab, SavedAnimEntry,
+    AnimatorAction, AnimatorBoneGroup, AnimatorState, AnimatorSubTab, SavedAnimEntry,
 };
 use composition::{draw_composition_page, CompositionAction, CompositionState};
 use editor::{

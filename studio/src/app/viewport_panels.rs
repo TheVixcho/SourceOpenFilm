@@ -907,7 +907,7 @@ impl StudioApp {
     /// Interactive 3D viewport tailored for the Animator & Face Editor workspaces:
     /// direct 3D facial control pins on the character's face in Face Editor mode,
     /// clickable joint dots in Pose mode, camera-aware dragging, and auto face framing.
-    pub(crate) fn draw_animator_viewport(&mut self, ui: &mut egui::Ui, bone_basis: &animator::BoneBasisMap) {
+    pub(crate) fn draw_animator_viewport(&mut self, ui: &mut egui::Ui, _bone_basis: &animator::BoneBasisMap) {
         let mut req_focus_face = false;
         let mut req_focus_body = false;
 
@@ -1045,7 +1045,25 @@ impl StudioApp {
                 if let Some(start_pos) = response.interact_pointer_pos() {
                     if let Some(pid) = find_nearest_face_pin(start_pos) {
                         self.animator.active_face_pin = Some(pid);
+                        // Opening a face part in the side panel keeps the grid in sync
+                        // with whatever point the user grabbed on the 3D face.
+                        if let Some(cat) = animator::FaceCategory::from_pin_id(pid) {
+                            self.animator.active_face_category = Some(cat);
+                        }
                         self.animator.push_undo();
+                    }
+                }
+            }
+
+            // A plain left-click on a 3D face point (no drag) just opens that part's
+            // sliders in the side panel — the simplest way for non-3D users to find
+            // the controls for the exact feature they clicked.
+            if face_pins_active && response.clicked() {
+                if let Some(pos) = response.interact_pointer_pos() {
+                    if let Some(pid) = find_nearest_face_pin(pos) {
+                        if let Some(cat) = animator::FaceCategory::from_pin_id(pid) {
+                            self.animator.active_face_category = Some(cat);
+                        }
                     }
                 }
             }
@@ -1064,7 +1082,8 @@ impl StudioApp {
                                     || self.animator.selected_bone.as_deref() == Some(pb.name.as_str())
                             }
                             AnimatorSubTab::Pose | AnimatorSubTab::Library => {
-                                matches_animator_bone_group(&pb.name, self.animator.bone_group)
+                                let grp = self.animator.active_body_part.unwrap_or(AnimatorBoneGroup::All);
+                                matches_animator_bone_group(&pb.name, grp)
                                     || self.animator.selected_bone.as_deref() == Some(pb.name.as_str())
                             }
                         }
@@ -1103,14 +1122,52 @@ impl StudioApp {
                         })
                     {
                         self.animator.selected_bone = Some(best_name.clone());
+                        if let Some(part) = body_part_of_bone(best_name) {
+                            self.animator.active_body_part = Some(part);
+                        }
                     }
                 }
             }
 
             let alt_held = ui.input(|i| i.modifiers.alt);
-            let pose_drag = !face_pins_active
-                && (self.animator.drag_rotate_bone || alt_held)
-                && self.animator.selected_bone.is_some()
+            let shift_held = ui.input(|i| i.modifiers.shift);
+            // Direct bone posing like the Editor: Shift + drag a joint (or the
+            // "drag bone" toggle / Alt) to select it and spin it on screen.
+            let pose_input = !face_pins_active && (self.animator.drag_rotate_bone || shift_held || alt_held);
+
+            // Helper: nearest visible joint to a screen point, favouring front joints.
+            let joint_at = |pt: egui::Pos2, radius: f32| -> Option<String> {
+                visible_joints
+                    .iter()
+                    .filter(|(_, p, _, _, _)| p.distance(pt) <= radius)
+                    .min_by(|(_, a, da, _, _), (_, b, db, _, _)| {
+                        let sa = a.distance(pt) + da * 4.0;
+                        let sb = b.distance(pt) + db * 4.0;
+                        sa.partial_cmp(&sb).unwrap_or(std::cmp::Ordering::Equal)
+                    })
+                    .map(|(name, _, _, _, _)| name.clone())
+            };
+
+            // Latch the joint under the cursor when a posing drag begins, and
+            // select it so the side-panel inspector follows the 3D selection.
+            if pose_input && response.drag_started_by(egui::PointerButton::Primary) {
+                let press = response.interact_pointer_pos();
+                if let Some(name) = press.and_then(|p| joint_at(p, 22.0)) {
+                    self.animator.drag_bone = Some(name.clone());
+                    // Keep the side-panel grid in sync with the joint grabbed in 3D.
+                    if let Some(part) = body_part_of_bone(&name) {
+                        self.animator.active_body_part = Some(part);
+                    }
+                    self.animator.selected_bone = Some(name);
+                    self.animator.push_undo();
+                }
+            }
+            if !ui.input(|i| i.pointer.primary_down()) {
+                self.animator.drag_bone = None;
+            }
+
+            let bone_drag_active = self.animator.active_face_pin.is_none()
+                && self.animator.drag_bone.is_some()
                 && response.dragged_by(egui::PointerButton::Primary);
 
             if let Some(pin_id) = self.animator.active_face_pin {
@@ -1123,23 +1180,31 @@ impl StudioApp {
                         self.animator.apply_face_pin_drag(pin_id, dx_face, dy_face);
                     }
                 }
-            } else if pose_drag {
-                if response.drag_started() {
-                    self.animator.push_undo();
-                }
+            } else if bone_drag_active {
                 let delta = response.drag_delta();
-                if let Some(bone) = self.animator.selected_bone.clone() {
-                    let (mut c_rot, c_pos) = self.animator.eval_bone_char(&bone, bone_basis);
-                    c_rot[1] = (c_rot[1] + delta.x * 0.45).clamp(-180.0, 180.0);
-                    c_rot[0] = (c_rot[0] + delta.y * 0.45).clamp(-180.0, 180.0);
-                    self.animator.set_bone_char(&bone, c_rot, c_pos, bone_basis);
+                if let Some(bone) = self.animator.drag_bone.clone() {
+                    // Camera basis for a trackball-feel screen drag.
+                    let offset = glam::Vec3::new(
+                        vp.pitch.cos() * vp.yaw.sin(),
+                        vp.pitch.sin(),
+                        vp.pitch.cos() * vp.yaw.cos(),
+                    );
+                    let forward = -offset.normalize_or_zero();
+                    let right = glam::Vec3::new(vp.yaw.cos(), 0.0, -vp.yaw.sin());
+                    let up = right.cross(forward).normalize_or_zero();
+                    let wr = proj_bones
+                        .iter()
+                        .find(|b| b.name == bone)
+                        .map(|b| glam::Quat::from_array(b.world_rot))
+                        .unwrap_or(glam::Quat::IDENTITY);
+                    self.animator.pose_bone_from_drag(&bone, wr, right, up, delta.x, delta.y);
                 }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
             } else if response.dragged() {
                 let delta = response.drag_delta();
-                let shift = ui.input(|i| i.modifiers.shift);
                 let pan_btn = response.dragged_by(egui::PointerButton::Secondary)
                     || response.dragged_by(egui::PointerButton::Middle);
-                if shift || pan_btn {
+                if pan_btn {
                     let right = glam::Vec3::new(vp.yaw.cos(), 0.0, -vp.yaw.sin());
                     let dx = -delta.x * 0.003 * vp.distance;
                     vp.pan_x += right.x * dx;
@@ -1244,8 +1309,21 @@ impl StudioApp {
                         let is_active = self.animator.active_face_pin == Some(*id);
                         let is_hover = hovered_pin_id == Some(*id);
                         let is_mirror_hi = mirrored_highlight == Some(*id);
+                        // Pins of the face part currently open in the side panel glow,
+                        // so the grid selection and the 3D face stay linked.
+                        let is_cat_hi = self.animator.active_face_category.is_some()
+                            && animator::FaceCategory::from_pin_id(id)
+                                == self.animator.active_face_category;
                         if is_hover {
                             hovered_pin_pos = Some(*pos);
+                        }
+
+                        if is_cat_hi && !is_active && !is_hover {
+                            painter.circle_stroke(
+                                *pos,
+                                8.5,
+                                egui::Stroke::new(1.4_f32, base_col.linear_multiply(0.9)),
+                            );
                         }
 
                         // Subtle displacement tether from neutral anchor to current posed pin
