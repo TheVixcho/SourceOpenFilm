@@ -395,8 +395,20 @@ pub struct SceneMaterialInfo {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum BackgroundKind {
     None,
+    /// Flat solid colour fill (Animator / simple backdrops). Uses `bg_color`.
+    SolidColor,
     Image,
     Env3D,
+}
+
+/// How an image background is shown: wrapped around everything like a sky, or as
+/// a flat panel standing in the 3D scene behind the character (Blender-like).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum BgImageMode {
+    /// Full-screen cover: the image fills the whole backdrop.
+    Skybox,
+    /// Flat photo panel placed in the world behind the character.
+    Panel,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
@@ -865,6 +877,16 @@ pub struct ViewportSettings {
     // Background / Environment
     pub bg_kind: BackgroundKind,
     pub bg_path: Option<PathBuf>,
+    /// Flat fill colour used when `bg_kind == BackgroundKind::SolidColor`.
+    pub bg_color: [f32; 3],
+    /// Whether an `Image` background wraps the view (skybox) or stands as a flat
+    /// panel in the scene.
+    pub bg_image_mode: BgImageMode,
+    /// Flat image panel transform (Panel mode): world position of its centre,
+    /// its world height (width follows the image aspect), and an in-plane spin.
+    pub bg_panel_pos: [f32; 3],
+    pub bg_panel_height: f32,
+    pub bg_panel_aspect: f32,
     pub loading_env: Option<PathBuf>,
     pub env_pos: [f32; 3],
     pub env_rot_y: f32,
@@ -997,6 +1019,21 @@ pub struct ProjectedChannelGizmo {
     pub depth: f32,
 }
 
+/// A scene light projected to normalized screen coordinates [0,1], so the Editor
+/// can draw a drag handle on it and move it directly in the viewport instead of
+/// typing X/Y/Z numbers.
+#[derive(Clone, Debug)]
+pub struct ProjectedLight {
+    /// Index into `ViewportSettings::lights`.
+    pub index: usize,
+    pub is_sun: bool,
+    pub color: [f32; 3],
+    pub norm_x: f32,
+    pub norm_y: f32,
+    #[allow(dead_code)]
+    pub depth: f32,
+}
+
 struct EditorChannelGpu {
     path: PathBuf,
     load_gen: u64,
@@ -1040,6 +1077,11 @@ impl Default for ViewportSettings {
             char_scale: 1.0,
             bg_kind: BackgroundKind::None,
             bg_path: None,
+            bg_color: [0.10, 0.11, 0.14],
+            bg_image_mode: BgImageMode::Skybox,
+            bg_panel_pos: [0.0, 1.2, -2.5],
+            bg_panel_height: 3.0,
+            bg_panel_aspect: 1.777,
             loading_env: None,
             env_pos: [0.0, 0.0, 0.0],
             env_rot_y: 0.0,
@@ -1084,6 +1126,7 @@ pub struct ViewportRenderer {
     bloom_program: glow::NativeProgram,
     game_bloom: Option<game_bloom::BloomTarget>,
     bg_quad_program: glow::NativeProgram,
+    bg_panel_program: glow::NativeProgram,
     skybox_program: glow::NativeProgram,
     quad_vao: glow::NativeVertexArray,
     skybox_vao: glow::NativeVertexArray,
@@ -1163,6 +1206,8 @@ pub struct ViewportRenderer {
     last_face_screen_basis: FaceScreenBasis,
     /// Projected 2D bounding boxes / pivots for every visible Editor channel.
     last_projected_channels: Vec<ProjectedChannelGizmo>,
+    /// Projected screen positions of the custom scene lights (drag handles).
+    last_projected_lights: Vec<ProjectedLight>,
     /// World-space bone positions (in character-local coordinates relative to bounds_center).
     last_bone_local_offsets: HashMap<String, Vec3>,
     created_at: std::time::Instant,
@@ -1189,6 +1234,7 @@ impl ViewportRenderer {
             let bloom_program =
                 compile_program(gl, QUAD_VS, &game_bloom::BRIGHT_FS.replacen("// CURVE", game_bloom::CURVE_GLSL, 1))?;
             let bg_quad_program = compile_program(gl, BG_QUAD_VS, QUAD_FS)?;
+            let bg_panel_program = compile_program(gl, BG_PANEL_VS, QUAD_FS)?;
             let skybox_program = compile_program(gl, SKYBOX_VS, &SKYBOX_FS.replacen("// GAME_VIGNETTE", &format!("{}\n{}", game_lighting::GAME_VIGNETTE_GLSL, game_sky::GAME_SKY_GLSL), 1))?;
 
             let quad_vao = gl.create_vertex_array().map_err(|e| e.to_string())?;
@@ -1241,6 +1287,7 @@ impl ViewportRenderer {
                 bloom_program,
                 game_bloom: None,
                 bg_quad_program,
+                bg_panel_program,
                 skybox_program,
                 quad_vao,
                 skybox_vao,
@@ -1304,6 +1351,7 @@ impl ViewportRenderer {
                 last_projected_face_pins: Vec::new(),
                 last_face_screen_basis: FaceScreenBasis::default(),
                 last_projected_channels: Vec::new(),
+                last_projected_lights: Vec::new(),
                 last_bone_local_offsets: HashMap::new(),
                 created_at: std::time::Instant::now(),
                 color_lut_tex: None,
@@ -1438,6 +1486,11 @@ impl ViewportRenderer {
     /// Screen-space bounding boxes & pivots for visible Editor channels (for click-to-select & move).
     pub fn projected_channel_gizmos(&self) -> Vec<ProjectedChannelGizmo> {
         self.last_projected_channels.clone()
+    }
+
+    /// Screen-projected custom lights from the last frame (for viewport handles).
+    pub fn projected_lights(&self) -> Vec<ProjectedLight> {
+        self.last_projected_lights.clone()
     }
 
     /// Local bounding center & radius for a channel (or sensible character defaults).

@@ -3,6 +3,213 @@
 
 use crate::*;
 
+impl StudioApp {
+    /// Label shown on an Animator workspace tab: the Editor-linked workspace is
+    /// named after the Editor character; every other workspace is named after
+    /// the animation the user is building (falling back to a short placeholder).
+    pub(crate) fn animator_tab_label(ws: &AnimatorWorkspace, i18n: &I18n) -> String {
+        if ws.from_editor {
+            let who = ws
+                .state
+                .model_glb
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .unwrap_or("");
+            if who.is_empty() {
+                i18n.t("an_ws_editor")
+            } else {
+                format!("{}: {}", i18n.t("an_ws_editor"), who)
+            }
+        } else {
+            let n = ws.state.anim_name.trim();
+            if n.is_empty() {
+                i18n.t("an_ws_untitled")
+            } else {
+                n.to_string()
+            }
+        }
+    }
+
+    /// Make sure at least one Animator workspace exists, mirroring the live
+    /// `self.animator`. Called the first time the Animator page is shown so the
+    /// tab strip always has the current work as its first tab.
+    pub(crate) fn ensure_animator_tabs(&mut self) {
+        if self.animator_tabs.is_empty() {
+            self.animator_tabs.push(AnimatorWorkspace {
+                state: std::mem::take(&mut self.animator),
+                from_editor: false,
+            });
+            self.active_animator_tab = 0;
+            self.load_active_animator_tab();
+        }
+        if self.active_animator_tab >= self.animator_tabs.len() {
+            self.active_animator_tab = self.animator_tabs.len().saturating_sub(1);
+        }
+    }
+
+    /// Copy the live `self.animator` back into its workspace slot (before leaving
+    /// it, e.g. on a tab switch or close).
+    fn park_active_animator_tab(&mut self) {
+        if let Some(ws) = self.animator_tabs.get_mut(self.active_animator_tab) {
+            ws.state = std::mem::take(&mut self.animator);
+        }
+    }
+
+    /// Load the active workspace slot into the live `self.animator`.
+    fn load_active_animator_tab(&mut self) {
+        if let Some(ws) = self.animator_tabs.get_mut(self.active_animator_tab) {
+            self.animator = std::mem::take(&mut ws.state);
+        }
+    }
+
+    /// Switch to another Animator workspace tab, parking the current one first.
+    pub(crate) fn switch_animator_tab(&mut self, index: usize) {
+        if index == self.active_animator_tab || index >= self.animator_tabs.len() {
+            return;
+        }
+        self.park_active_animator_tab();
+        self.active_animator_tab = index;
+        self.load_active_animator_tab();
+        self.load_animator_model_into_viewport();
+    }
+
+    /// Create a brand-new blank Animator workspace and switch to it.
+    pub(crate) fn new_animator_tab(&mut self) {
+        self.ensure_animator_tabs();
+        self.park_active_animator_tab();
+        self.animator_tabs.push(AnimatorWorkspace {
+            state: AnimatorState::default(),
+            from_editor: false,
+        });
+        self.active_animator_tab = self.animator_tabs.len() - 1;
+        self.load_active_animator_tab();
+        self.load_animator_model_into_viewport();
+    }
+
+    /// Close an Animator workspace tab. The last remaining tab is never closed.
+    pub(crate) fn close_animator_tab(&mut self, index: usize) {
+        if self.animator_tabs.len() <= 1 || index >= self.animator_tabs.len() {
+            return;
+        }
+        // Park the live state so the Vec is the single source of truth, then drop.
+        self.park_active_animator_tab();
+        self.animator_tabs.remove(index);
+        if self.active_animator_tab >= self.animator_tabs.len() {
+            self.active_animator_tab = self.animator_tabs.len() - 1;
+        } else if index < self.active_animator_tab {
+            self.active_animator_tab -= 1;
+        }
+        self.load_active_animator_tab();
+        self.load_animator_model_into_viewport();
+    }
+
+    /// When entering the Animator from the Editor, make sure there is a workspace
+    /// linked to the Editor's active character (creating it, or refreshing its
+    /// model), and switch to it so the user edits the character already on stage.
+    pub(crate) fn sync_editor_animator_tab(&mut self) {
+        let Some(glb) = self.editor.active_model_glb.clone() else {
+            return;
+        };
+        self.ensure_animator_tabs();
+        self.park_active_animator_tab();
+        // Reuse the existing Editor-linked workspace if there is one.
+        if let Some(pos) = self.animator_tabs.iter().position(|w| w.from_editor) {
+            self.animator_tabs[pos].state.model_glb = Some(glb);
+            self.active_animator_tab = pos;
+        } else {
+            let mut st = AnimatorState::default();
+            st.model_glb = Some(glb);
+            self.animator_tabs.push(AnimatorWorkspace { state: st, from_editor: true });
+            self.active_animator_tab = self.animator_tabs.len() - 1;
+        }
+        self.load_active_animator_tab();
+    }
+
+    /// Load the active Animator workspace's character into the shared viewport,
+    /// focusing the face when the Facial tab is active. No-op if already loaded.
+    pub(crate) fn load_animator_model_into_viewport(&mut self) {
+        let in_face = self.animator.sub_tab == AnimatorSubTab::Facial;
+        if let Some(glb) = self.animator.model_glb.clone() {
+            let loaded = self.viewport_settings.lock().unwrap().loaded_glb.clone();
+            if loaded.as_ref() != Some(&glb) {
+                if in_face {
+                    self.pending_face_focus_glb = Some(glb.clone());
+                }
+                self.request_viewport_load(glb);
+            } else if in_face {
+                self.focus_camera_on_face();
+            }
+        }
+    }
+
+    /// Row of Animator workspace tabs: one per open character/animation, each
+    /// selectable with a close (×) button, plus a "+" to open a new workspace.
+    /// Lets the user work on several characters at once.
+    pub(crate) fn draw_animator_tab_strip(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let active = self.active_animator_tab;
+        // Build labels up front so we don't borrow self while drawing.
+        let labels: Vec<String> = self
+            .animator_tabs
+            .iter()
+            .map(|w| Self::animator_tab_label(w, &self.i18n))
+            .collect();
+        let can_close = self.animator_tabs.len() > 1;
+        let mut switch_to: Option<usize> = None;
+        let mut close_tab: Option<usize> = None;
+        let mut make_new = false;
+
+        egui::Frame::none()
+            .fill(theme::BG_PANEL())
+            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
+            .rounding(egui::Rounding::same(6.0))
+            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(icons::image(&ctx, Icon::Animation, 15.0, theme::TEXT_MUTED()));
+                    for (i, label) in labels.iter().enumerate() {
+                        let is_active = i == active;
+                        if ui
+                            .selectable_label(is_active, label)
+                            .on_hover_text(self.i18n.t("an_ws_switch_tip"))
+                            .clicked()
+                        {
+                            switch_to = Some(i);
+                        }
+                        if can_close {
+                            let x = egui::Button::new(
+                                egui::RichText::new("×").color(theme::TEXT_MUTED()),
+                            )
+                            .frame(false);
+                            if ui.add(x).on_hover_text(self.i18n.t("an_ws_close_tip")).clicked() {
+                                close_tab = Some(i);
+                            }
+                        }
+                        ui.add_space(2.0);
+                    }
+                    if ui
+                        .add(icons::button(&ctx, Icon::Add, &self.i18n.t("an_ws_new")))
+                        .on_hover_text(self.i18n.t("an_ws_new_tip"))
+                        .clicked()
+                    {
+                        make_new = true;
+                    }
+                });
+            });
+
+        // Apply at most one action per frame (close takes priority so the index
+        // math stays simple).
+        if let Some(i) = close_tab {
+            self.close_animator_tab(i);
+        } else if make_new {
+            self.new_animator_tab();
+        } else if let Some(i) = switch_to {
+            self.switch_animator_tab(i);
+        }
+    }
+}
+
 impl eframe::App for StudioApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::ui_kit::apply_ui_scale(ctx, self.cfg.ui_scale);
@@ -63,21 +270,24 @@ impl eframe::App for StudioApp {
             match self.page {
                 WorkspacePage::Animator => {
                     self.viewport_settings.lock().unwrap().use_editor_channels = false;
-                    if self.animator.model_glb.is_none() {
+                    self.ensure_animator_tabs();
+                    // Coming from the Editor (or Color, which shares the Editor
+                    // timeline), the user is working on a scene and jumps into the
+                    // Animator to tweak the character they already have on stage,
+                    // so a workspace linked to the Editor's active character is
+                    // created (or refreshed) and selected instead of starting
+                    // blank. From any other page we keep the active workspace.
+                    let from_editor = matches!(
+                        self.last_page,
+                        WorkspacePage::Editor | WorkspacePage::Color
+                    );
+                    if from_editor {
+                        self.sync_editor_animator_tab();
+                    } else if self.animator.model_glb.is_none() {
                         self.animator.model_glb = self.editor.active_model_glb.clone();
                     }
+                    self.load_animator_model_into_viewport();
                     let in_face = self.animator.sub_tab == AnimatorSubTab::Facial;
-                    if let Some(ref glb) = self.animator.model_glb.clone() {
-                        let loaded = self.viewport_settings.lock().unwrap().loaded_glb.clone();
-                        if loaded.as_ref() != Some(glb) {
-                            if in_face {
-                                self.pending_face_focus_glb = Some(glb.clone());
-                            }
-                            self.request_viewport_load(glb.clone());
-                        } else if in_face {
-                            self.focus_camera_on_face();
-                        }
-                    }
                     self.viewport_settings.lock().unwrap().show_skeleton = !in_face;
                 }
                 WorkspacePage::Editor | WorkspacePage::Color => {
@@ -461,6 +671,8 @@ impl eframe::App for StudioApp {
                     }
 
                     WorkspacePage::Animator => {
+                        self.ensure_animator_tabs();
+                        self.draw_animator_tab_strip(ui);
                         let avail_h = ui.available_height();
                         let timeline_h = 236.0_f32;
                         let top_h = (avail_h - timeline_h - 8.0).max(240.0);
@@ -654,6 +866,16 @@ impl eframe::App for StudioApp {
                             }
                             AnimatorAction::FocusBody => {
                                 self.focus_camera_on_body();
+                            }
+                            AnimatorAction::PickBackdropImage => {
+                                if let Some(img) = rfd::FileDialog::new()
+                                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                                    .pick_file()
+                                {
+                                    self.animator.bg_image = Some(img.clone());
+                                    self.animator.bg_kind = BackgroundKind::Image;
+                                    self.request_viewport_background(BackgroundKind::Image, Some(img));
+                                }
                             }
                         }
                     }

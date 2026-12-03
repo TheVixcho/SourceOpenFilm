@@ -283,6 +283,11 @@ pub struct EditorState {
     pub bone_limits: bool,
     /// Joint currently grabbed in the viewport.
     pub drag_bone: Option<String>,
+    /// Index of the light being dragged by its viewport handle, if any.
+    pub light_drag: Option<usize>,
+    /// Light whose handle is selected (clicking its row or its handle), so the
+    /// handle is highlighted and the panel can scroll it into view.
+    pub selected_light: Option<usize>,
 }
 
 /// Per-model channel state (Editor multi-model). Each character/model has its
@@ -420,6 +425,8 @@ impl Default for EditorState {
             mouse_mode: bone_pose::MouseMode::Camera,
             bone_limits: true,
             drag_bone: None,
+            light_drag: None,
+            selected_light: None,
         }
     }
 }

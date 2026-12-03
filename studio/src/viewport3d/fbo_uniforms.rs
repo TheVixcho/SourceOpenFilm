@@ -142,6 +142,7 @@ impl ViewportRenderer {
                             let mut g = self.settings.lock().unwrap();
                             g.bg_kind = BackgroundKind::Image;
                             g.bg_path = Some(p);
+                            g.bg_panel_aspect = (w as f32 / h.max(1) as f32).clamp(0.2, 6.0);
                             g.loading_env = None;
                             g.load_error = None;
                         }

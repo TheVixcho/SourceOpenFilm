@@ -117,6 +117,17 @@ pub(crate) struct AnimListPayload {
     pub(crate) actions: Vec<AnimInfo>,
 }
 
+/// One parked Animator workspace: a character + its poses/animation, shown as a
+/// tab in the Animator so the user can work on several characters at once. The
+/// active workspace lives in `StudioApp::animator`; these are the inactive ones.
+pub(crate) struct AnimatorWorkspace {
+    pub(crate) state: AnimatorState,
+    /// True for the workspace auto-created from the Editor's active character, so
+    /// it is labelled "Editor: <character>" and refreshed when entering from the
+    /// Editor. User-made workspaces are named after their animation.
+    pub(crate) from_editor: bool,
+}
+
 /// DaVinci Resolve style bottom switcher: Viewer, Composition, Animator, Editor and Export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkspacePage {
@@ -408,7 +419,16 @@ pub(crate) struct StudioApp {
     pub(crate) confirm_new_project: bool,
     pub(crate) last_frame: Instant,
     pub(crate) editor: EditorState,
+    /// Active Animator workspace. Its state is the one being edited right now;
+    /// the other open workspaces are parked in `animator_tabs`. Switching tabs
+    /// swaps this in and out so every screen keeps using `self.animator`.
     pub(crate) animator: AnimatorState,
+    /// All open Animator workspaces besides the active one (tab strip). Each is a
+    /// separate character + its poses/animation, so the user can work on several
+    /// at once. Empty on first launch (only the active workspace exists).
+    pub(crate) animator_tabs: Vec<AnimatorWorkspace>,
+    /// Index of the active workspace inside the full tab list (active + parked).
+    pub(crate) active_animator_tab: usize,
     pub(crate) saved_custom_anims: Vec<SavedAnimEntry>,
     pub(crate) last_page: WorkspacePage,
     /// Last time the Editor was autosaved (throttle).
@@ -448,6 +468,8 @@ pub(crate) struct StudioApp {
     pub(crate) library_hero_textures: Vec<composition::TextureLibraryEntry>,
     /// Active texture preset slug being previewed in Viewer Library (`None` = Original).
     pub(crate) library_active_preset_slug: Option<String>,
+    /// Transient status line for Viewer Library texture import (message, is_error).
+    pub(crate) library_status: Option<(String, bool)>,
     /// Deferred Editor background from startup autosave (loaded only when entering Editor).
     pub(crate) pending_editor_bg: Option<(BackgroundKind, Option<PathBuf>)>,
     /// Application brand icon texture (from `studio/icons/sof_icon.png`).
@@ -656,6 +678,8 @@ impl StudioApp {
             last_frame: Instant::now(),
             editor: EditorState::default(),
             animator: AnimatorState::default(),
+            animator_tabs: Vec::new(),
+            active_animator_tab: 0,
             saved_custom_anims: Vec::new(),
             last_page: WorkspacePage::Viewer,
             last_editor_autosave: std::time::Instant::now(),
@@ -682,6 +706,7 @@ impl StudioApp {
             particle_sprite_thumb: None,
             library_hero_textures: Vec::new(),
             library_active_preset_slug: None,
+            library_status: None,
             pending_editor_bg: None,
             app_icon_tex: load_app_icon_texture(&cc.egui_ctx),
             pending_face_focus_glb: None,

@@ -896,16 +896,51 @@ pub fn draw_editor_tool_panel(
                 });
 
                 ui.horizontal_wrapped(|ui| {
+                    let ctx = ui.ctx().clone();
                     if vp_settings.lights.len() < MAX_SCENE_LIGHTS {
-                        if ui.add(theme::primary_button(&i18n.t("ed_lights_add_sun"))).clicked() {
+                        if ui.add(icons::primary_button(&ctx, Icon::LightMode, &i18n.t("ed_lights_add_sun"))).clicked() {
                             vp_settings.use_custom_lights = true;
                             vp_settings.lights.push(SceneLight::default_sun());
                         }
-                        if ui.add(theme::accent_button(&i18n.t("ed_lights_add_point"))).clicked() {
+                        if ui.add(icons::accent_button(&ctx, Icon::Lightbulb, &i18n.t("ed_lights_add_point"))).clicked() {
                             vp_settings.use_custom_lights = true;
                             let idx = vp_settings.lights.len() + 1;
                             vp_settings.lights.push(SceneLight::default_point(idx));
                         }
+                    }
+                    if ui
+                        .add(icons::button(&ctx, Icon::PhotoCamera, &i18n.t("ed_lights_to_camera")))
+                        .on_hover_text(i18n.t("ed_lights_to_camera_tip"))
+                        .clicked()
+                    {
+                        // Replace the whole rig with one strong lamp placed just in
+                        // front of the camera (off to the right), so the user can
+                        // "carry" a light by moving the camera. Eye is derived the
+                        // same way the renderer builds the view matrix.
+                        vp_settings.use_custom_lights = true;
+                        vp_settings.lights.clear();
+                        let target = char_base_center
+                            + glam::Vec3::new(vp_settings.pan_x, vp_settings.pan_y, vp_settings.pan_z);
+                        let cam_offset = glam::Vec3::new(
+                            vp_settings.distance * vp_settings.pitch.cos() * vp_settings.yaw.sin(),
+                            vp_settings.distance * vp_settings.pitch.sin(),
+                            vp_settings.distance * vp_settings.pitch.cos() * vp_settings.yaw.cos(),
+                        );
+                        let eye = target + cam_offset;
+                        let forward = (target - eye).normalize_or_zero();
+                        let right = glam::Vec3::new(vp_settings.yaw.cos(), 0.0, -vp_settings.yaw.sin());
+                        let up = right.cross(forward).normalize_or_zero();
+                        // A little in front of the eye, pushed to the side and up.
+                        let pos = eye
+                            + forward * (vp_settings.distance * 0.25)
+                            + right * (vp_settings.distance * 0.35)
+                            + up * (vp_settings.distance * 0.20);
+                        let mut light = SceneLight::default_point(1);
+                        light.pos = [pos.x, pos.y, pos.z];
+                        light.intensity = 6.0;
+                        light.range = (vp_settings.distance * 2.0).clamp(8.0, 40.0);
+                        light.color = [1.0, 0.97, 0.92];
+                        vp_settings.lights.push(light);
                     }
                     if ui.button(i18n.t("ed_lights_preset_studio")).clicked() {
                         vp_settings.use_custom_lights = true;
@@ -954,11 +989,12 @@ pub fn draw_editor_tool_panel(
                     theme::card_frame().show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.checkbox(&mut light.enabled, "");
-                            let badge = match light.kind {
-                                LightKind::Sun => "SUN",
-                                LightKind::Point => "POINT",
+                            let (type_icon, type_tip) = match light.kind {
+                                LightKind::Sun => (Icon::LightMode, i18n.t("ed_light_type_sun")),
+                                LightKind::Point => (Icon::Lightbulb, i18n.t("ed_light_type_point")),
                             };
-                            ui.colored_label(theme::ACCENT_AMBER(), badge);
+                            ui.add(icons::image(ui.ctx(), type_icon, 16.0, theme::ACCENT_AMBER()))
+                                .on_hover_text(type_tip);
                             ui.add(egui::TextEdit::singleline(&mut light.name).desired_width(110.0));
                             ui.color_edit_button_rgb(&mut light.color);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -984,9 +1020,12 @@ pub fn draw_editor_tool_panel(
                             }
                             LightKind::Point => {
                                 ui.horizontal(|ui| {
-                                    ui.add(egui::DragValue::new(&mut light.pos[0]).prefix("X ").speed(0.08));
-                                    ui.add(egui::DragValue::new(&mut light.pos[1]).prefix("Y ").speed(0.08));
-                                    ui.add(egui::DragValue::new(&mut light.pos[2]).prefix("Z ").speed(0.08));
+                                    ui.add(icons::image(ui.ctx(), Icon::OpenWith, 14.0, theme::ACCENT_BLUE()));
+                                    ui.label(
+                                        egui::RichText::new(i18n.t("ed_lights_drag_hint"))
+                                            .small()
+                                            .color(theme::TEXT_MUTED()),
+                                    );
                                 });
                                 ui.horizontal(|ui| {
                                     ui.label(i18n.t("ed_lights_range"));
@@ -1023,12 +1062,13 @@ pub fn draw_editor_tool_panel(
             EditorSubTab::Environment => {
                 ui.strong(egui::RichText::new(i18n.t("ed_bg_heading")).color(theme::ACCENT_BLUE()));
                 ui.horizontal_wrapped(|ui| {
+                    let ctx = ui.ctx().clone();
                     if ui.selectable_label(ed.bg_kind == BackgroundKind::None, i18n.t("ed_bg_none")).clicked() {
                         ed.bg_kind = BackgroundKind::None;
                         ed.bg_path = None;
                         action = EditorAction::SetBackground(BackgroundKind::None, None);
                     }
-                    if ui.button(i18n.t("ed_bg_browse_img")).clicked() {
+                    if ui.add(icons::button(&ctx, Icon::Image, &i18n.t("ed_bg_browse_img"))).clicked() {
                         if let Some(img) = rfd::FileDialog::new()
                             .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
                             .pick_file()
@@ -1038,7 +1078,7 @@ pub fn draw_editor_tool_panel(
                             action = EditorAction::SetBackground(BackgroundKind::Image, Some(img));
                         }
                     }
-                    if ui.button(i18n.t("ed_bg_browse_glb")).clicked() {
+                    if ui.add(icons::button(&ctx, Icon::Landscape, &i18n.t("ed_bg_browse_glb"))).clicked() {
                         if let Some(glb) = rfd::FileDialog::new()
                             .add_filter("3D Environment", &["glb", "gltf"])
                             .pick_file()
@@ -1164,7 +1204,7 @@ pub fn draw_editor_tool_panel(
                     if ui.button(i18n.t("ed_cam_del_key")).clicked() {
                         ed.camera_keyframes.remove(&cur_frame);
                     }
-                    if ui.button(i18n.t("ed_cam_frame_char")).clicked() {
+                    if ui.add(icons::button(&ui.ctx().clone(), Icon::CenterFocusStrong, &i18n.t("ed_cam_frame_char"))).clicked() {
                         vp_settings.pan_x = 0.0;
                         vp_settings.pan_y = 0.0;
                         vp_settings.pan_z = 0.0;

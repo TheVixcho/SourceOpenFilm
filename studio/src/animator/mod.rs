@@ -218,6 +218,8 @@ pub enum AnimatorAction {
     LayerOntoEditor(CustomAnimation),
     FocusFace,
     FocusBody,
+    /// Pick an image file to use as the Animator backdrop (skybox or panel).
+    PickBackdropImage,
 }
 
 pub struct AnimatorState {
@@ -268,6 +270,18 @@ pub struct AnimatorState {
     pub timeline_drag: AnimatorTimelineDrag,
     pub selected_key: Option<SelectedAnimatorKey>,
     pub status_banner: Option<(String, bool)>,
+    /// Animator backdrop: `None` (studio void), `SolidColor` (flat `bg_color`),
+    /// or `Image` (flat panel behind the character). The Animator never loads
+    /// 3D environments, VFX or post-FX: just the character on a clean backdrop.
+    pub bg_kind: BackgroundKind,
+    pub bg_color: [f32; 3],
+    pub bg_image: Option<PathBuf>,
+    /// Image backdrop shown as a full cover (skybox) vs a flat panel.
+    pub bg_image_skybox: bool,
+    /// Flat panel controls (friendly: size, distance back, vertical offset).
+    pub bg_panel_height: f32,
+    pub bg_panel_dist: f32,
+    pub bg_panel_up: f32,
 }
 
 impl Default for AnimatorState {
@@ -313,6 +327,13 @@ impl Default for AnimatorState {
             timeline_drag: AnimatorTimelineDrag::None,
             selected_key: None,
             status_banner: None,
+            bg_kind: BackgroundKind::None,
+            bg_color: [0.10, 0.11, 0.14],
+            bg_image: None,
+            bg_image_skybox: true,
+            bg_panel_height: 3.0,
+            bg_panel_dist: 2.5,
+            bg_panel_up: 1.2,
         }
     }
 }
@@ -743,7 +764,21 @@ impl AnimatorState {
         vp.char_pos = [0.0, 0.0, 0.0];
         vp.char_rot_deg = [0.0, 0.0, 0.0];
         vp.char_scale = 1.0;
-        vp.bg_kind = BackgroundKind::None;
+        // The Animator shows the character on a clean backdrop only: a flat
+        // colour or a single image (full cover or a flat panel), never a 3D
+        // environment, VFX or post-FX.
+        vp.bg_kind = self.bg_kind;
+        vp.bg_color = self.bg_color;
+        vp.bg_path = self.bg_image.clone();
+        vp.bg_image_mode = if self.bg_image_skybox {
+            crate::viewport3d::BgImageMode::Skybox
+        } else {
+            crate::viewport3d::BgImageMode::Panel
+        };
+        // Place the panel straight in front of the camera's default facing
+        // (toward -Z), pushed back by the chosen distance, at the chosen height.
+        vp.bg_panel_pos = [0.0, self.bg_panel_up, -self.bg_panel_dist];
+        vp.bg_panel_height = self.bg_panel_height;
         vp.use_editor_channels = false;
         vp.particles.clear();
         vp.use_post_fx = false;

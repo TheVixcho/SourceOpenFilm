@@ -65,6 +65,11 @@ impl ViewportRenderer {
                 char_rot_deg,
                 char_scale,
                 bg_kind,
+                bg_color,
+                bg_image_mode,
+                bg_panel_pos,
+                bg_panel_height,
+                bg_panel_aspect,
                 env_pos,
                 env_rot_y,
                 env_scale,
@@ -129,6 +134,11 @@ impl ViewportRenderer {
                     g.char_rot_deg,
                     g.char_scale,
                     g.bg_kind,
+                    g.bg_color,
+                    g.bg_image_mode,
+                    g.bg_panel_pos,
+                    g.bg_panel_height,
+                    g.bg_panel_aspect,
                     g.env_pos,
                     g.env_rot_y,
                     g.env_scale,
@@ -178,9 +188,16 @@ impl ViewportRenderer {
                 RenderMode::Stylized => gl.clear_color(0.925, 0.905, 0.862, 1.0),
                 _ => gl.clear_color(0.085, 0.095, 0.12, 1.0),
             }
+            // A chosen flat background colour (Animator backdrop, etc.) overrides
+            // the render-mode default fill so the user sees exactly their pick.
+            if bg_kind == BackgroundKind::SolidColor {
+                gl.clear_color(bg_color[0], bg_color[1], bg_color[2], 1.0);
+            }
             gl.clear(glow::COLOR_BUFFER_BIT | glow::DEPTH_BUFFER_BIT);
 
-            if use_editor_channels && bg_kind == BackgroundKind::Image {
+            if bg_kind == BackgroundKind::Image
+                && bg_image_mode == BgImageMode::Skybox
+            {
                 if let Some(bg_tex) = self.bg_image_tex {
                     gl.disable(glow::DEPTH_TEST);
                     gl.use_program(Some(self.bg_quad_program));
@@ -272,7 +289,7 @@ impl ViewportRenderer {
 
             let active_skybox = if use_editor_channels && bg_kind == BackgroundKind::Env3D {
                 self.env_scene.as_ref().and_then(|e| e.skybox_tex)
-            } else if !use_editor_channels {
+            } else if !use_editor_channels && bg_kind != BackgroundKind::SolidColor {
                 self.scene.as_ref().and_then(|s| s.skybox_tex)
             } else {
                 None
@@ -314,6 +331,46 @@ impl ViewportRenderer {
                 gl.draw_arrays(glow::TRIANGLES, 0, 36);
                 gl.depth_mask(true);
                 gl.depth_func(glow::LESS);
+            }
+
+            // Flat image panel (Blender-like photo plane behind the character).
+            // Drawn in world space with depth testing so the character occludes
+            // it; it billboards to face the camera and is sized by bg_panel_height.
+            if bg_kind == BackgroundKind::Image
+                && bg_image_mode == BgImageMode::Panel
+            {
+                if let Some(bg_tex) = self.bg_image_tex {
+                    let half_h = (bg_panel_height.max(0.1)) * 0.5;
+                    let half_w = half_h * bg_panel_aspect.max(0.05);
+                    // Camera basis so the panel always faces the viewer.
+                    let cam_right = Vec3::new(view.x_axis.x, view.y_axis.x, view.z_axis.x).normalize_or_zero();
+                    let cam_up = Vec3::new(view.x_axis.y, view.y_axis.y, view.z_axis.y).normalize_or_zero();
+                    let center = Vec3::from(bg_panel_pos);
+                    gl.enable(glow::DEPTH_TEST);
+                    gl.depth_func(glow::LESS);
+                    gl.use_program(Some(self.bg_panel_program));
+                    if let Some(loc) = gl.get_uniform_location(self.bg_panel_program, "u_vp") {
+                        gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.bg_panel_program, "u_center") {
+                        gl.uniform_3_f32(Some(&loc), center.x, center.y, center.z);
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.bg_panel_program, "u_right") {
+                        let r = cam_right * half_w;
+                        gl.uniform_3_f32(Some(&loc), r.x, r.y, r.z);
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.bg_panel_program, "u_up") {
+                        let u = cam_up * half_h;
+                        gl.uniform_3_f32(Some(&loc), u.x, u.y, u.z);
+                    }
+                    if let Some(loc) = gl.get_uniform_location(self.bg_panel_program, "u_tex") {
+                        gl.uniform_1_i32(Some(&loc), 0);
+                    }
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(bg_tex));
+                    gl.bind_vertex_array(Some(self.quad_vao));
+                    gl.draw_arrays(glow::TRIANGLES, 0, 6);
+                }
             }
 
             // Collect world-transformed lights & VFX emitters embedded in the active 3D map
@@ -792,6 +849,7 @@ impl ViewportRenderer {
                     self.last_projected_bones.clear();
                     self.last_projected_face_pins.clear();
                     self.last_bone_local_offsets.clear();
+                    self.last_projected_lights.clear();
                 }
 
                 // Shared shader program setup across all persistent Editor channels.
@@ -1935,6 +1993,31 @@ impl ViewportRenderer {
                     let bytes = std::slice::from_raw_parts(pts.as_ptr() as *const u8, pts.len() * 12);
                     gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::DYNAMIC_DRAW);
                     gl.draw_arrays(glow::LINES, 0, pts.len() as i32);
+                }
+
+                // Project each light's handle point to screen so the viewport can
+                // draw a draggable handle and the user never touches X/Y/Z.
+                for (i, l) in lights_snap.iter().enumerate() {
+                    if !l.enabled {
+                        continue;
+                    }
+                    let handle = match l.kind {
+                        LightKind::Point => Vec3::from(l.pos),
+                        LightKind::Sun => base_center + l.sun_direction() * 2.1,
+                    };
+                    let clip = vp * handle.extend(1.0);
+                    if clip.w <= 1e-4 {
+                        continue;
+                    }
+                    let ndc = clip.truncate() / clip.w;
+                    self.last_projected_lights.push(ProjectedLight {
+                        index: i,
+                        is_sun: l.kind == LightKind::Sun,
+                        color: l.color,
+                        norm_x: (ndc.x + 1.0) * 0.5,
+                        norm_y: (1.0 - ndc.y) * 0.5,
+                        depth: ndc.z,
+                    });
                 }
             }
 

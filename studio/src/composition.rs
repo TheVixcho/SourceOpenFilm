@@ -116,6 +116,99 @@ pub fn list_hero_texture_library(glb: &Path) -> Vec<TextureLibraryEntry> {
     list_library_in_dir(&dir.join("custom").join("library"))
 }
 
+/// Import external texture files (a Deadlock texture mod, or hand-painted PNGs)
+/// as a new named preset for `glb`, so people can drop in their own mods and
+/// apply them to the character in the Viewer.
+///
+/// Each source file is matched by file name against the model's real texture
+/// slots (`valid_tex_names`), so a mod that keeps the original texture names
+/// applies straight away. `.vtf` is not decoded here: users export PNG/JPG from
+/// their mod tools (the Deadlock mod ecosystem distributes both). Returns the
+/// preset display name and how many textures were matched, or an error.
+pub fn import_texture_mod(
+    glb: &Path,
+    preset_name: &str,
+    sources: &[PathBuf],
+    valid_tex_names: &[String],
+) -> Result<(String, usize), String> {
+    let Some(model_dir) = glb.parent() else {
+        return Err("No model loaded".to_string());
+    };
+    if sources.is_empty() {
+        return Err("No files chosen".to_string());
+    }
+    let lib_dir = model_dir.join("custom").join("library");
+    std::fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
+
+    let clean_name = if preset_name.trim().is_empty() {
+        "Imported mod".to_string()
+    } else {
+        preset_name.trim().to_string()
+    };
+    let slug = format!("mod_{}", sanitize_preset_slug(&clean_name));
+    let preset_dir = lib_dir.join(&slug);
+    if preset_dir.exists() {
+        let _ = std::fs::remove_dir_all(&preset_dir);
+    }
+    std::fs::create_dir_all(&preset_dir).map_err(|e| e.to_string())?;
+
+    // Case-insensitive lookup from file stem/name to the model's real slot name.
+    let match_slot = |src: &Path| -> Option<String> {
+        let fname = src.file_name()?.to_str()?.to_ascii_lowercase();
+        let stem = src.file_stem()?.to_str()?.to_ascii_lowercase();
+        valid_tex_names.iter().find_map(|real| {
+            let r = real.to_ascii_lowercase();
+            let r_stem = Path::new(real)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            (r == fname || r_stem == stem || r_stem == fname).then(|| real.clone())
+        })
+    };
+
+    let mut saved = Vec::new();
+    for src in sources {
+        if !src.is_file() {
+            continue;
+        }
+        let ext = src
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "webp") {
+            continue;
+        }
+        // Save under the model's real texture slot name so the override lines up;
+        // if nothing matches, skip it (it could not be applied anyway).
+        let Some(slot) = match_slot(src) else {
+            continue;
+        };
+        let dst = preset_dir.join(&slot);
+        if std::fs::copy(src, &dst).is_ok() && !saved.contains(&slot) {
+            saved.push(slot);
+        }
+    }
+
+    if saved.is_empty() {
+        let _ = std::fs::remove_dir_all(&preset_dir);
+        return Err(
+            "None of the chosen files matched this character's textures. Name each file like the texture it replaces."
+                .to_string(),
+        );
+    }
+    let count = saved.len();
+    let meta = TextureLibraryPresetMeta {
+        name: clean_name.clone(),
+        created_at: format!("{:?}", std::time::SystemTime::now()),
+        textures: saved,
+    };
+    let meta_json = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+    std::fs::write(preset_dir.join("preset.json"), meta_json).map_err(|e| e.to_string())?;
+    Ok((clean_name, count))
+}
+
 /// Return any directly active modified PNGs under `<model_dir>/custom/*.png` (working draft).
 pub fn active_working_custom_table(glb: &Path) -> HashMap<String, PathBuf> {
     let mut map = HashMap::new();

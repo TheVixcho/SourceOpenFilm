@@ -44,6 +44,17 @@ impl StudioApp {
             } else {
                 Vec::new()
             };
+            // Custom lights projected to screen, so the user drags a light handle
+            // in the viewport instead of typing X/Y/Z in the panel.
+            let proj_lights: Vec<viewport3d::ProjectedLight> = if editor_mode {
+                self.viewport_renderer
+                    .as_ref()
+                    .and_then(|r| r.lock().ok())
+                    .map(|r| r.projected_lights())
+                    .unwrap_or_default()
+            } else {
+                Vec::new()
+            };
 
             {
                 let mut vp = self.viewport_settings.lock().unwrap();
@@ -381,6 +392,72 @@ impl StudioApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
 
+                // ── Light handles: drag a light's on-screen dot to move it ──
+                let light_handle_at = |pos: egui::Pos2| -> Option<usize> {
+                    proj_lights
+                        .iter()
+                        .map(|l| {
+                            let p = egui::pos2(
+                                render_rect.left() + l.norm_x * render_rect.width(),
+                                render_rect.top() + l.norm_y * render_rect.height(),
+                            );
+                            (l.index, p.distance(pos))
+                        })
+                        .filter(|(_, d)| *d <= 15.0)
+                        .min_by(|a, b| a.1.total_cmp(&b.1))
+                        .map(|(i, _)| i)
+                };
+                if editor_mode
+                    && !ik_drag_active
+                    && self.editor.ik_drag.is_none()
+                    && response.drag_started_by(egui::PointerButton::Primary)
+                {
+                    let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                    if let Some(idx) = press.and_then(light_handle_at) {
+                        self.editor.light_drag = Some(idx);
+                        self.editor.selected_light = Some(idx);
+                    }
+                }
+                if !ui.input(|i| i.pointer.primary_down()) {
+                    self.editor.light_drag = None;
+                }
+                // Single click on a handle just selects that light.
+                if editor_mode && response.clicked_by(egui::PointerButton::Primary) {
+                    if let Some(idx) = response.interact_pointer_pos().and_then(light_handle_at) {
+                        self.editor.selected_light = Some(idx);
+                    }
+                }
+                let light_drag_active = editor_mode
+                    && self.editor.light_drag.is_some()
+                    && response.dragged_by(egui::PointerButton::Primary);
+                if light_drag_active {
+                    let d = response.drag_delta();
+                    let idx = self.editor.light_drag.unwrap_or(0);
+                    let is_sun = proj_lights.iter().find(|l| l.index == idx).map(|l| l.is_sun).unwrap_or(false);
+                    // Read camera basis before borrowing a light mutably.
+                    let (yaw, pitch, dist) = (vp.yaw, vp.pitch, vp.distance);
+                    if let Some(light) = vp.lights.get_mut(idx) {
+                        if is_sun {
+                            // Sun has no position: horizontal drag swings the
+                            // azimuth, vertical drag raises / lowers the sun.
+                            light.azimuth_deg = (light.azimuth_deg + d.x * 0.35).clamp(-180.0, 180.0);
+                            light.elevation_deg = (light.elevation_deg - d.y * 0.25).clamp(5.0, 89.0);
+                        } else {
+                            // Move the point light in the camera plane, like a bone.
+                            let offset = glam::Vec3::new(pitch.cos() * yaw.sin(), pitch.sin(), pitch.cos() * yaw.cos());
+                            let forward = -offset.normalize_or_zero();
+                            let right = glam::Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+                            let up = right.cross(forward).normalize_or_zero();
+                            let speed = 0.0024 * dist.max(0.5);
+                            let world_delta = right * d.x - up * d.y;
+                            light.pos[0] += world_delta.x * speed;
+                            light.pos[1] += world_delta.y * speed;
+                            light.pos[2] += world_delta.z * speed;
+                        }
+                    }
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+
                 // ── Direct bone posing: Shift + drag (or Bones mouse mode) on a joint ──
                 let bones_mode = editor_mode && self.editor.mouse_mode == editor::bone_pose::MouseMode::Bones;
                 let pose_input = editor_mode && (bones_mode || shift_held);
@@ -398,7 +475,7 @@ impl StudioApp {
                         .min_by(|a, b| (a.1 + a.0.depth * 4.0).total_cmp(&(b.1 + b.0.depth * 4.0)))
                         .map(|(b, _)| b)
                 };
-                if pose_input && !ik_drag_active && self.editor.ik_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
+                if pose_input && !ik_drag_active && self.editor.ik_drag.is_none() && self.editor.light_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
                     let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
                     self.editor.drag_bone = press
                         .and_then(|p| joint_at(p, if bones_mode { 40.0 } else { 16.0 }))
@@ -432,7 +509,7 @@ impl StudioApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
 
-                let move_drag_active = !bone_drag_active && editor_mode
+                let move_drag_active = !bone_drag_active && !light_drag_active && editor_mode
                     && response.dragged_by(egui::PointerButton::Primary)
                     && (self.editor.move_model_mode || alt_held);
 
@@ -477,6 +554,8 @@ impl StudioApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 } else if bone_drag_active {
                     // Handled above (bone posing).
+                } else if light_drag_active {
+                    // Handled above (light handle drag): don't also orbit the camera.
                 } else if response.dragged() && !(bones_mode && response.dragged_by(egui::PointerButton::Primary)) {
                     let delta = response.drag_delta();
                     let pan_btn = if editor_mode && self.editor.move_model_mode {
@@ -599,6 +678,43 @@ impl StudioApp {
                                 hp.circle_stroke(*p, if hov || dragging { 11.0 } else { 9.0 }, egui::Stroke::new(2.5_f32, col));
                                 hp.circle_filled(*p, 3.0, col);
                                 if hov && !dragging {
+                                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                                }
+                            }
+                        }
+                        // Light handles: a grabbable dot per light with a little
+                        // 4-way move cross, so lights are dragged in 3D (Blender
+                        // style) instead of typing coordinates.
+                        if !proj_lights.is_empty() {
+                            let lp = ui.painter_at(render_rect);
+                            let hover = response.hover_pos();
+                            for l in &proj_lights {
+                                let p = egui::pos2(
+                                    render_rect.left() + l.norm_x * render_rect.width(),
+                                    render_rect.top() + l.norm_y * render_rect.height(),
+                                );
+                                let dragging = self.editor.light_drag == Some(l.index);
+                                let selected = self.editor.selected_light == Some(l.index);
+                                let hov = hover.map(|h| h.distance(p) <= 15.0).unwrap_or(false);
+                                let col = egui::Color32::from_rgb(
+                                    (l.color[0] * 255.0) as u8,
+                                    (l.color[1] * 255.0) as u8,
+                                    (l.color[2] * 255.0) as u8,
+                                );
+                                let ring = if dragging || selected {
+                                    theme::ACCENT_AMBER()
+                                } else {
+                                    egui::Color32::WHITE
+                                };
+                                let r = if hov || dragging || selected { 9.0 } else { 7.0 };
+                                lp.circle_filled(p, r, col);
+                                lp.circle_stroke(p, r, egui::Stroke::new(2.0_f32, ring));
+                                // Move cross: four little arrows around the dot.
+                                let arm = r + 6.0;
+                                let ar = egui::Stroke::new(1.6_f32, ring);
+                                lp.line_segment([p - egui::vec2(arm, 0.0), p + egui::vec2(arm, 0.0)], ar);
+                                lp.line_segment([p - egui::vec2(0.0, arm), p + egui::vec2(0.0, arm)], ar);
+                                if hov {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                                 }
                             }

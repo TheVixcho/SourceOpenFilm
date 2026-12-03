@@ -549,6 +549,65 @@ impl StudioApp {
                         }
                     });
 
+                    // Import a Deadlock texture mod or hand-painted PNGs and apply
+                    // them to this character (saved as a reusable preset below).
+                    tex_ui.horizontal_wrapped(|ui| {
+                        let ctx2 = ui.ctx().clone();
+                        if ui
+                            .add(icons::button(&ctx2, Icon::UploadFile, &self.i18n.t("lib_tex_import_mod")))
+                            .on_hover_text(self.i18n.t("lib_tex_import_mod_tip"))
+                            .clicked()
+                        {
+                            if let Some(files) = rfd::FileDialog::new()
+                                .add_filter("Textures", &["png", "jpg", "jpeg", "webp"])
+                                .set_title(self.i18n.t("lib_tex_import_mod"))
+                                .pick_files()
+                            {
+                                let valid: Vec<String> = self
+                                    .preview_renderer
+                                    .as_ref()
+                                    .and_then(|r| r.lock().ok())
+                                    .map(|g| g.paintable_tex_names())
+                                    .unwrap_or_default();
+                                match composition::import_texture_mod(&lib_glb, "Imported mod", &files, &valid) {
+                                    Ok((name, n)) => {
+                                        self.refresh_library_hero_textures();
+                                        // Apply the freshly imported preset right away.
+                                        if let Some(entry) = self
+                                            .library_hero_textures
+                                            .iter()
+                                            .find(|e| e.name == name)
+                                        {
+                                            let table = entry.override_table();
+                                            self.library_active_preset_slug = Some(entry.slug.clone());
+                                            if let Some(ref r) = self.preview_renderer {
+                                                if let Ok(mut guard) = r.lock() {
+                                                    guard.set_texture_overrides(table);
+                                                }
+                                            }
+                                        }
+                                        self.library_status = Some((
+                                            self.i18n.tf("lib_tex_import_ok", "count", n),
+                                            false,
+                                        ));
+                                    }
+                                    Err(e) => {
+                                        self.library_status = Some((e, true));
+                                    }
+                                }
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new(self.i18n.t("lib_tex_import_hint"))
+                                .small()
+                                .color(theme::TEXT_MUTED()),
+                        );
+                    });
+                    if let Some((ref msg, is_err)) = self.library_status {
+                        let col = if is_err { theme::ACCENT_AMBER() } else { theme::ACCENT_GREEN() };
+                        tex_ui.label(egui::RichText::new(msg).small().color(col));
+                    }
+
                     let mut apply_idx: Option<usize> = None;
                     let active_slug = self.library_active_preset_slug.clone();
                     if self.library_hero_textures.is_empty() {

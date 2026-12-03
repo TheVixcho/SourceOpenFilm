@@ -1398,6 +1398,27 @@ void main() {
 }
 "#;
 
+/// World-space flat image panel (Blender-like photo plane behind the character).
+/// Builds a quad from a centre + right/up world vectors so it is depth-tested
+/// against the scene and the character can stand in front of it.
+pub(super) const BG_PANEL_VS: &str = r#"#version 330 core
+uniform mat4 u_vp;
+uniform vec3 u_center;
+uniform vec3 u_right;
+uniform vec3 u_up;
+out vec2 v_uv;
+void main() {
+    vec2 c[6] = vec2[](
+        vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0),
+        vec2(-1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0)
+    );
+    vec2 p = c[gl_VertexID];
+    v_uv = vec2(p.x * 0.5 + 0.5, 1.0 - (p.y * 0.5 + 0.5));
+    vec3 world = u_center + u_right * p.x + u_up * p.y;
+    gl_Position = u_vp * vec4(world, 1.0);
+}
+"#;
+
 pub(super) const POST_QUAD_FS: &str = r#"#version 330 core
 in vec2 v_uv;
 uniform sampler2D u_tex;

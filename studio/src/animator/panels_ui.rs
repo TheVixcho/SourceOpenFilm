@@ -65,6 +65,78 @@ pub fn draw_animator_left_panel(
             ui.add(egui::TextEdit::singleline(&mut st.anim_name).desired_width(145.0));
         });
 
+        // Backdrop: the Animator only ever shows a clean backdrop behind the
+        // character (no 3D set, no VFX). Pick a flat colour or clear it away.
+        ui.horizontal_wrapped(|ui| {
+            let ctx = ui.ctx().clone();
+            ui.add(icons::image(&ctx, Icon::Image, 15.0, theme::TEXT_MUTED()));
+            ui.label(i18n.t("an_bg_label"));
+            if ui
+                .selectable_label(st.bg_kind == BackgroundKind::None, i18n.t("an_bg_none"))
+                .on_hover_text(i18n.t("an_bg_none_tip"))
+                .clicked()
+            {
+                st.bg_kind = BackgroundKind::None;
+            }
+            if ui
+                .selectable_label(st.bg_kind == BackgroundKind::SolidColor, i18n.t("an_bg_color"))
+                .on_hover_text(i18n.t("an_bg_color_tip"))
+                .clicked()
+            {
+                st.bg_kind = BackgroundKind::SolidColor;
+            }
+            if ui
+                .selectable_label(st.bg_kind == BackgroundKind::Image, i18n.t("an_bg_image"))
+                .on_hover_text(i18n.t("an_bg_image_tip"))
+                .clicked()
+            {
+                if st.bg_image.is_none() {
+                    action = AnimatorAction::PickBackdropImage;
+                } else {
+                    st.bg_kind = BackgroundKind::Image;
+                }
+            }
+            if st.bg_kind == BackgroundKind::SolidColor {
+                ui.color_edit_button_rgb(&mut st.bg_color);
+            }
+        });
+        // Image backdrop options: wrap the whole view (skybox) or stand as a
+        // flat photo panel behind the character that you can size and push back.
+        if st.bg_kind == BackgroundKind::Image {
+            ui.horizontal_wrapped(|ui| {
+                let ctx = ui.ctx().clone();
+                if ui.add(icons::button(&ctx, Icon::FolderOpen, &i18n.t("an_bg_pick_image"))).clicked() {
+                    action = AnimatorAction::PickBackdropImage;
+                }
+                let mut skybox = st.bg_image_skybox;
+                if ui
+                    .selectable_label(skybox, i18n.t("an_bg_cover"))
+                    .on_hover_text(i18n.t("an_bg_cover_tip"))
+                    .clicked()
+                {
+                    skybox = true;
+                }
+                if ui
+                    .selectable_label(!skybox, i18n.t("an_bg_panel"))
+                    .on_hover_text(i18n.t("an_bg_panel_tip"))
+                    .clicked()
+                {
+                    skybox = false;
+                }
+                st.bg_image_skybox = skybox;
+            });
+            if !st.bg_image_skybox {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(i18n.t("an_bg_panel_size"));
+                    ui.add(egui::Slider::new(&mut st.bg_panel_height, 1.0..=12.0).max_decimals(1));
+                    ui.label(i18n.t("an_bg_panel_dist"));
+                    ui.add(egui::Slider::new(&mut st.bg_panel_dist, 1.0..=12.0).max_decimals(1));
+                    ui.label(i18n.t("an_bg_panel_up"));
+                    ui.add(egui::Slider::new(&mut st.bg_panel_up, -2.0..=4.0).max_decimals(1));
+                });
+            }
+        }
+
         if let Some((ref msg, is_err)) = st.status_banner {
             let col = if is_err {
                 theme::ACCENT_AMBER()
