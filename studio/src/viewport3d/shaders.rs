@@ -691,6 +691,20 @@ void shade_main() {
     // alpha_mode 3: additive unlit card (Source 2 F_ADDITIVE_BLEND + F_UNLIT), w = brightness scale.
     if (u_mat_pbr.z > 2.5) {
         vec3 glow_col = lin_albedo * u_mat_pbr.w * albedo_tex.a;
+        if (u_game_lighting == 1) {
+            // Game-lit: base colour x alpha as deadlockrigs draws F_UNLIT additive cards (the
+            // export already carries g_flUnlitAdditiveScale1's look; scaling again made the
+            // Hideout's tower glow 4x too bright).
+            glow_col = lin_albedo * albedo_tex.a;
+            // The card adds linear light that the fog fades (fog(x) - fog(0) keeps only
+            // the surviving part, the fogs being linear in x), then exposure + filmic curve.
+            vec3 z = vec3(0.0);
+            vec3 g = game_cubemap_fog(game_gradient_fog(glow_col, v_world_pos), v_world_pos)
+                   - game_cubemap_fog(game_gradient_fog(z, v_world_pos), v_world_pos);
+            g = game_volumetric_fog(g, v_world_pos) - game_volumetric_fog(z, v_world_pos);
+            frag_color = vec4(game_tonemap(max(g, vec3(0.0)) * game_vignette()), 1.0);
+            return;
+        }
         frag_color = vec4(pow(clamp(glow_col, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), 1.0);
         return;
     }
