@@ -912,14 +912,10 @@ impl eframe::App for StudioApp {
                                     let lbl = self.i18n.t(key);
                                     let active = self.comp_section == sec;
                                     if ui.add(icons::toggle_button(&ctx, active, icon, &lbl)).clicked() && !active {
+                                        // Leaving Textures keeps the strokes: an open 3D paint
+                                        // session is saved, never silently thrown away.
                                         if self.composition.painting {
-                                            self.composition.painting = false;
-                                            self.composition.last_paint_pos = None;
-                                            if let Some(ref r) = self.paint_renderer {
-                                                if let Ok(mut guard) = r.lock() {
-                                                    guard.cancel_paint();
-                                                }
-                                            }
+                                            self.commit_paint_session();
                                         }
                                         self.comp_section = sec;
                                     }
@@ -1063,38 +1059,7 @@ impl eframe::App for StudioApp {
                                     }
                                 }
                             }
-                            CompositionAction::CommitPaint => {
-                                if let Some(custom_dir) = self.composition.custom_dir() {
-                                    if let Some(ref r) = self.paint_renderer {
-                                        let saved = {
-                                            let mut guard = r.lock().unwrap();
-                                            guard.commit_paint(&custom_dir)
-                                        };
-                                        match saved {
-                                            Ok(paths) if paths.is_empty() => {
-                                                Self::push_log(
-                                                    &self.state,
-                                                    "3D paint session ended (no changes to save).",
-                                                );
-                                            }
-                                            Ok(paths) => {
-                                                self.composition.mark_variants(&paths);
-                                                for (_, p) in &paths {
-                                                    Self::push_log(
-                                                        &self.state,
-                                                        format!("Paint saved: {}", p.display()),
-                                                    );
-                                                }
-                                                let table = self.composition.override_table();
-                                                if let Ok(mut guard) = r.lock() {
-                                                    guard.set_texture_overrides(table);
-                                                }
-                                            }
-                                            Err(e) => Self::push_log(&self.state, e),
-                                        }
-                                    }
-                                }
-                            }
+                            CompositionAction::CommitPaint => self.commit_paint_session(),
                             CompositionAction::UndoPaint => {
                                 if let Some(ref r) = self.paint_renderer {
                                     if let Ok(mut guard) = r.lock() {

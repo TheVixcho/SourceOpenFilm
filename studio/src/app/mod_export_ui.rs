@@ -14,6 +14,33 @@ pub(crate) struct ModExportUi {
 }
 
 impl StudioApp {
+    /// Save the live 3D paint session into `custom/` (Paint 3D → Save, and when
+    /// leaving the Textures section so the strokes reach the mod export).
+    pub(crate) fn commit_paint_session(&mut self) {
+        self.composition.painting = false;
+        self.composition.last_paint_pos = None;
+        let (Some(custom_dir), Some(r)) = (self.composition.custom_dir(), self.paint_renderer.clone()) else {
+            return;
+        };
+        let saved = r.lock().unwrap().commit_paint(&custom_dir);
+        match saved {
+            Ok(paths) if paths.is_empty() => {
+                Self::push_log(&self.state, "3D paint session ended (no changes to save).");
+            }
+            Ok(paths) => {
+                self.composition.mark_variants(&paths);
+                for (_, p) in &paths {
+                    Self::push_log(&self.state, format!("Paint saved: {}", p.display()));
+                }
+                let table = self.composition.override_table();
+                if let Ok(mut guard) = r.lock() {
+                    guard.set_texture_overrides(table);
+                }
+            }
+            Err(e) => Self::push_log(&self.state, e),
+        }
+    }
+
     pub(crate) fn draw_mod_export_section(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let Some(glb) = self.paint_glb.clone() else {
@@ -44,9 +71,15 @@ impl StudioApp {
             if overrides.is_empty() {
                 ui.label(egui::RichText::new(self.i18n.t("mod_no_edits")).color(theme::TEXT_MUTED()));
             } else {
-                for (orig, _) in &overrides {
+                for (orig, path) in &overrides {
                     let stem = Path::new(orig).file_stem().and_then(|s| s.to_str()).unwrap_or(orig);
-                    ui.label(egui::RichText::new(format!("• {stem}")).small().monospace());
+                    let saved = fs::metadata(path)
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .map(|t| chrono_like(t))
+                        .unwrap_or_default();
+                    ui.label(egui::RichText::new(format!("• {stem}  ({saved})")).small().monospace())
+                        .on_hover_text(path.display().to_string());
                 }
             }
             ui.add_space(6.0);
@@ -159,5 +192,31 @@ impl StudioApp {
                 *l = Some(out);
             }
         });
+    }
+}
+
+/// "YYYY-MM-DD HH:MM" (UTC) without a date crate.
+fn chrono_like(t: std::time::SystemTime) -> String {
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil-from-days (Howard Hinnant).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02} {:02}:{:02} UTC", rem / 3600, rem % 3600 / 60)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn date_format() {
+        let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_796_412_928);
+        assert_eq!(super::chrono_like(t), "2026-12-04 19:35 UTC");
     }
 }
