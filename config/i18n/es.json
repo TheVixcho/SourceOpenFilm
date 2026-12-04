@@ -1260,5 +1260,7 @@
   "gc_environment": "Entorno",
   "gc_impacts": "Impactos",
   "gc_status": "Efectos de estado",
-  "gc_ui": "Interfaz"
+  "gc_ui": "Interfaz",
+  "gc_previews": "Vista previa",
+  "gc_previews_tip": "Muestra tarjetas con miniatura, como el resto de la Biblioteca. Se generan solo para las tarjetas en pantalla (modelos: una exportación rápida; VFX: su sprite) y quedan guardadas en assets/_raw/vpk_preview/."
 }

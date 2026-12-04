@@ -1260,5 +1260,7 @@
   "gc_environment": "Environment",
   "gc_impacts": "Impacts",
   "gc_status": "Status effects",
-  "gc_ui": "Interface"
+  "gc_ui": "Interface",
+  "gc_previews": "Previews",
+  "gc_previews_tip": "Show cards with thumbnails, like the rest of the Library. Thumbnails are made for the cards on screen (models: a quick preview export; VFX: their sprite) and cached in assets/_raw/vpk_preview/."
 }

@@ -82,6 +82,12 @@ pub(crate) struct GameAsset {
     pub(crate) name: String,
 }
 
+impl GameAsset {
+    pub(crate) fn is_vfx(&self) -> bool {
+        self.group.is_vfx()
+    }
+}
+
 fn humanize(s: &str) -> String {
     let s = s.replace('_', " ");
     let mut c = s.chars();
@@ -183,7 +189,7 @@ fn particle_from_json(file: &Path) -> Result<LocalParticleAsset, String> {
 }
 
 pub(crate) struct GameIndex {
-    entries: Vec<GameAsset>,
+    pub(crate) entries: Vec<GameAsset>,
     owners: BTreeMap<GameGroup, Vec<(String, usize)>>,
     counts: BTreeMap<GameGroup, usize>,
 }
@@ -224,6 +230,8 @@ pub(crate) struct GameCatalog {
     /// Placements waiting for their extraction: VPK path + world drop point.
     pending: Vec<(String, Option<glam::Vec3>)>,
     pub(crate) message: Option<String>,
+    /// Card grid with thumbnails instead of the plain list.
+    pub(crate) previews: super::game_previews::GamePreviews,
 }
 
 fn load_index(root: &Path, cli: &Path) -> Result<Vec<String>, String> {
@@ -504,7 +512,13 @@ impl StudioApp {
 
         let q = self.library.search.trim().to_string();
         self.refilter_game(&index, &q);
-        ui.label(egui::RichText::new(self.i18n.tf("gc_count", "count", self.game_catalog.filtered.len())).small().color(theme::TEXT_MUTED()));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(self.i18n.tf("gc_count", "count", self.game_catalog.filtered.len())).small().color(theme::TEXT_MUTED()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.checkbox(&mut self.game_catalog.previews.enabled, self.i18n.t("gc_previews"))
+                    .on_hover_text(self.i18n.t("gc_previews_tip"));
+            });
+        });
         if let Some(m) = &self.game_catalog.message {
             ui.label(egui::RichText::new(m).small().color(theme::ACCENT_AMBER()));
         }
@@ -514,49 +528,53 @@ impl StudioApp {
         let rows = self.game_catalog.filtered.clone();
         let mut add: Option<String> = None;
         let row_h = 22.0;
-        egui::ScrollArea::vertical()
-            .id_salt("gc_list")
-            .auto_shrink([false, false])
-            .show_rows(ui, row_h, rows.len(), |ui, range| {
-                for &i in &rows[range] {
-                    let e = &index.entries[i];
-                    ui.horizontal(|ui| {
-                        ui.set_height(row_h);
-                        let busy = in_flight.contains(&e.vpk_path);
-                        if busy {
-                            ui.add_sized([22.0, 18.0], egui::Spinner::new().size(12.0));
-                        } else if ui
-                            .add(icons::icon_button(&ctx, Icon::Add, 14.0, theme::ACCENT_BLUE()))
-                            .on_hover_text(self.i18n.t("gc_add_tip"))
-                            .clicked()
-                        {
-                            add = Some(e.vpk_path.clone());
-                        }
-                        let id = egui::Id::new(("gc_row", &e.vpk_path));
-                        let payload = if e.group.is_vfx() {
-                            LibPayload::GameVfx(e.vpk_path.clone())
-                        } else {
-                            LibPayload::GameModel(e.vpk_path.clone())
-                        };
-                        let resp = ui
-                            .dnd_drag_source(id, payload, |ui| {
-                                ui.add(egui::Label::new(egui::RichText::new(&e.name)).selectable(false).truncate());
-                            })
-                            .response;
-                        if !e.owner.is_empty() && self.game_catalog.owner.is_none() {
-                            ui.label(egui::RichText::new(self.owner_label(&e.owner)).small().color(theme::TEXT_MUTED()));
-                        }
-                        if extracted_file(&root, e).is_some() {
-                            ui.label(egui::RichText::new("✓").small().color(theme::ACCENT_GREEN()))
-                                .on_hover_text(self.i18n.t("gc_extracted"));
-                        }
-                        if resp.double_clicked() {
-                            add = Some(e.vpk_path.clone());
-                        }
-                        resp.on_hover_text(format!("{}\n{}", e.vpk_path, self.i18n.t("gc_row_tip")));
-                    });
-                }
-            });
+        if self.game_catalog.previews.enabled {
+            add = self.draw_game_grid(ui, &index, &rows, &in_flight);
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("gc_list")
+                .auto_shrink([false, false])
+                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                    for &i in &rows[range] {
+                        let e = &index.entries[i];
+                        ui.horizontal(|ui| {
+                            ui.set_height(row_h);
+                            let busy = in_flight.contains(&e.vpk_path);
+                            if busy {
+                                ui.add_sized([22.0, 18.0], egui::Spinner::new().size(12.0));
+                            } else if ui
+                                .add(icons::icon_button(&ctx, Icon::Add, 14.0, theme::ACCENT_BLUE()))
+                                .on_hover_text(self.i18n.t("gc_add_tip"))
+                                .clicked()
+                            {
+                                add = Some(e.vpk_path.clone());
+                            }
+                            let id = egui::Id::new(("gc_row", &e.vpk_path));
+                            let payload = if e.group.is_vfx() {
+                                LibPayload::GameVfx(e.vpk_path.clone())
+                            } else {
+                                LibPayload::GameModel(e.vpk_path.clone())
+                            };
+                            let resp = ui
+                                .dnd_drag_source(id, payload, |ui| {
+                                    ui.add(egui::Label::new(egui::RichText::new(&e.name)).selectable(false).truncate());
+                                })
+                                .response;
+                            if !e.owner.is_empty() && self.game_catalog.owner.is_none() {
+                                ui.label(egui::RichText::new(self.owner_label(&e.owner)).small().color(theme::TEXT_MUTED()));
+                            }
+                            if extracted_file(&root, e).is_some() {
+                                ui.label(egui::RichText::new("✓").small().color(theme::ACCENT_GREEN()))
+                                    .on_hover_text(self.i18n.t("gc_extracted"));
+                            }
+                            if resp.double_clicked() {
+                                add = Some(e.vpk_path.clone());
+                            }
+                            resp.on_hover_text(format!("{}\n{}", e.vpk_path, self.i18n.t("gc_row_tip")));
+                        });
+                    }
+                });
+        }
         if let Some(v) = add {
             self.place_game_asset(&v, None);
         }

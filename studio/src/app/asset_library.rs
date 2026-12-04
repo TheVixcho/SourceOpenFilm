@@ -144,7 +144,7 @@ impl StudioApp {
     }
 
     /// Thumbnail texture for an asset (loading it from cache or queueing generation).
-    fn lib_thumb(&mut self, ctx: &egui::Context, key: &Path, source: ThumbSource) -> Option<egui::TextureHandle> {
+    pub(crate) fn lib_thumb(&mut self, ctx: &egui::Context, key: &Path, source: ThumbSource) -> Option<egui::TextureHandle> {
         if let Some(st) = self.library.thumbs.get(key) {
             return match st {
                 ThumbState::Ready(t) => Some(t.clone()),
