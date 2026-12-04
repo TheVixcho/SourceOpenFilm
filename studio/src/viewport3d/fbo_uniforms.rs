@@ -1003,11 +1003,12 @@ impl ViewportRenderer {
             );
         }
         if let Some(loc) = gl.get_uniform_location(program, "u_emissive_factor") {
-            gl.uniform_3_f32(
+            gl.uniform_4_f32(
                 Some(&loc),
                 eff_emissive[0],
                 eff_emissive[1],
                 eff_emissive[2],
+                prim.emissive_albedo,
             );
         }
     }

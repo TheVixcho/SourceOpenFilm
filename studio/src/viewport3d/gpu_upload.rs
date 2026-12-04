@@ -100,6 +100,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 mat_name: p.mat_name,
                 base_color: p.base_color,
                 emissive_factor: p.emissive_factor,
+                emissive_albedo: p.emissive_albedo,
                 roughness_factor: p.roughness_factor,
                 metallic_factor: p.metallic_factor,
                 alpha_mode: p.alpha_mode,

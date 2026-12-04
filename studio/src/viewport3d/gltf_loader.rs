@@ -509,7 +509,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         vcs_q: u8,
         alpha_cutoff_q: u8,
         base_color_q: [u8; 4],
-        emissive_q: [u8; 3],
+        emissive_q: [u8; 4],
         rough_q: u8,
         metal_q: u8,
     }
@@ -532,6 +532,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         mat_name: String,
         base_color: [f32; 4],
         emissive_factor: [f32; 3],
+        emissive_albedo: f32,
         roughness_factor: f32,
         metallic_factor: f32,
         alpha_mode: i32,
@@ -632,6 +633,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 .normal_texture()
                 .map(|info| info.texture().source().index());
             let emissive_factor = mat.emissive_factor();
+            let emissive_albedo = super::hideout_env::vmat_self_illum_albedo(&mat);
             let roughness_factor = pbr.roughness_factor();
             let metallic_factor = pbr.metallic_factor();
             let (alpha_mode, alpha_cutoff) = match mat.alpha_mode() {
@@ -772,6 +774,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     mat_name,
                     base_color,
                     emissive_factor,
+                    emissive_albedo,
                     roughness_factor,
                     metallic_factor,
                     alpha_mode,
@@ -801,6 +804,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                         q8(base_color[3]),
                     ],
                     emissive_q: [
+                        q8(emissive_albedo),
                         q8(emissive_factor[0]),
                         q8(emissive_factor[1]),
                         q8(emissive_factor[2]),
@@ -829,6 +833,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                             mat_name,
                             base_color,
                             emissive_factor,
+                            emissive_albedo,
                             roughness_factor,
                             metallic_factor,
                             alpha_mode,
@@ -859,6 +864,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                         mat_name,
                         base_color,
                         emissive_factor,
+                        emissive_albedo,
                         roughness_factor,
                         metallic_factor,
                         alpha_mode,
@@ -980,6 +986,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                     mat_name,
                     base_color,
                     emissive_factor,
+                    emissive_albedo,
                     roughness_factor,
                     metallic_factor,
                     alpha_mode,
@@ -1021,6 +1028,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             mat_name: b.mat_name,
             base_color: b.base_color,
             emissive_factor: b.emissive_factor,
+            emissive_albedo: b.emissive_albedo,
             roughness_factor: b.roughness_factor,
             metallic_factor: b.metallic_factor,
             alpha_mode: b.alpha_mode,

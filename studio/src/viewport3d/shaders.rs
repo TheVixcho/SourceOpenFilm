@@ -424,7 +424,7 @@ uniform vec4 u_mat_extra;                // x = overlay_tiling_m, y = has_overla
 uniform vec3 u_emissive_overlay_tint;
 uniform vec3 u_fog_color;
 uniform vec4 u_fog_params;               // x = start_m, y = end_m, z = max_density, w = active
-uniform vec3 u_emissive_factor;
+uniform vec4 u_emissive_factor; // rgb tint, w = self-illum albedo factor
 uniform vec3 u_cam_pos;
 uniform int u_mode;
 uniform mat4 u_shadow_vp;
@@ -570,6 +570,12 @@ vec3 dl_multibounce_ao(float vis, vec3 albedo) {
 }
 
 // Ambient cube lookup with squared-component weights (Source 2 style), Y-up.
+// Source 2 self-illum colour: tint, blended toward the albedo by
+// g_flSelfIllumAlbedoFactor1 (Deadlock eyes glow in their iris colour).
+vec3 emissive_tint(vec3 lin_albedo) {
+    return u_emissive_factor.rgb * mix(vec3(1.0), lin_albedo, clamp(u_emissive_factor.w, 0.0, 1.0));
+}
+
 vec3 dl_amb_cube(vec3 d, vec3 ground, vec3 horizon, vec3 sky) {
     float y2 = d.y * d.y;
     return horizon * (1.0 - y2) + (d.y > 0.0 ? sky : ground) * y2;
@@ -785,7 +791,7 @@ void shade_main() {
         float ao = mix(1.0, orm.r, 0.85);
         float metallic = clamp(clamp(orm.b * u_mat_pbr.y, 0.0, 1.0) * u_layer_cb.z + u_layer_cb.w, 0.0, 1.0);
         float raw_rough = clamp(clamp(orm.g * u_mat_pbr.x, 0.0, 1.0) * u_layer_cb.x + u_layer_cb.y, 0.05, 1.0);
-        vec3 emissive = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.45 + emissive_ov;
+        vec3 emissive = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * emissive_tint(lin_albedo) * 1.45 + emissive_ov;
 
         bool is_env_pbr = (u_env_flags.y > 0.5 || game_lit) && (u_env_flags.z < 0.5);
         vec3 lit;
@@ -1197,7 +1203,7 @@ void shade_main() {
         vec3 paper = vec3(0.845, 0.807, 0.716);
         vec3 col = alb * shade;
         col = mix(col, paper * mix(0.55, 1.0, q), wash * 0.85);
-        vec3 emissive_st = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor + emissive_ov;
+        vec3 emissive_st = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * emissive_tint(lin_albedo) + emissive_ov;
         col += emissive_st * 0.8;
         frag_color = vec4(pow(clamp(col, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), out_alpha);
         return;
@@ -1258,7 +1264,7 @@ void shade_main() {
     }
 
     vec3 emissive_std = (u_mode != 2)
-        ? pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.35 + emissive_ov
+        ? pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * emissive_tint(lin_albedo) * 1.35 + emissive_ov
         : vec3(0.0);
     vec3 col = base * diff_acc + spec_acc + emissive_std;
     if (u_mode == 3) {

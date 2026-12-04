@@ -2,7 +2,9 @@
 //! `SOF_SHOT_MAP` (default `assets/maps/dl_hideout/dl_hideout.glb`), renders it
 //! from fixed cameras (`SOF_SHOT_CAMS="name:tx,ty,tz,yaw,pitch,dist;..."`, world
 //! space, map placed with the Lobby at the origin) to `<out_dir>/<name>.png`,
-//! prints the map lights and exits. The user's autosave is left untouched.
+//! prints the map lights and exits. `SOF_SHOT_MODEL=<glb>` also places that
+//! model at the origin (e.g. to check a hero's materials in the hideout).
+//! The user's autosave is left untouched.
 
 use crate::*;
 use std::sync::Mutex as StdMutex;
@@ -101,6 +103,16 @@ impl StudioApp {
                     vp.show_skeleton = false;
                 }
                 self.request_viewport_background(BackgroundKind::Env3D, Some(shot.map.clone()));
+                if let Some(model) = std::env::var_os("SOF_SHOT_MODEL").map(PathBuf::from) {
+                    if self.editor.active_model_glb.is_some() {
+                        self.editor.add_channel();
+                    }
+                    self.editor.set_active_model(Some(model));
+                    self.editor.char_pos = [0.0; 3];
+                    self.editor.char_rot_deg = [0.0; 3];
+                    self.editor.char_scale = 1.0;
+                    self.sync_editor_channel_pool();
+                }
                 shot.stage = 1;
             }
             1 => {

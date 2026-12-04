@@ -92,6 +92,22 @@ pub(super) struct MapMatRecipe {
 }
 
 /// Source 2 shader of a Source2Viewer-exported material (`extras.vmat.ShaderName`), lowercase.
+/// `g_flSelfIllumAlbedoFactor1` of a self-illuminated (`F_SELF_ILLUM`) Source 2
+/// material, from the `.vmat` Source2Viewer stores in the glTF extras; 0 otherwise.
+pub(super) fn vmat_self_illum_albedo(mat: &gltf::Material<'_>) -> f32 {
+    let Some(raw) = mat.extras().as_ref() else {
+        return 0.0;
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.get()) else {
+        return 0.0;
+    };
+    let vmat = &v["vmat"];
+    if vmat["IntParams"]["F_SELF_ILLUM"].as_i64().unwrap_or(0) == 0 {
+        return 0.0;
+    }
+    vmat["FloatParams"]["g_flSelfIllumAlbedoFactor1"].as_f64().unwrap_or(0.0).clamp(0.0, 1.0) as f32
+}
+
 pub(super) fn vmat_shader(mat: &gltf::Material<'_>) -> String {
     #[derive(serde::Deserialize)]
     struct Vmat {

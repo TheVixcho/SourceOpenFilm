@@ -630,6 +630,9 @@ struct CpuPrimitive {
     mat_name: String,
     base_color: [f32; 4],
     emissive_factor: [f32; 3],
+    /// Source 2 self-illum `g_flSelfIllumAlbedoFactor1`: how much the glow takes
+    /// the albedo colour (Deadlock eyes glow in their iris colour, not white).
+    emissive_albedo: f32,
     roughness_factor: f32,
     metallic_factor: f32,
     alpha_mode: i32,
@@ -739,6 +742,9 @@ struct GpuPrimitive {
     mat_name: String,
     base_color: [f32; 4],
     emissive_factor: [f32; 3],
+    /// Source 2 self-illum `g_flSelfIllumAlbedoFactor1`: how much the glow takes
+    /// the albedo colour (Deadlock eyes glow in their iris colour, not white).
+    emissive_albedo: f32,
     roughness_factor: f32,
     metallic_factor: f32,
     alpha_mode: i32,
