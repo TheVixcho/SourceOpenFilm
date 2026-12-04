@@ -871,6 +871,15 @@ def export_map_extras(
                             "is_npr": is_npr,
                             "vertex_color_strength": round(vcs, 3),
                         }
+                        # Layer 1 roughness / metalness contrast and brightness (the glTF export leaves
+                        # them out): saturate(x * contrast + (brightness - 0.5) * contrast + 0.5).
+                        cb = []
+                        for key in ("g_vLayerRoughnessContrastBrightness1", "g_vLayerMetalnessContrastBrightness1"):
+                            nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", kv.get(key) or "")
+                            c, b = ([float(x) for x in nums] + [1.0, 0.0][len(nums):])[:2] if nums else (1.0, 0.0)
+                            cb += [round(c, 4), round((b - 0.5) * c + 0.5, 4)]
+                        if cb != [1.0, 0.0, 1.0, 0.0]:
+                            rec["layer_cb"] = cb
                         if kv.get("F_WORLD_OVERLAY") == "1":
                             wo_vtex = _resolve_vtex(kv.get("TextureColorWorldOverlay", ""))
                             if wo_vtex:

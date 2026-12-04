@@ -369,6 +369,61 @@ def export_sky(cli: Path, map_vpk: Path, ents: list[dict], light_dir: Path) -> d
             "render_strength": brightness * 2 ** (b + rb)}
 
 
+def env_maps(ents: list[dict]) -> list[dict]:
+    """Box projected reflection cubemaps (env_combined_light_probe_volume, env_cubemap_box) in the order the game
+    blends them: highest indoor/outdoor level first, then the smaller box, then by array index. Studio axes and
+    metres like probe_volumes; `index` is the slice of the map's env_cubemap_array. After the deadlockrigs map
+    pipeline (tools/map_environment.py env_maps, GPL-3.0-or-later)."""
+    maps = []
+    for e in ents:
+        if e.get("classname") not in ("env_combined_light_probe_volume", "env_cubemap_box") or not _enabled(e):
+            continue
+        if not e.get("cubemaptexture") or e.get("customcubemaptexture") or "array_index" not in e:
+            continue
+        mins, maxs = _vec(e, "box_mins"), _vec(e, "box_maxs")
+        fwd, left, up = _axes(e.get("angles"))
+        maps.append({
+            "origin": to_studio(_vec(e, "origin"), UNIT),
+            "axes": [to_studio(fwd), to_studio(left), to_studio(up)],
+            "mins": [round(v * UNIT, 5) for v in mins],
+            "maxs": [round(v * UNIT, 5) for v in maxs],
+            "fade": [round(max(v, 0.0) * UNIT, 5) for v in _vec(e, "edge_fade_dists")],
+            "level": int(_num(e, "indoor_outdoor_level")),
+            "index": int(_num(e, "array_index")),
+        })
+    maps.sort(key=lambda m: (-m["level"], math.prod(b - a for a, b in zip(m["mins"], m["maxs"])), m["index"]))
+    return maps
+
+
+def export_env_maps(cli: Path, map_vpk: Path, slug: str, ents: list[dict], light_dir: Path) -> dict | None:
+    """Decompile the map's cubemap array (one equirect EXR per slice, Source2Viewer's `_fNN`) into
+    `lighting/cubemaps/` and list the boxes that use it."""
+    maps = env_maps(ents)
+    if not maps:
+        return None
+    out_dir = light_dir / "cubemaps"
+    tmp = light_dir / "_cubemaps_tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        subprocess.run([str(cli), "-i", str(map_vpk), "-f", f"maps/{slug}/cubemaps/env_cubemap_array.vtex_c", "-d",
+                        "-o", str(tmp)], capture_output=True, text=True, errors="replace", check=False)
+        slices = {}
+        for f in tmp.rglob("*.exr"):
+            m = re.search(r"_f(\d+)\.exr$", f.name)
+            if m:
+                slices[int(m.group(1))] = f
+        if not slices:
+            return None
+        shutil.rmtree(out_dir, ignore_errors=True)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for k, f in slices.items():
+            shutil.move(str(f), out_dir / f"slice_{k:02d}.exr")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    maps = [m for m in maps if m["index"] in slices]
+    return {"dir": "cubemaps", "slices": len(slices), "maps": maps} if maps else None
+
+
 def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ents_text: str) -> Path | None:
     """Decompile the lighting textures into `dest_dir/lighting/` and write `<slug>.map_lighting.json`."""
     ents = parse_vents(ents_text)
@@ -423,6 +478,7 @@ def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ent
         "cubemap_fog": cubemap_fog(ents),
         "volumetric_fog": volumetric_fog(ents),
         "sky": export_sky(cli, map_vpk, ents, light_dir),
+        "env_maps": export_env_maps(cli, map_vpk, slug, ents, light_dir),
     }
     out = dest_dir / f"{slug}.map_lighting.json"
     out.write_text(json.dumps(payload, indent=1), encoding="utf-8")

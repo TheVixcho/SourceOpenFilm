@@ -33,6 +33,7 @@ mod albedo_fx;
 mod game_fog;
 mod game_bloom;
 mod game_parallax;
+mod game_reflections;
 mod game_shadows;
 mod game_sky;
 mod game_lighting;
@@ -675,6 +676,8 @@ struct CpuScene {
     bloom_override: HashMap<String, f32>,
     /// environment_parallax_layered layers by lowercase material name.
     parallax: HashMap<String, game_parallax::ParallaxCpu>,
+    /// Layer 1 roughness / metalness (contrast, offset) remaps by lowercase material name.
+    layer_cb: HashMap<String, [f32; 4]>,
 }
 
 #[derive(Clone)]
@@ -750,6 +753,7 @@ struct GpuPrimitive {
     albedo_fx: Option<albedo_fx::AlbedoFx>,
     bloom_override: f32,
     parallax: Option<game_parallax::ParallaxGpu>,
+    layer_cb: [f32; 4],
 }
 
 struct GpuScene {
@@ -2522,12 +2526,13 @@ fn mesh_fs_source() -> String {
     MESH_FS.replacen(
         "out vec4 frag_color;\n",
         &format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\nout vec4 frag_color;\n",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\nout vec4 frag_color;\n",
             albedo_fx::ALBEDO_FX_GLSL,
             game_parallax::GAME_PARALLAX_GLSL,
             game_lighting::GAME_VIGNETTE_GLSL,
             game_sky::GAME_SKY_GLSL,
             game_lighting::GAME_LIGHTING_GLSL,
+            game_reflections::GAME_REFLECTIONS_GLSL,
             game_shadows::GAME_SHADOWS_GLSL,
             game_fog::GAME_FOG_GLSL
         ),

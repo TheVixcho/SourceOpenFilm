@@ -41,10 +41,12 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
     let albedo_fx_mats = cpu.albedo_fx;
     let bloom_mats = cpu.bloom_override;
     let parallax_mats = cpu.parallax;
+    let layer_cb_mats = cpu.layer_cb;
     let parallax_ok = unsafe { game_parallax::supported(gl) };
     let mut primitives = Vec::with_capacity(cpu.primitives.len());
     for p in cpu.primitives {
         let albedo_fx = albedo_fx_mats.get(&p.mat_name.to_ascii_lowercase()).copied();
+        let layer_cb = layer_cb_mats.get(&p.mat_name.to_ascii_lowercase()).copied().unwrap_or([1.0, 0.0, 1.0, 0.0]);
         let bloom_override = bloom_mats.get(&p.mat_name.to_ascii_lowercase()).copied().unwrap_or(0.0);
         let parallax = parallax_mats
             .get(&p.mat_name.to_ascii_lowercase())
@@ -104,6 +106,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 albedo_fx,
                 bloom_override,
                 parallax,
+                layer_cb,
                 morph_tex,
                 morph_slots,
                 morph_width,

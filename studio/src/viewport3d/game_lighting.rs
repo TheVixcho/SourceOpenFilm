@@ -10,7 +10,7 @@
 //! GPL-3.0-or-later), itself after ValveResourceFormat's renderer (MIT).
 
 use super::*;
-use super::{game_fog, game_sky};
+use super::{game_fog, game_reflections, game_sky};
 use half::f16;
 use serde::Deserialize;
 use std::io::{Read as _, Write as _};
@@ -138,15 +138,16 @@ struct LightingJson {
     cubemap_fog: Option<CubemapFog>,
     volumetric_fog: Option<game_fog::VolumetricFog>,
     sky: Option<game_sky::SkyJson>,
+    env_maps: Option<game_reflections::EnvMapsJson>,
 }
 
 /// CPU texture: RGB half floats or RGBA bytes, rows top-first, `d` slices.
 pub(super) struct CpuTex {
-    w: usize,
-    h: usize,
-    d: usize,
-    half: Option<Vec<u16>>,
-    bytes: Option<Vec<u8>>,
+    pub(super) w: usize,
+    pub(super) h: usize,
+    pub(super) d: usize,
+    pub(super) half: Option<Vec<u16>>,
+    pub(super) bytes: Option<Vec<u8>>,
 }
 
 pub(super) struct GameLightingCpu {
@@ -161,6 +162,7 @@ pub(super) struct GameLightingCpu {
     cubemap_fog: Option<CubemapFog>,
     volumetric_fog: Option<(game_fog::VolumetricFog, CpuTex)>,
     sky: Option<(game_sky::SkyJson, CpuTex)>,
+    refl: Option<game_reflections::ReflectionsCpu>,
 }
 
 pub(super) struct GameLightingGpu {
@@ -180,6 +182,8 @@ pub(super) struct GameLightingGpu {
     pub sky_size: [usize; 2],
     pub volumetric_fog: Option<game_fog::VolumetricFog>,
     pub fog_tex: Option<glow::NativeTexture>,
+    /// Box projected cubemap reflections.
+    pub refl: Option<game_reflections::ReflectionsGpu>,
 }
 
 impl GameLightingGpu {
@@ -188,7 +192,8 @@ impl GameLightingGpu {
     }
 
     pub(super) fn textures(&self) -> impl Iterator<Item = glow::NativeTexture> + '_ {
-        [self.dc_tex, self.band_tex, self.shadows_tex, self.atlas_tex, self.fog_tex, self.sky_tex].into_iter().flatten()
+        let refl = self.refl.as_ref().map(|r| [r.array, r.params]).into_iter().flatten();
+        [self.dc_tex, self.band_tex, self.shadows_tex, self.atlas_tex, self.fog_tex, self.sky_tex].into_iter().flatten().chain(refl)
     }
 }
 
@@ -237,6 +242,7 @@ pub(super) fn load(glb: &Path) -> Option<GameLightingCpu> {
         let tex = cached(&cache.join("sky.sofl"), &path, || load_exr_rgb(&path, 4096))?;
         Some((s, tex))
     });
+    let refl = j.env_maps.as_ref().and_then(|e| game_reflections::load(e, &dir));
     eprintln!(
         "[game lighting] {}: lightmap {:?} band {} shadows {} probes {} volumes, {} lights ({:.1}s)",
         glb.display(),
@@ -259,12 +265,13 @@ pub(super) fn load(glb: &Path) -> Option<GameLightingCpu> {
         cubemap_fog: j.cubemap_fog,
         volumetric_fog,
         sky,
+        refl,
     })
 }
 
 // ---------------------------------------------------------------- cache + decoding
 
-fn cached(cache: &Path, source: &Path, build: impl FnOnce() -> Option<CpuTex>) -> Option<CpuTex> {
+pub(super) fn cached(cache: &Path, source: &Path, build: impl FnOnce() -> Option<CpuTex>) -> Option<CpuTex> {
     let fresh = |c: &Path| -> bool {
         let (Ok(cm), Ok(sm)) = (std::fs::metadata(c), std::fs::metadata(source)) else { return false };
         match (cm.modified(), sm.modified()) {
@@ -332,7 +339,7 @@ fn factor_for(side: usize, max: usize) -> usize {
 }
 
 /// HDR RGB image, box-downsampled while decoding so an 8192² lightmap never sits in f32 whole.
-fn load_exr_rgb(path: &Path, max: usize) -> Option<CpuTex> {
+pub(super) fn load_exr_rgb(path: &Path, max: usize) -> Option<CpuTex> {
     struct Acc {
         w: usize,
         f: usize,
@@ -487,6 +494,7 @@ pub(super) unsafe fn upload(gl: &glow::Context, cpu: GameLightingCpu) -> GameLig
         sky: cpu.sky.map(|(s, _)| s),
         fog_tex: cpu.volumetric_fog.as_ref().and_then(|(_, t)| upload_3d(gl, t)),
         volumetric_fog: cpu.volumetric_fog.map(|(f, _)| f),
+        refl: cpu.refl.as_ref().filter(|_| game_reflections::supported(gl)).and_then(|r| game_reflections::upload(gl, r)),
     }
 }
 
@@ -538,6 +546,7 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
             gl.uniform_1_i32(Some(&l), 0);
         }
         bind_vignette(gl, program, false);
+        game_reflections::bind(gl, program, None);
         return;
     };
     bind_vignette(gl, program, true);
@@ -576,6 +585,7 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, g: O
     game_sky::bind(gl, program, g.sky_parts(), rot3, exp);
     bind_fog(gl, program, g, env_mat, scl);
     game_fog::bind_volumetric(gl, program, g.volumetric_fog.as_ref().zip(g.fog_tex));
+    game_reflections::bind(gl, program, g.refl.as_ref());
     if let Some(l) = loc("u_has_band") {
         gl.uniform_1_i32(Some(&l), i32::from(g.band_tex.is_some()));
     }

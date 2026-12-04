@@ -419,6 +419,7 @@ uniform int u_has_lightmaps;
 uniform vec4 u_base_color;
 uniform vec4 u_mat_pbr;                  // x = roughness_factor, y = metallic_factor, z = alpha_mode, w = alpha_cutoff
 uniform vec4 u_env_flags;                // x = is_flat_stub (1x1), y = is_baked_world, z = is_npr, w = is_glass
+uniform vec4 u_layer_cb;                 // layer 1 roughness (x * c + o), metalness (z * c + w)
 uniform vec4 u_mat_extra;                // x = overlay_tiling_m, y = has_overlay, z = vertex_color_strength, w = has_emissive_overlay
 uniform vec3 u_emissive_overlay_tint;
 uniform vec3 u_fog_color;
@@ -782,8 +783,8 @@ void shade_main() {
     if (u_mode == 4) {
         vec3 orm = texture(u_orm_tex, v_uv).rgb;
         float ao = mix(1.0, orm.r, 0.85);
-        float metallic = clamp(orm.b * u_mat_pbr.y, 0.0, 1.0);
-        float raw_rough = clamp(orm.g * u_mat_pbr.x, 0.05, 1.0);
+        float metallic = clamp(clamp(orm.b * u_mat_pbr.y, 0.0, 1.0) * u_layer_cb.z + u_layer_cb.w, 0.0, 1.0);
+        float raw_rough = clamp(clamp(orm.g * u_mat_pbr.x, 0.0, 1.0) * u_layer_cb.x + u_layer_cb.y, 0.05, 1.0);
         vec3 emissive = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * u_emissive_factor * 1.45 + emissive_ov;
 
         bool is_env_pbr = (u_env_flags.y > 0.5 || game_lit) && (u_env_flags.z < 0.5);
@@ -849,7 +850,22 @@ void shade_main() {
             vec3 e_avg = f0e + (1.0 - f0e) * 0.047619;
             vec3 e_multi = e_single * e_avg / (1.0 - e_avg * e_missing) * e_missing;
             vec3 e_diffuse = clamp(1.0 - e_single - e_multi, 0.0, 1.0);
-            lit = lin_albedo * (1.0 - metallic) * (irr * e_diffuse + direct) + irr * e_multi + spec_g + emissive * u_legacy_light_scale + par_emit;
+            // Box projected cubemaps (game_reflections.rs); rough lightmapped surfaces reflect
+            // the lightmap instead. Normalized by the diffuse luminance over what the cubemap saw.
+            float env_baked;
+            vec3 env_rad = game_env_radiance(v_world_pos, n, v, raw_rough, env_baked);
+            float lm_w = has_lm_uv ? clamp(raw_rough * 10.0 - 2.0, 0.0, 1.0) * (1.0 - metallic) : 0.0;
+            if (lm_w > 0.0) {
+                vec3 lm_r = game_lightmap(lm_uv, game_dominant_dir(n, v, raw_rough));
+                env_rad = mix(env_rad, lm_r, lm_w);
+                env_baked = mix(env_baked, dot(lm_r, vec3(0.2125, 0.7154, 0.0721)), lm_w);
+            }
+            float env_norm = env_baked > 1e-6 ? min(dot(irr, vec3(0.2125, 0.7154, 0.0721)) / env_baked, 1.0) : 1.0;
+            vec3 spec_env = env_rad * env_norm * e_single;
+            lit = lin_albedo * (1.0 - metallic) * (irr * e_diffuse + direct) + irr * e_multi + spec_g + spec_env + emissive * u_legacy_light_scale + par_emit;
+            if (u_game_debug == 19) { frag_color = vec4(spec_env * 2.0, 1.0); return; }
+            if (u_game_debug == 20) { float eb; lit = game_env_radiance(v_world_pos, n, v, 0.0, eb); }
+            if (u_game_debug == 21) { frag_color = vec4(vec3(raw_rough), 1.0); return; }
             if (u_game_debug == 1) lit = (irr + direct) * 0.18;
             if (u_game_debug == 2) { frag_color = vec4(has_lm_uv ? vec3(fract(v_uv1 * 64.0), v_uv1.x < 0.0 ? 1.0 : 0.0) : vec3(0.0, 0.0, 1.0), 1.0); return; }
             if (u_game_debug == 3) lit = game_probe(v_world_pos, n) * 0.18;

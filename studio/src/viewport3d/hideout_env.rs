@@ -87,6 +87,8 @@ pub(super) struct MapMatRecipe {
     pub(super) unlit_scale: f32,
     /// environment_parallax_layered shade and room layers.
     pub(super) parallax: Option<super::game_parallax::ParallaxCpu>,
+    /// Layer 1 roughness and metalness remap: (contrast, offset) each, saturate(x * c + o).
+    pub(super) layer_cb: Option<[f32; 4]>,
 }
 
 /// Source 2 shader of a Source2Viewer-exported material (`extras.vmat.ShaderName`), lowercase.
@@ -211,6 +213,7 @@ pub(super) fn load_map_material_recipes(
                     additive: val.get("additive").and_then(|v| v.as_bool()).unwrap_or(false),
                     unlit_scale: val.get("unlit_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
                     parallax: super::game_parallax::from_recipe(&val, base_dir, queue_sidecar),
+                    layer_cb: val.get("layer_cb").and_then(|v| serde_json::from_value(v.clone()).ok()),
                 },
             );
         }
