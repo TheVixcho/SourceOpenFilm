@@ -494,6 +494,8 @@ pub(crate) struct StudioApp {
     pub(crate) audio: audio::engine::AudioEngine,
     /// Game sounds / dialogue browser (Viewer → Sounds, Editor → Audio).
     pub(crate) sounds: app::audio_browser::SoundBrowser,
+    /// Every model / VFX of the game VPK for the Library (`Game (VPK)` source).
+    pub(crate) game_catalog: app::game_catalog::GameCatalog,
     /// Background Builder state + its own dedicated renderer (never Editor's).
     pub(crate) bg_builder: backgrounds::BackgroundBuilderState,
     pub(crate) bg_settings: Arc<Mutex<ViewportSettings>>,
@@ -729,6 +731,7 @@ impl StudioApp {
             mod_export: Default::default(),
             audio: Default::default(),
             sounds: Default::default(),
+            game_catalog: Default::default(),
             bg_builder: backgrounds::BackgroundBuilderState::default(),
             bg_settings,
             bg_renderer,

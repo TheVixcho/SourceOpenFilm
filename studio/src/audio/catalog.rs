@@ -75,6 +75,10 @@ pub fn hero_names(root: &Path) -> HashMap<String, String> {
         for h in list {
             if let (Some(code), Some(name)) = (h["codename"].as_str(), h["name"].as_str()) {
                 out.entry(code.to_string()).or_insert_with(|| name.to_string());
+                // The model folder too (`models/heroes_staging/archer/…` → Grey Talon).
+                if let Some(folder) = h["model"].as_str().and_then(|m| m.split('/').nth(2)).filter(|f| !f.contains('.')) {
+                    out.entry(folder.to_string()).or_insert_with(|| name.to_string());
+                }
             }
         }
     }

@@ -29,6 +29,9 @@ pub(crate) enum LibPayload {
     /// A model dressed in a saved Composition texture look (`texture_looks` key).
     ModelLook(PathBuf, String),
     Vfx(LocalParticleAsset),
+    /// A model / VFX of the game VPK, extracted on drop (`game_catalog`).
+    GameModel(String),
+    GameVfx(String),
 }
 
 pub(crate) enum ThumbState {
@@ -303,10 +306,23 @@ impl StudioApp {
                     .desired_width(f32::INFINITY),
             );
             ui.label(egui::RichText::new(self.i18n.t("lib2_hint")).small().color(theme::TEXT_MUTED()));
+            if self.library.cat != LibCat::Backgrounds {
+                ui.horizontal(|ui| {
+                    use super::game_catalog::LibSource;
+                    let src = &mut self.game_catalog.source;
+                    ui.selectable_value(src, LibSource::Mine, self.i18n.t("gc_src_mine"));
+                    ui.selectable_value(src, LibSource::Game, self.i18n.t("gc_src_game"))
+                        .on_hover_text(self.i18n.t("gc_src_game_tip"));
+                });
+            }
             if self.library.cat == LibCat::Characters {
                 self.draw_skin_import_button(ui);
             }
         });
+        if self.library.cat != LibCat::Backgrounds && self.game_catalog.source == super::game_catalog::LibSource::Game {
+            self.draw_game_catalog(ui);
+            return;
+        }
 
         // Build the card list for the current category.
         struct Card {
@@ -502,6 +518,9 @@ impl StudioApp {
                 self.editor.set_channel_texture_look(idx, Some(look));
                 self.sync_editor_channel_pool();
                 Self::push_log(&self.state, format!("Added {} with a saved texture look.", glb.display()));
+            }
+            LibPayload::GameModel(v) | LibPayload::GameVfx(v) => {
+                self.place_game_asset(&v, Some(pos));
             }
             LibPayload::Vfx(asset) => {
                 let end_f = self.editor.total_frames.max(60);

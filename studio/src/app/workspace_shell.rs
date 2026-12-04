@@ -455,6 +455,7 @@ impl eframe::App for StudioApp {
 
         self.poll_vpk_preview();
         self.update_audio();
+        self.update_game_catalog();
 
         // Advance Composition's dedicated Paint 3D viewport auto-rotate independently.
         if self.page == WorkspacePage::Composition && !self.show_settings {
