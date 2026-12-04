@@ -558,11 +558,12 @@ pub(super) fn extract_map_lights_and_particles(
 
     // 2. For `dl_hideout` without a companion `.map_fx.json`, supply our curated Lobby lighting & FX.
     // Only the map itself (not props extracted next to it), and only without baked game
-    // lighting: game-lit maps light themselves, and these positions are guesses.
+    // lighting: game-lit maps light themselves, and these positions are guesses. Companion
+    // layers named after the map (`dl_hideout.particle_models.glb`) are not the map.
     let is_map_itself = path
         .file_stem()
         .and_then(|s| s.to_str())
-        .is_some_and(|s| s.to_ascii_lowercase().contains("dl_hideout"));
+        .is_some_and(|s| !s.contains('.') && s.to_ascii_lowercase().contains("dl_hideout"));
     if is_map_itself && !has_companion_lights && super::game_lighting::lighting_json(path).is_none() {
         let (hi_lights, hi_parts) = build_hideout_lobby_fx();
         lights.extend(hi_lights);
