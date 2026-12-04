@@ -9,6 +9,7 @@ layout(location = 3) in vec4 a_joints;
 layout(location = 4) in vec4 a_weights;
 layout(location = 5) in vec4 a_color;
 layout(location = 6) in vec2 a_uv1;
+layout(location = 7) in vec2 a_uv2;
 
 uniform mat4 u_vp;
 uniform mat4 u_model;
@@ -58,6 +59,7 @@ out vec3 v_normal;
 out vec2 v_uv;
 out vec4 v_color;
 out vec2 v_uv1;
+out vec2 v_uv2;
 
 mat4 get_joint(int idx) {
     return mat4(
@@ -391,6 +393,7 @@ void main() {
     v_uv = a_uv;
     v_color = a_color;
     v_uv1 = (u_is_skinned == 1) ? vec2(-1.0) : a_uv1;
+    v_uv2 = (u_is_skinned == 1) ? vec2(0.0) : a_uv2;
     gl_Position = u_vp * world_pos;
 }
 "#;
@@ -401,6 +404,7 @@ in vec3 v_normal;
 in vec2 v_uv;
 in vec4 v_color;
 in vec2 v_uv1;
+in vec2 v_uv2;
 
 uniform sampler2D u_albedo;
 uniform sampler2D u_orm_tex;             // R = Baked AO, G = Roughness, B = Metallic
@@ -766,7 +770,7 @@ void shade_main() {
     if (u_par_on == 1) {
         // environment_parallax_layered: shade + room behind the glass (game_parallax.rs).
         float par_amount;
-        lin_albedo = game_parallax(lin_albedo, v_col_lin, v_uv, v_world_pos, geom_n, v, par_amount);
+        lin_albedo = game_parallax(lin_albedo, v_col_lin, v_uv, v_uv2, v_world_pos, geom_n, v, par_amount);
         par_emit = lin_albedo * par_amount;
         if (!game_lit) emissive_ov = par_emit;
     } else if (u_mat_extra.w > 0.5) {

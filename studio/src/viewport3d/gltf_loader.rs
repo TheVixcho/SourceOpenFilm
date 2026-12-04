@@ -635,6 +635,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let tex_name = img_idx.and_then(|i| tex_name_by_idx.get(&i).cloned().flatten());
             let is_blend_or_layer = is_blend_or_layer_material(&mat_name);
             let recipe = map_recipes.get(&mat_name.to_ascii_lowercase());
+            let uv2_view = recipe
+                .and_then(|r| r.parallax.as_ref())
+                .filter(|p| p.params.uses_uv2())
+                .and_then(|_| prim.get(&gltf::Semantic::TexCoords(1)))
+                .and_then(|a| AccView::from_accessor(a, &anim_source, 2));
             // alpha_mode 3 = additive unlit card; alpha_cutoff carries its brightness scale.
             // Opaque KHR_materials_unlit (Source 2 F_UNLIT, e.g. the hideout's storm clouds):
             // alpha_cutoff = -1 marks it (the cutoff is unused for opaque and blended materials;
@@ -891,6 +896,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                             uv: uv_arr,
                             color: col_arr,
                             uv1: uv1_arr,
+                            uv2: uv2_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]),
                         });
                         remap.insert(old_i, ni);
                         ni
@@ -927,6 +933,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                             uv: uv_arr,
                             color: col_arr,
                             uv1: uv1_arr,
+                            uv2: uv2_view.as_ref().map(|v| v.read_vec2(oi)).unwrap_or([0.0, 0.0]),
                         });
                         remap.insert(old_i, ni);
                         ni

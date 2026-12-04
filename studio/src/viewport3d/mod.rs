@@ -534,7 +534,8 @@ struct Vertex {
     color: [f32; 4],
 }
 
-/// Compact 56-byte vertex layout for static/unskinned meshes with `COLOR_0` and baked lightmap `TEXCOORD_2/1`.
+/// Compact 64-byte vertex layout for static/unskinned meshes with `COLOR_0`, baked lightmap `TEXCOORD_2/1`
+/// and (parallax windows only) the secondary `TEXCOORD_1`.
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct StaticVertex {
@@ -543,6 +544,8 @@ struct StaticVertex {
     uv: [f32; 2],
     color: [f32; 4],
     uv1: [f32; 2],
+    /// Second UV set of environment_parallax_layered layers (zero elsewhere).
+    uv2: [f32; 2],
 }
 
 

@@ -36,6 +36,8 @@ struct ParallaxJson {
     #[serde(default)]
     secondary_uv: [u8; 2],
     layer2_tex: Option<String>,
+    /// Constant room colour (RGB + glow alpha) when layer 3 has no texture.
+    layer3_const: Option<[f32; 4]>,
 }
 
 fn ones2() -> [f32; 2] {
@@ -58,6 +60,16 @@ pub(super) struct ParallaxParams {
     mean: [[f32; 3]; 2],
     /// Whether layer 3 has a texture.
     has_layer3: bool,
+    /// Layers 2 and 3 read the second UV set.
+    secondary: [bool; 2],
+    /// Room colour (sRGB) and glow alpha without a layer 3 texture.
+    room_const: [f32; 4],
+}
+
+impl ParallaxParams {
+    pub(super) fn uses_uv2(&self) -> bool {
+        self.secondary[0] || self.secondary[1]
+    }
 }
 
 /// A parallax material on the CPU: sidecar image indices plus its parameters.
@@ -85,11 +97,6 @@ pub(super) fn from_recipe(
         return None;
     }
     let j: ParallaxJson = serde_json::from_value(val.get("parallax")?.clone()).ok()?;
-    // Layers on the second UV set need TEXCOORD_1, which map vertices do not carry yet.
-    let uses_uv2 = (j.secondary_uv[0] != 0 && j.layer2_tex.is_some()) || (j.secondary_uv[1] != 0 && j.layer3_tex.is_some());
-    if uses_uv2 {
-        return None;
-    }
     let layer3_img = j.layer3_tex.as_deref().and_then(|t| queue(base_dir.join(t), 1024));
     let mask_img = j.mask_tex.as_deref().and_then(|t| queue(base_dir.join(t), 1024));
     let layer = |n: usize| {
@@ -108,6 +115,11 @@ pub(super) fn from_recipe(
             csb: [c2, c3],
             mean: j.mean,
             has_layer3: layer3_img.is_some(),
+            secondary: [
+                j.secondary_uv[0] != 0 && j.layer2_tex.is_some(),
+                j.secondary_uv[1] != 0 && j.layer3_tex.is_some(),
+            ],
+            room_const: j.layer3_const.unwrap_or([0.0; 4]),
         },
     })
 }
@@ -149,6 +161,9 @@ pub(super) unsafe fn bind(gl: &glow::Context, program: glow::NativeProgram, p: O
     let m = q.mean;
     v4("u_par_mean2", [m[0][0], m[0][1], m[0][2], 1.0]);
     v4("u_par_mean3", [m[1][0], m[1][1], m[1][2], if q.has_layer3 { 1.0 } else { 0.0 }]);
+    v4("u_par_room_const", q.room_const);
+    let sel = |b: bool| if b { 1.0 } else { 0.0 };
+    v4("u_par_uvsel", [sel(q.secondary[0]), sel(q.secondary[1]), 0.0, 0.0]);
     // Without a mask texture the surface is all glass (black = 0 in both channels).
     if let Some(l) = loc("u_par_has_mask") {
         gl.uniform_1_f32(Some(&l), if p.mask.is_some() { 1.0 } else { 0.0 });
@@ -169,6 +184,8 @@ uniform vec4 u_par_csb2;           // contrast, saturation, brightness, vertex c
 uniform vec4 u_par_csb3;
 uniform vec4 u_par_mean2;          // texture mean (contrast pivot)
 uniform vec4 u_par_mean3;          // w: layer 3 present
+uniform vec4 u_par_room_const;     // room colour (sRGB) + glow alpha without a layer 3 texture
+uniform vec4 u_par_uvsel;          // x, y: layer 2 / 3 on the second UV set
 
 // The layer's UV moved back along the view ray, its tangent-space slope clamped to the limit.
 vec2 par_uv(vec2 uv, vec3 t, vec3 b, vec3 n, vec3 to_eye, float depth, float limit) {
@@ -185,29 +202,40 @@ vec3 par_csb(vec3 c, vec4 csb, vec3 mean) {
 
 // Composite the facade albedo with the shade and room layers. Returns the new albedo and
 // writes the self-illumination amount (the lighting adds albedo x amount).
-vec3 game_parallax(vec3 albedo, vec3 paint, vec2 uv, vec3 p, vec3 n, vec3 to_eye, out float amount) {
+// Unit tangent and bitangent of a UV set from screen derivatives.
+void par_frame(vec2 uv, vec3 p, vec3 n, out vec3 t, out vec3 b) {
     vec3 dp1 = dFdx(p), dp2 = dFdy(p);
     vec2 duv1 = dFdx(uv), duv2 = dFdy(uv);
     vec3 p2 = cross(dp2, n), p1 = cross(n, dp1);
-    vec3 t = p2 * duv1.x + p1 * duv2.x;
-    vec3 b = p2 * duv1.y + p1 * duv2.y;
+    t = p2 * duv1.x + p1 * duv2.x;
+    b = p2 * duv1.y + p1 * duv2.y;
     t = t / max(length(t), 1e-12);
     b = b / max(length(b), 1e-12);
-    vec2 uv2 = par_uv(uv, t, b, n, to_eye, u_par_geo.x, u_par_geo.z);
-    vec2 uv3 = par_uv(uv, t, b, n, to_eye, u_par_geo.y, u_par_geo.w);
+}
+
+vec3 game_parallax(vec3 albedo, vec3 paint, vec2 uv, vec2 uv_b, vec3 p, vec3 n, vec3 to_eye, out float amount) {
+    vec3 ta, ba, tb, bb;
+    par_frame(uv, p, n, ta, ba);
+    par_frame(uv_b, p, n, tb, bb);
+    bool s2 = u_par_uvsel.x > 0.5, s3 = u_par_uvsel.y > 0.5;
+    vec2 base2 = s2 ? uv_b : uv, base3 = s3 ? uv_b : uv;
+    vec2 uv2 = par_uv(base2, s2 ? tb : ta, s2 ? bb : ba, n, to_eye, u_par_geo.x, u_par_geo.z);
+    vec2 uv3 = par_uv(base3, s3 ? tb : ta, s3 ? bb : ba, n, to_eye, u_par_geo.y, u_par_geo.w);
     // Mip by the surface UV: the parallax shift jumps between neighbours at grazing angles.
     vec2 gx = dFdx(uv), gy = dFdy(uv);
+    vec2 gx2 = s2 ? dFdx(uv_b) : gx, gy2 = s2 ? dFdy(uv_b) : gy;
+    vec2 gx3 = s3 ? dFdx(uv_b) : gx, gy3 = s3 ? dFdy(uv_b) : gy;
 
-    vec4 s = textureGrad(u_emissive_overlay_tex, uv2, gx, gy);
+    vec4 s = textureGrad(u_emissive_overlay_tex, uv2, gx2, gy2);
     vec3 shade = par_csb(pow(max(s.rgb, vec3(0.0)), vec3(2.2)), u_par_csb2, u_par_mean2.rgb);
     shade = mix(shade, shade * paint, u_par_csb2.w);
-    vec4 r = textureGrad(u_par_layer3, uv3, gx, gy);
+    vec4 r = u_par_mean3.w > 0.5 ? textureGrad(u_par_layer3, uv3, gx3, gy3) : u_par_room_const;
     vec3 room = par_csb(pow(max(r.rgb, vec3(0.0)), vec3(2.2)), u_par_csb3, u_par_mean3.rgb);
     room = mix(room, room * paint, u_par_csb3.w);
-    float room_a = u_par_mean3.w > 0.5 ? r.a : 0.0;
+    float room_a = r.a;
 
     float facade = u_par_has_mask > 0.5 ? textureGrad(u_par_mask, uv, gx, gy).r : 0.0;
-    float cover = u_par_has_mask > 0.5 ? textureGrad(u_par_mask, uv2, gx, gy).g : 0.0;
+    float cover = u_par_has_mask > 0.5 ? textureGrad(u_par_mask, uv2, gx2, gy2).g : 0.0;
     float through = 1.0 - facade;
     float room_seen = through * (1.0 - cover);
     const vec3 LUM = vec3(0.2126, 0.7152, 0.0722);
