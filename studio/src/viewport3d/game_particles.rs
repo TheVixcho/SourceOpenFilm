@@ -6,7 +6,7 @@
 //! mode, then fogged and tonemapped by the game chain like every other surface.
 //!
 //! Left out: model, light and projected renderers, distortion and colour lookup layers, soft particle
-//! feathering, the size clamp, and sorting the alpha blended cards.
+//! feathering and the size clamp. Alpha blended cards are sorted back to front each frame.
 
 use super::glow::{self, HasContext};
 use glam::{Mat4, Quat, Vec3};
@@ -340,24 +340,60 @@ pub(super) unsafe fn draw(
     if draws.is_empty() {
         return;
     }
-    // Opaque-ish alpha cards first, additive after (order inside a group is the bake's).
-    draws.sort_by_key(|d| (p.materials[d.0].blend == 1, d.0));
-
+    // Expand every draw's quads into camera-facing vertices.
     let total_quads: usize = draws.iter().map(|d| d.3).sum();
-    let mut out = std::mem::take(&mut p.scratch);
-    out.clear();
-    out.reserve(total_quads * 4 * DRAWN_FLOATS);
+    let mut placed = std::mem::take(&mut p.scratch);
+    placed.clear();
+    placed.reserve(total_quads * 4 * DRAWN_FLOATS);
     let qf = BAKED_FLOATS * 4;
-    for &(_, facing, first, quads) in &draws {
+    // (material, first placed quad, quads, mean view depth)
+    let mut runs: Vec<(usize, usize, usize, f32)> = Vec::with_capacity(draws.len());
+    let mut at = 0usize;
+    for &(mat, facing, first, quads) in &draws {
+        let mut depth = 0.0f32;
         for q in first..first + quads {
             for c in 0..4 {
                 let b = &p.verts[q * qf + c * BAKED_FLOATS..q * qf + (c + 1) * BAKED_FLOATS];
                 let w = place(b, facing, &env, rot, scl, cam);
-                out.extend_from_slice(&[w.x, w.y, w.z]);
-                out.extend_from_slice(&b[13..26]);
+                depth += (w - cam.pos).dot(cam.forward);
+                placed.extend_from_slice(&[w.x, w.y, w.z]);
+                placed.extend_from_slice(&b[13..26]);
             }
         }
+        runs.push((mat, at, quads, depth / (quads.max(1) * 4) as f32));
+        at += quads;
     }
+    // Alpha blended cards (smoke, dust) back to front, each draw's quads too; then
+    // mod2x and additive, which do not depend on order, grouped by material.
+    let alpha = |mat: usize| p.materials[mat].blend != 1 && p.materials[mat].blend != 5;
+    runs.sort_by(|a, b| {
+        let (aa, ba) = (alpha(a.0), alpha(b.0));
+        ba.cmp(&aa).then_with(|| if aa { b.3.total_cmp(&a.3) } else { a.0.cmp(&b.0) })
+    });
+    let qv = 4 * DRAWN_FLOATS;
+    let mut out: Vec<f32> = Vec::with_capacity(placed.len());
+    let mut order: Vec<(f32, usize)> = Vec::new();
+    for &(mat, start, quads, _) in &runs {
+        let chunk = &placed[start * qv..(start + quads) * qv];
+        if alpha(mat) && quads > 1 {
+            order.clear();
+            order.extend((0..quads).map(|q| {
+                let v = &chunk[q * qv..(q + 1) * qv];
+                let c = (0..4).fold(Vec3::ZERO, |acc, k| {
+                    acc + Vec3::new(v[k * DRAWN_FLOATS], v[k * DRAWN_FLOATS + 1], v[k * DRAWN_FLOATS + 2])
+                });
+                ((c * 0.25 - cam.pos).dot(cam.forward), q)
+            }));
+            order.sort_by(|a, b| b.0.total_cmp(&a.0));
+            for &(_, q) in &order {
+                out.extend_from_slice(&chunk[q * qv..(q + 1) * qv]);
+            }
+        } else {
+            out.extend_from_slice(chunk);
+        }
+    }
+    p.scratch = placed;
+    let draws: Vec<(usize, usize)> = runs.iter().map(|r| (r.0, r.2)).collect();
 
     gl.use_program(Some(program));
     gl.bind_vertex_array(Some(p.vao));
@@ -383,7 +419,7 @@ pub(super) unsafe fn draw(
         let mat = draws[i].0;
         let mut quads = 0;
         while i < draws.len() && draws[i].0 == mat {
-            quads += draws[i].3;
+            quads += draws[i].1;
             i += 1;
         }
         let m = p.materials[mat].clone();
@@ -394,7 +430,6 @@ pub(super) unsafe fn draw(
     gl.bind_vertex_array(None);
     gl.depth_mask(true);
     gl.blend_func(glow::SRC_ALPHA, glow::ONE_MINUS_SRC_ALPHA);
-    p.scratch = out;
 }
 
 pub(super) const GAME_PARTICLE_VS: &str = r#"#version 330 core

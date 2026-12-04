@@ -158,7 +158,8 @@ impl ViewportRenderer {
                     g.use_editor_channels,
                     g.active_channel_id,
                     if g.use_editor_channels {
-                        g.editor_channels.clone()
+                        // SOF_SKIP=entities: drop the map's entity layers (look comparisons).
+                        g.editor_channels.iter().filter(|c| !(c.all_anims && dbg_skip("entities"))).cloned().collect()
                     } else {
                         Vec::new()
                     },
@@ -2354,7 +2355,7 @@ impl ViewportRenderer {
 
 
 
-/// Development aid: `SOF_SKIP=shadow,particles,blend` skips those passes.
+/// Development aid: `SOF_SKIP=shadow,particles,blend,characters,entities` skips those passes / channels.
 fn dbg_skip(what: &str) -> bool {
     std::env::var("SOF_SKIP").is_ok_and(|v| v.split(',').any(|w| w == what))
 }
