@@ -2,6 +2,7 @@
 //! export capture queue, settings/auto-updater, and cross-platform tool discovery.
 
 pub(crate) mod asset_library;
+pub(crate) mod audio_browser;
 pub(crate) mod background_builder;
 pub(crate) mod color_page;
 pub(crate) mod dev_shot;

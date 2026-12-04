@@ -731,6 +731,7 @@ impl StudioApp {
             ViewerTab::Library => self.draw_library_tab(ui),
             ViewerTab::BrowseVpk => self.draw_browse_vpk_tab(ui, busy),
             ViewerTab::Sources => self.draw_sources_tab(ui, busy),
+            ViewerTab::Sounds => self.draw_sounds_tab(ui),
         }
     }
 

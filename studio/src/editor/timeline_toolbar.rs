@@ -342,7 +342,9 @@ pub(super) fn handle_timeline_shortcuts(ui: &egui::Ui, ed: &mut EditorState) {
     }
     let del_pressed = ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
     if del_pressed {
-        if ed.selected_fx.is_some() {
+        if ed.selected_audio.is_some() {
+            ed.delete_selected_audio();
+        } else if ed.selected_fx.is_some() {
             ed.delete_selected_fx();
         } else if ed.selected_key.is_some() {
             ed.delete_selected_key();

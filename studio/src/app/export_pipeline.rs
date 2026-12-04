@@ -311,6 +311,10 @@ impl StudioApp {
             None
         };
 
+        let audio = match (export.format, frames.first(), frames.last()) {
+            (ExportFormat::Video, Some(&a), Some(&b)) => crate::audio::mix_inputs(&self.editor.audio_clips, &root, a, b, fps as f32),
+            _ => Vec::new(),
+        };
         self.export_job = Some(ExportJob {
             format: export.format,
             video_kind: export.video_kind,
@@ -326,6 +330,7 @@ impl StudioApp {
             single_frame,
             frozen_camera,
             done_capturing: false,
+            audio,
         });
         Self::push_log(&self.state, ">> Export: capturing Editor frames...");
     }
@@ -467,10 +472,24 @@ impl StudioApp {
                         ));
                         let pattern = job.frames_dir.join("frame_%04d.png");
                         let mut cmd = Command::new(&ffmpeg);
-                        cmd.args(["-y", "-framerate", &job.fps.to_string(), "-i"])
-                            .arg(&pattern)
-                            .args(&codec)
-                            .arg(&out_path);
+                        cmd.args(["-y", "-framerate", &job.fps.to_string(), "-i"]).arg(&pattern);
+                        if !job.audio.is_empty() {
+                            // Timeline audio: trim / delay / mix every clip, the video sets the length.
+                            let total_s = job.frames.len() as f32 / job.fps.max(1) as f32;
+                            cmd.args(crate::audio::mix_input_args(&job.audio));
+                            let acodec: &[&str] = match job.video_kind {
+                                ExportVideoKind::Webm => &["-c:a", "libopus", "-b:a", "160k"],
+                                ExportVideoKind::Mov => &["-c:a", "pcm_s16le"],
+                                ExportVideoKind::Mp4 => &["-c:a", "aac", "-b:a", "192k"],
+                            };
+                            cmd.arg("-filter_complex")
+                                .arg(crate::audio::mix_filter(&job.audio, 1, total_s))
+                                .args(["-map", "0:v", "-map", "[aout]"])
+                                .args(acodec)
+                                .arg("-t")
+                                .arg(format!("{total_s:.4}"));
+                        }
+                        cmd.args(&codec).arg(&out_path);
                         let out = cmd.output().map_err(|e| e.to_string())?;
                         if !out.status.success() {
                             return Err(String::from_utf8_lossy(&out.stderr).to_string());

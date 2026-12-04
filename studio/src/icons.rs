@@ -128,6 +128,8 @@ material_icons! {
     Keyboard => "keyboard",
     ViewTimeline => "view_timeline",
     VideoSettings => "video_settings",
+    VolumeUp => "volume_up",
+    GraphicEq => "graphic_eq",
 }
 
 /// Lazily upload & cache a Material Symbol texture in egui's context memory.

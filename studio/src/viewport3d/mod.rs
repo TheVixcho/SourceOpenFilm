@@ -41,7 +41,7 @@ mod game_particles;
 mod gltf_loader;
 mod gpu_upload;
 pub mod face_arkit;
-mod face_keys;
+pub(crate) mod face_keys;
 mod face_pieces;
 pub mod ik;
 mod npr_material;

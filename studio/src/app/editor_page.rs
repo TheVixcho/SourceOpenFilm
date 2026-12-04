@@ -61,6 +61,8 @@ impl StudioApp {
                     editor::draw_tool_panel_header(ui, &mut self.editor, &self.i18n);
                     if self.editor.sub_tab == editor::EditorSubTab::Library {
                         self.draw_editor_library(ui, inp.local_glbs, inp.local_maps, inp.local_particles);
+                    } else if self.editor.sub_tab == editor::EditorSubTab::Audio {
+                        self.draw_editor_audio_panel(ui);
                     } else {
                         let mut vp_guard = self.viewport_settings.lock().unwrap();
                         actions.push(draw_editor_tool_panel(
@@ -263,6 +265,9 @@ impl StudioApp {
             }
             EditorAction::ApplySavedBackground(bg) => {
                 self.apply_saved_background_to_editor(&bg);
+            }
+            EditorAction::DropSound(drop, frame, lane) => {
+                self.drop_sound_on_timeline(drop, frame, lane);
             }
             EditorAction::PlaceInLobby(env_origin) => {
                 self.editor.env_pos = env_origin;

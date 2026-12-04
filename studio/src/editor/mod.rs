@@ -29,6 +29,7 @@ mod timeline_toolbar;
 mod timeline_ui;
 mod timeline_view;
 mod tool_rail;
+pub mod audio_track;
 mod vfx_panel;
 
 pub use left_panel::{draw_editor_tool_panel, draw_model_parts_ui};
@@ -133,6 +134,8 @@ pub enum EditorSubTab {
     Environment,
     Camera,
     Effects,
+    /// Game sounds / dialogue browser and the timeline's audio clips.
+    Audio,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -289,6 +292,12 @@ pub struct EditorState {
     /// Light whose handle is selected (clicking its row or its handle), so the
     /// handle is highlighted and the panel can scroll it into view.
     pub selected_light: Option<usize>,
+    /// Sounds on the timeline (game audio / dialogue / imported files).
+    pub audio_clips: Vec<crate::audio::AudioClip>,
+    /// Selected audio clip (by id).
+    pub selected_audio: Option<u64>,
+    pub audio_drag: Option<audio_track::AudioDrag>,
+    pub next_audio_id: u64,
 }
 
 /// Per-model channel state (Editor multi-model). Each character/model has its
@@ -434,6 +443,10 @@ impl Default for EditorState {
             drag_bone: None,
             light_drag: None,
             selected_light: None,
+            audio_clips: Vec::new(),
+            selected_audio: None,
+            audio_drag: None,
+            next_audio_id: 1,
         }
     }
 }
@@ -1253,7 +1266,11 @@ pub struct EditorProject {
     pub color_grade: Option<crate::color::ColorGrade>,
     /// Timeline FX on the 3D environment.
     #[serde(default)]
-    pub env_fx_clips: Vec<effects::FxClip>,    /// The map's lights live in `lights` (copied on map load).
+    pub env_fx_clips: Vec<effects::FxClip>,
+    /// Audio clips of the timeline.
+    #[serde(default)]
+    pub audio_clips: Vec<crate::audio::AudioClip>,
+    /// The map's lights live in `lights` (copied on map load).
     #[serde(default)]
     pub map_lights_as_custom: bool,
 }
@@ -1366,6 +1383,7 @@ impl EditorState {
             active_channel: self.active_channel,
             color_grade: None,
             env_fx_clips: self.env_fx_clips.clone(),
+            audio_clips: self.audio_clips.clone(),
             map_lights_as_custom: false,
         }
     }
@@ -1385,6 +1403,10 @@ impl EditorState {
         self.env_rot_y = p.env_rot_y;
         self.env_scale = p.env_scale;
         self.env_fx_clips = p.env_fx_clips.clone();
+        self.audio_clips = p.audio_clips.clone();
+        self.selected_audio = None;
+        self.audio_drag = None;
+        self.next_audio_id = self.audio_clips.iter().map(|c| c.id + 1).max().unwrap_or(1);
         self.selected_fx = None;
         self.fx_drag = None;
         self.last_xform_frame = -1;
@@ -1500,6 +1522,8 @@ pub enum EditorAction {
     ApplySavedBackground(crate::backgrounds::SavedBackgroundRef),
     /// Re-copy the 3D map's own lights into the editable Lights list.
     ResetMapLights,
+    /// A sound was dropped on the timeline at `(frame, audio lane)`.
+    DropSound(audio_track::SoundDrop, i32, Option<u32>),
 }
 
 

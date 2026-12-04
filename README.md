@@ -15,11 +15,13 @@ Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**
   - Browse and extract Deadlock heroes, props, and playable maps (including massive `.gltf` maps like `dl_midtown.vpk` with real-time progress bar and compacted static batching).
   - Independent real-time 3D OpenGL preview viewport with 444+ animations.
   - **Custom hero skins:** *Editor → Library → Characters → Import skin…* takes a skin mod `.vpk` (or the `.zip` it ships in), the same files Deadlock Mod Manager installs into `game/citadel/addons/`. The mod is only read and copied into the project, and each hero it changes appears as "hero · skin" with its own textures, materials and model, ready to use like any other character.
+  - **Game sounds & dialogue** (*Viewer → Sounds*): every sound in the game (95k+), grouped into dialogue per hero, abilities, weapons, music, ambience, UI… with search. Play any of them, and it's extracted on the fly to `assets/sounds/` as the original mp3 / wav.
 - **Editor (Video-Editor Style Multi-Channel 3D Workspace)**
   - **Persistent Multi-Model Channels:** add multiple heroes, props, or maps; switching channels or clicking a 3D model in the viewport never reloads GPU assets or resets the camera.
   - **Direct 3D Manipulation:** toggle **Move Model** to get a Blender-style gizmo on the active model (coloured X/Y/Z arrows to move along an axis, rings to rotate, a centre circle to move freely; the selected light gets the arrows too, and the selected bone gets the rotation rings in the Editor and the Animator), or hold `Alt + Drag` anytime to drag models directly in the 3D viewport (`Shift + Drag` for vertical height), plus **Place at Camera** to drop the active model dead-center into your current camera view inside huge maps.
   - **Deadlock Illustrated Visual Mode:** hero shading ported from the NPR path of Deadlock's own `pbr.vfx` (stepped wrapped diffuse, stepped "bounce" ambient with transmissive tint, quantized GGX specular, light-driven rim, multi-bounce AO), the filmic tonemapper from `basepostprocess_deadlock.vpost`, SSAO, exposure and bloom, with presets and Graphics Quality sliders in Editor → Shaders.
   - **Multi-Track Timeline:** Animation Clips (split, trim, drag, duplicate), Bone & Facial Keyframes, Camera Keyframes, Light Keyframes, 3D Particles (`.vpcf_c` + presets), Image / 3D Map Backgrounds, and self-contained `.sofedit.json` project save/load.
+  - **Audio tracks:** *Editor → Audio* lists the game's sounds and your own mp3 / wav / ogg / flac files. Drag one onto the timeline's audio lanes (or press +). Clips can be moved, trimmed and muted, with a volume per clip, and the waveform is drawn on the clip. They play in sync with the timeline and are mixed into video exports.
   - **Per-Model FX & Movement Keys:** exposure, contrast, saturation, temperature, hue and tint clips on each model's FX lane (plus an Environment lane), all keyframeable; position/rotation/scale keyframes (`K`) with Linear / Smooth / Hold easing.
   - **Library:** video-editor style thumbnail grid of backgrounds, characters, props and VFX — drag a card into the viewport to place it.
   - **Skins & texture looks per character:** in *Character*, pick the hero's *Skin* (default or any imported skin mod) and its *Textures* (game textures, your Composition draft or any saved preset). Every model in the scene keeps its own look, and the look is saved with the project. Saved presets also show up in the Library as "hero · preset" cards.
@@ -75,16 +77,16 @@ You still only need **Python 3**, **Source2Viewer-CLI** (placed in `tools/source
   ```bash
   sudo apt update
   sudo apt install -y build-essential pkg-config python3 blender ffmpeg \
-    libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+    libasound2-dev libgtk-3-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
     libxkbcommon-dev libgl1-mesa-dev
   ```
 - **Arch / CachyOS / Manjaro:**
   ```bash
-  sudo pacman -S --needed base-devel pkgconf python blender ffmpeg gtk3 mesa
+  sudo pacman -S --needed base-devel pkgconf python blender ffmpeg alsa-lib gtk3 mesa
   ```
 - **Fedora:**
   ```bash
-  sudo dnf install -y gcc pkg-config python3 blender ffmpeg gtk3-devel mesa-libGL-devel
+  sudo dnf install -y gcc pkg-config python3 blender ffmpeg alsa-lib-devel gtk3-devel mesa-libGL-devel
   ```
 
 ### 2. Clone & install Source2Viewer-CLI

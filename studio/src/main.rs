@@ -4,6 +4,7 @@
 //! live in focused submodules (`app/`, `viewport3d/`, `editor/`, `animator/`, `composition.rs`).
 
 mod animator;
+mod audio;
 mod app;
 mod backgrounds;
 mod color;
@@ -256,6 +257,8 @@ pub(crate) struct ExportJob {
     pub(crate) frozen_camera: Option<CameraKeyframe>,
     /// True once all frames are captured and encoding should start.
     pub(crate) done_capturing: bool,
+    /// Timeline audio clips mixed into a video export.
+    pub(crate) audio: Vec<audio::MixInput>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,6 +269,8 @@ pub(crate) enum ViewerTab {
     BrowseVpk,
     /// VPK clone / asset folder configuration (moved here from Settings).
     Sources,
+    /// Game sounds and character dialogue (listen, extract, send to the Editor).
+    Sounds,
 }
 
 /// Category filter for the library and VPK explorer.
@@ -485,6 +490,10 @@ pub(crate) struct StudioApp {
     pub(crate) comp_section: CompositionSection,
     /// Composition → Mod export settings and last result.
     pub(crate) mod_export: app::mod_export_ui::ModExportUi,
+    /// Audio output (sound previews + Editor timeline audio).
+    pub(crate) audio: audio::engine::AudioEngine,
+    /// Game sounds / dialogue browser (Viewer → Sounds, Editor → Audio).
+    pub(crate) sounds: app::audio_browser::SoundBrowser,
     /// Background Builder state + its own dedicated renderer (never Editor's).
     pub(crate) bg_builder: backgrounds::BackgroundBuilderState,
     pub(crate) bg_settings: Arc<Mutex<ViewportSettings>>,
@@ -718,6 +727,8 @@ impl StudioApp {
             show_deadlock_style_bar: false,
             comp_section: CompositionSection::Textures,
             mod_export: Default::default(),
+            audio: Default::default(),
+            sounds: Default::default(),
             bg_builder: backgrounds::BackgroundBuilderState::default(),
             bg_settings,
             bg_renderer,
@@ -727,6 +738,7 @@ impl StudioApp {
             state,
         };
         app.refresh_workspace();
+        audio::set_project_root(&app.root());
         app.bg_builder.saved = backgrounds::list_saved_backgrounds(&app.root());
         app.color.refresh_presets(&app.root());
         // Hard safety: if a clone already exists, lock onto it immediately so no

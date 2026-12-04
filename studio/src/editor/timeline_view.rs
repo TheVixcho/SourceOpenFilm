@@ -155,6 +155,9 @@ pub struct TrackLayout {
     pub env: RowGeom,
     pub camera_y: f32,
     pub particle_y: f32,
+    /// First audio lane and the number of audio lanes (each `base_h` tall).
+    pub audio_y: f32,
+    pub audio_lanes: usize,
     /// Global row height (environment / camera / particles).
     pub base_h: f32,
     /// Bottom of the last row.
@@ -162,7 +165,7 @@ pub struct TrackLayout {
 }
 
 /// Lay out every row starting at `top`. `channels` = `(track_scale, collapsed)`.
-pub fn layout_tracks(top: f32, base_h: f32, channels: &[(f32, bool)]) -> TrackLayout {
+pub fn layout_tracks(top: f32, base_h: f32, channels: &[(f32, bool)], audio_lanes: usize) -> TrackLayout {
     let fx_h = fx_height(base_h);
     let mut y = top;
     let mut rows = Vec::with_capacity(channels.len());
@@ -179,13 +182,32 @@ pub fn layout_tracks(top: f32, base_h: f32, channels: &[(f32, bool)]) -> TrackLa
     let env = RowGeom::new(y, base_h, fx_h);
     let camera_y = env.bottom + GAP_ROW;
     let particle_y = camera_y + base_h + GAP_ROW;
+    let audio_lanes = audio_lanes.max(1);
+    let audio_y = particle_y + base_h + GAP_ROW;
     TrackLayout {
         channels: rows,
         env,
         camera_y,
         particle_y,
+        audio_y,
+        audio_lanes,
         base_h,
-        bottom: particle_y + base_h,
+        bottom: audio_y + audio_lanes as f32 * (base_h + GAP_ROW) - GAP_ROW,
+    }
+}
+
+impl TrackLayout {
+    /// Top of audio lane `lane`.
+    pub fn audio_lane_y(&self, lane: usize) -> f32 {
+        self.audio_y + lane as f32 * (self.base_h + GAP_ROW)
+    }
+
+    /// Audio lane under screen `y` (clamped to the lanes, `None` above them).
+    pub fn audio_lane_at(&self, y: f32) -> Option<usize> {
+        if y < self.audio_y - GAP_ROW {
+            return None;
+        }
+        Some((((y - self.audio_y) / (self.base_h + GAP_ROW)).floor().max(0.0) as usize).min(self.audio_lanes))
     }
 }
 
@@ -242,7 +264,7 @@ mod tests {
 
     #[test]
     fn layout_respects_collapse_and_scale() {
-        let l = layout_tracks(0.0, 28.0, &[(1.0, false), (2.0, false), (1.0, true)]);
+        let l = layout_tracks(0.0, 28.0, &[(1.0, false), (2.0, false), (1.0, true)], 2);
         assert_eq!(l.channels[0].h, 28.0);
         assert_eq!(l.channels[1].h, 56.0);
         assert_eq!(l.channels[2].h, COLLAPSED_H);
@@ -251,6 +273,9 @@ mod tests {
         assert!(l.channels[1].y > l.channels[0].bottom);
         assert!(l.env.y > l.channels[2].bottom);
         assert!(l.particle_y > l.camera_y);
-        assert_eq!(l.bottom, l.particle_y + 28.0);
+        assert!(l.audio_y > l.particle_y + 28.0);
+        assert_eq!(l.bottom, l.audio_lane_y(1) + 28.0);
+        assert_eq!(l.audio_lane_at(l.audio_lane_y(1) + 3.0), Some(1));
+        assert_eq!(l.audio_lane_at(l.particle_y), None);
     }
 }

@@ -10,7 +10,7 @@ pub const RAIL_W: f32 = 48.0;
 const RAIL_ICON: f32 = 22.0;
 
 /// Tools in rail order: tab, icon, i18n key of the name.
-pub const RAIL_TOOLS: [(EditorSubTab, Icon, &str); 8] = [
+pub const RAIL_TOOLS: [(EditorSubTab, Icon, &str); 9] = [
     (EditorSubTab::Library, Icon::VideoLibrary, "ed_sub_library"),
     (EditorSubTab::Character, Icon::Groups, "ed_sub_character"),
     (EditorSubTab::Bones, Icon::Skeleton, "ed_sub_bones"),
@@ -19,6 +19,7 @@ pub const RAIL_TOOLS: [(EditorSubTab, Icon, &str); 8] = [
     (EditorSubTab::Environment, Icon::Landscape, "ed_sub_environment"),
     (EditorSubTab::Camera, Icon::PhotoCamera, "ed_sub_camera"),
     (EditorSubTab::Effects, Icon::AutoAwesome, "ed_sub_effects"),
+    (EditorSubTab::Audio, Icon::VolumeUp, "ed_sub_audio"),
 ];
 
 fn tool_entry(tab: EditorSubTab) -> (Icon, &'static str) {

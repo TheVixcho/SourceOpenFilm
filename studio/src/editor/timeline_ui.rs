@@ -316,7 +316,8 @@ pub fn draw_editor_timeline(
         .map(|ci| ed.channels.get(ci).map(|c| (c.track_scale, c.collapsed)).unwrap_or((1.0, false)))
         .collect();
     let base_h = track_height(ed.track_zoom);
-    let rows_h = layout_tracks(0.0, base_h, &specs).bottom;
+    let audio_lanes = super::audio_track::lane_count(ed) + usize::from(ed.audio_drag.is_some());
+    let rows_h = layout_tracks(0.0, base_h, &specs, audio_lanes).bottom;
 
     let mut action = EditorAction::None;
     egui::ScrollArea::vertical()
@@ -326,7 +327,7 @@ pub fn draw_editor_timeline(
             let avail_w = ui.available_width().max(320.0);
             let content_h = (RULER_H + 4.0 + rows_h + 8.0).max(ui.available_height());
             let (rect, response) = ui.allocate_exact_size(Vec2::new(avail_w, content_h), Sense::click_and_drag());
-            let layout = layout_tracks(rect.top() + RULER_H + 4.0, base_h, &specs);
+            let layout = layout_tracks(rect.top() + RULER_H + 4.0, base_h, &specs, audio_lanes);
             action = draw_tracks_canvas(ui, ed, particles, i18n, rect, &response, &layout, fps);
         });
     action
@@ -434,9 +435,22 @@ fn draw_tracks_canvas(
         fx_rects.iter().rev().find(|(_, r)| r.expand(1.5).contains(pos)).copied()
     };
 
+    // Audio clips (and sounds dropped from a browser) take priority over the other tracks.
+    let audio_busy = super::audio_track::interact(
+        ui,
+        ed,
+        response,
+        layout,
+        &tv,
+        track_rect.left(),
+        &in_ruler,
+        fps as f32,
+        &mut action,
+    );
+
     // Effect clip drag: grab body to move, edges to trim (takes priority over other tracks).
     let mut fx_consumed = false;
-    if response.drag_started_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+    if !audio_busy && response.drag_started_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
         let press = ui
             .input(|i| i.pointer.press_origin())
             .or_else(|| response.interact_pointer_pos());
@@ -495,7 +509,7 @@ fn draw_tracks_canvas(
             ed.fx_drag = None;
         }
     }
-    let fx_dragging = fx_consumed || ed.fx_drag.is_some();
+    let fx_dragging = audio_busy || fx_consumed || ed.fx_drag.is_some();
 
     // Snap a candidate frame to frame 1, playhead, or neighboring clip boundaries (unless Alt is held).
     let alt_held = ui.input(|i| i.modifiers.alt);
@@ -711,8 +725,8 @@ fn draw_tracks_canvas(
     }
 
     // Clicks on effect clips / the environment lane select them for the Effects panel.
-    let mut fx_click = false;
-    if response.clicked_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
+    let mut fx_click = audio_busy;
+    if !audio_busy && response.clicked_by(egui::PointerButton::Primary) && track_rect.width() > 10.0 {
         if let Some(pos) = response.interact_pointer_pos() {
             if in_ruler(pos) {
                 if pos.x >= track_rect.left() {
@@ -1208,6 +1222,8 @@ fn draw_tracks_canvas(
             Color32::WHITE,
         );
     }
+
+    super::audio_track::paint(ui, ed, layout, &tv, track_rect, visible, &crate::audio::project_root(), fps as f32);
 
     // Playhead line through the rows.
     let playhead_col = Color32::from_rgb(245, 95, 75);

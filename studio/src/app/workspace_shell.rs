@@ -454,6 +454,7 @@ impl eframe::App for StudioApp {
         }
 
         self.poll_vpk_preview();
+        self.update_audio();
 
         // Advance Composition's dedicated Paint 3D viewport auto-rotate independently.
         if self.page == WorkspacePage::Composition && !self.show_settings {
@@ -884,6 +885,7 @@ impl eframe::App for StudioApp {
                         let tabs: Vec<crate::ui_kit::Tab<ViewerTab>> = [
                             (ViewerTab::Library, Icon::ViewInAr, "tab_library"),
                             (ViewerTab::BrowseVpk, Icon::DeployedCode, "tab_browse_vpk"),
+                            (ViewerTab::Sounds, Icon::GraphicEq, "tab_sounds"),
                             (ViewerTab::Sources, Icon::Sync, "tab_sources"),
                         ]
                         .into_iter()

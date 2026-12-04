@@ -339,6 +339,19 @@ pub(super) fn draw_track_headers(
             }
         }
     }
+    let sel_lane = ed.selected_audio.and_then(|id| ed.audio_clips.iter().find(|c| c.id == id)).map(|c| c.lane as usize);
+    for lane in 0..layout.audio_lanes {
+        let title = format!("{} {}", i18n.t("ed_track_audio"), lane + 1);
+        let key = format!("ed_track_audio_{lane}");
+        let y = layout.audio_lane_y(lane);
+        let hl = sel_lane == Some(lane);
+        if let Some(r) = shared_header(ui, &painter, clip, col, y, layout.base_h, Icon::VolumeUp, Color32::from_rgb(90, 175, 220), &title, hl, &key) {
+            if r.on_hover_text(i18n.t("tl_open_panel_tip")).clicked() {
+                ed.sub_tab = EditorSubTab::Audio;
+                ed.tool_panel_open = true;
+            }
+        }
+    }
     action
 }
 

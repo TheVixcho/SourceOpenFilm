@@ -168,7 +168,7 @@ pub fn draw_editor_tool_panel(
         .auto_shrink([false, false])
         .show(ui, |ui| match ed.sub_tab {
             // Drawn by the app (needs thumbnails & renderers): see `draw_editor_library`.
-            EditorSubTab::Library => {}
+            EditorSubTab::Library | EditorSubTab::Audio => {}
             EditorSubTab::Character => {
                 // --- Video-Editor Model Channels (zero-reload persistent layers) ---
                 ui.horizontal(|ui| {

@@ -85,6 +85,9 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `app/asset_library.rs` | Editor → Library: thumbnail grid (backgrounds, characters, props, VFX), drag & drop onto the viewport, background thumbnail renderer + `assets/_thumbs/` cache. |
 | `app/skin_import.rs` | Characters library *Import skin…*: runs `extract-skin` on a mod `.vpk`/`.zip`, and labels skin models (`<hero>/skins/<skin>/<hero>.glb`) as "hero · skin" everywhere models are listed. |
 | `editor/texture_looks.rs` | Per-channel looks in the Editor: *Skin* (swap to another variant of the hero, clips kept) and *Textures* (game / Composition draft / saved preset), saved in `.sofedit.json`. |
+| `audio/` | Audio: `catalog.rs` (cached index of the VPK's `sounds/**.vsnd_c`, grouped by kind / hero; on-demand extraction to `assets/sounds/` as mp3 / wav; importing the user's own files), `engine.rs` (rodio playback: one-shot preview plus the timeline voice synced to the playhead), and `mod.rs` (`AudioClip`, decode/waveform cache, ffmpeg mix for video export). |
+| `app/audio_browser.rs` | Sound browser UI: *Viewer → Sounds* and *Editor → Audio* (game sounds, the user's files, the timeline's clips with volume / mute). |
+| `editor/audio_track.rs` | Audio lanes of the Editor timeline: drawing (waveform), move / trim / change lane, and drops from the sound browsers (`EditorAction::DropSound`). |
 | `app/mod_export_ui.rs` | Composition → *Mod (.vpk)*: export the character's edited textures as a Deadlock mod (`renders/mods/<name>/pak01_dir.vpk`). |
 | `modding/vtex.rs` | Patch compiled `.vtex_c` textures: decode, regenerate mips, re-encode (BC7/DXT1/DXT5/RGBA, pure Rust) with header and layout kept byte-identical. |
 | `modding/mod_export.rs` | Mod build: find each edited texture's `.vtex_c` (skin mod first, then the base clone), patch it, carry a skin's other files over, `--vpk_create`. |
