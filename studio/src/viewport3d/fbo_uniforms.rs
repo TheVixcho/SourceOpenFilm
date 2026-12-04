@@ -932,6 +932,7 @@ impl ViewportRenderer {
             );
         }
         albedo_fx::bind(gl, program, prim.albedo_fx.as_ref());
+        game_parallax::bind(gl, program, prim.parallax.as_ref(), black_tex);
         if let Some(loc) = gl.get_uniform_location(program, "u_bloom_override") {
             gl.uniform_1_f32(Some(&loc), prim.bloom_override);
         }

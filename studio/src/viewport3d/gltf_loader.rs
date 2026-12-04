@@ -400,6 +400,8 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     let lightmap_irr_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048) };
     let lightmap_sh_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048) };
     let map_recipes = load_map_material_recipes(path, &mut queue_sidecar);
+    let parallax_map: HashMap<String, super::game_parallax::ParallaxCpu> =
+        map_recipes.iter().filter_map(|(k, r)| r.parallax.clone().map(|p| (k.clone(), p))).collect();
 
     // 2. Scene graph nodes + ITERATIVE topological order (safe for 30,000+ node maps).
     let node_count = anim_source.doc.nodes().len();
@@ -1662,6 +1664,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         npr_mats: super::npr_material::load_npr_materials(path),
         albedo_fx: albedo_fx_map,
         bloom_override: bloom_map,
+        parallax: parallax_map,
     })
 }
 

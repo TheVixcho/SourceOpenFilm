@@ -40,10 +40,20 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
     let npr_mats = cpu.npr_mats;
     let albedo_fx_mats = cpu.albedo_fx;
     let bloom_mats = cpu.bloom_override;
+    let parallax_mats = cpu.parallax;
+    let parallax_ok = unsafe { game_parallax::supported(gl) };
     let mut primitives = Vec::with_capacity(cpu.primitives.len());
     for p in cpu.primitives {
         let albedo_fx = albedo_fx_mats.get(&p.mat_name.to_ascii_lowercase()).copied();
         let bloom_override = bloom_mats.get(&p.mat_name.to_ascii_lowercase()).copied().unwrap_or(0.0);
+        let parallax = parallax_mats
+            .get(&p.mat_name.to_ascii_lowercase())
+            .filter(|_| parallax_ok && p.emissive_overlay_img_idx.is_some())
+            .map(|c| game_parallax::ParallaxGpu {
+                layer3: c.layer3_img.and_then(|i| image_tex_map.get(&i).copied()),
+                mask: c.mask_img.and_then(|i| image_tex_map.get(&i).copied()),
+                params: c.params,
+            });
         let npr = if npr_mats.is_empty() {
             None
         } else {
@@ -93,6 +103,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
                 npr,
                 albedo_fx,
                 bloom_override,
+                parallax,
                 morph_tex,
                 morph_slots,
                 morph_width,

@@ -12,6 +12,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from map_parallax import finish_parallax, parallax_recipe  # noqa: E402
+
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "paths.json"
 
 
@@ -837,7 +840,7 @@ def export_map_extras(
                         base = raw_ref.strip().replace("\\", "/")
                         low = base.lower()
                         stem_key = re.sub(
-                            r"_(?:colorworldoverlay|color2|color3|selfillummask2|layer3selfillummask|revealmask2|tintmask1)\.[a-z0-9]+$",
+                            r"_(?:colorworldoverlay|color2|color3|selfillummask2|layer3selfillummask|revealmask2|tintmask1|mask1|mask2)\.[a-z0-9]+$",
                             "",
                             low,
                         )
@@ -888,6 +891,9 @@ def export_map_extras(
                                 rec["emissive_overlay_tex"] = f"map_tex/{Path(em2_vtex).stem}.png"
                                 etint = _parse_vec3(kv.get("g_vEmissiveTint2")) or [1.0, 0.80, 0.65]
                                 rec["emissive_overlay_tint"] = [round(c, 3) for c in etint]
+                            par = parallax_recipe(kv, _resolve_vtex, needed_vtex)
+                            if par:
+                                rec["parallax"] = par
                         elif "environment_blend" in shader and kv.get("TextureColor1", "").startswith("["):
                             # Material whose Layer 1 is a flat color vector (1x1 stub in GLB): grab Layer 2 texture!
                             l2_vtex = _resolve_vtex(em2_ref)
@@ -918,6 +924,7 @@ def export_map_extras(
                         for png in tex_tmp.rglob("*.png"):
                             _resize_png_cap(png, dest_dir / "map_tex" / f"{png.stem}.png", 1024)
 
+                    finish_parallax(recipes, dest_dir)
                     if recipes:
                         (dest_dir / f"{asset_name}.map_materials.json").write_text(
                             json.dumps(recipes, indent=2), encoding="utf-8"

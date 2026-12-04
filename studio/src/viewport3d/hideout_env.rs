@@ -85,6 +85,8 @@ pub(super) struct MapMatRecipe {
     pub(super) additive: bool,
     /// `g_flUnlitAdditiveScale1` brightness multiplier for additive cards.
     pub(super) unlit_scale: f32,
+    /// environment_parallax_layered shade and room layers.
+    pub(super) parallax: Option<super::game_parallax::ParallaxCpu>,
 }
 
 /// Source 2 shader of a Source2Viewer-exported material (`extras.vmat.ShaderName`), lowercase.
@@ -208,6 +210,7 @@ pub(super) fn load_map_material_recipes(
                     layer2_img_idx,
                     additive: val.get("additive").and_then(|v| v.as_bool()).unwrap_or(false),
                     unlit_scale: val.get("unlit_scale").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
+                    parallax: super::game_parallax::from_recipe(&val, base_dir, queue_sidecar),
                 },
             );
         }

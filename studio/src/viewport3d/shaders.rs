@@ -745,7 +745,14 @@ void shade_main() {
     }
 
     vec3 emissive_ov = vec3(0.0);
-    if (u_mat_extra.w > 0.5) {
+    vec3 par_emit = vec3(0.0);
+    if (u_par_on == 1) {
+        // environment_parallax_layered: shade + room behind the glass (game_parallax.rs).
+        float par_amount;
+        lin_albedo = game_parallax(lin_albedo, v_col_lin, v_uv, v_world_pos, geom_n, v, par_amount);
+        par_emit = lin_albedo * par_amount;
+        if (!game_lit) emissive_ov = par_emit;
+    } else if (u_mat_extra.w > 0.5) {
         vec4 em_ov = texture(u_emissive_overlay_tex, v_uv);
         emissive_ov = pow(max(em_ov.rgb, vec3(0.0)), vec3(2.2)) * u_emissive_overlay_tint * (em_ov.a * 2.6);
     }
@@ -821,7 +828,7 @@ void shade_main() {
             vec3 e_avg = f0e + (1.0 - f0e) * 0.047619;
             vec3 e_multi = e_single * e_avg / (1.0 - e_avg * e_missing) * e_missing;
             vec3 e_diffuse = clamp(1.0 - e_single - e_multi, 0.0, 1.0);
-            lit = lin_albedo * (1.0 - metallic) * (irr * e_diffuse + direct) + irr * e_multi + spec_g + emissive * u_legacy_light_scale;
+            lit = lin_albedo * (1.0 - metallic) * (irr * e_diffuse + direct) + irr * e_multi + spec_g + emissive * u_legacy_light_scale + par_emit;
             if (u_game_debug == 1) lit = (irr + direct) * 0.18;
             if (u_game_debug == 2) { frag_color = vec4(has_lm_uv ? vec3(fract(v_uv1 * 64.0), v_uv1.x < 0.0 ? 1.0 : 0.0) : vec3(0.0, 0.0, 1.0), 1.0); return; }
             if (u_game_debug == 3) lit = game_probe(v_world_pos, n) * 0.18;
@@ -1098,7 +1105,7 @@ void shade_main() {
             lit = mix(lit, u_fog_color, fog_f);
         }
 
-        float ga = (game_lit && u_mat_pbr.z < 1.5 && u_env_flags.w < 0.5 && out_alpha > 0.999) ? game_bloom_alpha(lin_albedo, emissive) : out_alpha;
+        float ga = (game_lit && u_mat_pbr.z < 1.5 && u_env_flags.w < 0.5 && out_alpha > 0.999) ? game_bloom_alpha(lin_albedo, emissive + par_emit) : out_alpha;
         frag_color = vec4(game_lit ? game_finish(lit, v_world_pos) : dl_tonemap(lit), ga);
         return;
     }
