@@ -81,15 +81,21 @@ impl EditorState {
     /// Rotate `bone` by a screen drag (`dx`, `dy` pixels). `world_rot` is the
     /// bone's current world rotation, `cam_right` / `cam_up` the camera axes.
     pub fn pose_bone_from_drag(&mut self, bone: &str, world_rot: Quat, cam_right: Vec3, cam_up: Vec3, dx: f32, dy: f32) {
+        let sens = 0.009;
+        let q_world = Quat::from_axis_angle(cam_up.normalize_or_zero(), dx * sens)
+            * Quat::from_axis_angle(cam_right.normalize_or_zero(), dy * sens);
+        self.rotate_bone_world(bone, world_rot, q_world);
+    }
+
+    /// Turn a bone by a world-space rotation (the gizmo's rings, screen drags), keyed at the current frame and
+    /// held to the bone's limits when those are on.
+    pub fn rotate_bone_world(&mut self, bone: &str, world_rot: Quat, q_world: Quat) {
         let frame = self.current_frame.round() as i32;
         let old = self
             .bone_keyframes
             .get(bone)
             .map(|tr| eval_bone_delta(tr, self.current_frame))
             .unwrap_or_default();
-        let sens = 0.009;
-        let q_world = Quat::from_axis_angle(cam_up.normalize_or_zero(), dx * sens)
-            * Quat::from_axis_angle(cam_right.normalize_or_zero(), dy * sens);
         let rw = world_rot.normalize();
         // Conjugate the world rotation into the bone's local frame.
         let dq = rw.inverse() * q_world * rw;

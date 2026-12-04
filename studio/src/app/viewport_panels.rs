@@ -9,6 +9,8 @@ use app::transform_gizmo::{self, Gizmo, Handle as GizmoHandle, Mode as GizmoMode
 enum GizmoTarget {
     Channel,
     Light(usize),
+    /// Index into the projected bones.
+    Bone(usize),
 }
 
 impl StudioApp {
@@ -359,8 +361,9 @@ impl StudioApp {
                 let shift_held = ui.input(|i| i.modifiers.shift);
 
                 // ── Transform gizmo (Blender style): the active model in Move mode gets
-                // axis arrows, rotation rings and a free-move centre; a selected point
-                // light gets the arrows and the centre. It owns any drag that starts on it.
+                // axis arrows, rotation rings and a free-move centre; the selected bone gets
+                // the rings (bones pose by turning); a selected point light gets the arrows
+                // and the centre. It owns any drag that starts on it.
                 let gizmo_target: Option<(GizmoTarget, glam::Vec3, GizmoMode)> = if !editor_mode {
                     None
                 } else if self.editor.move_model_mode
@@ -370,6 +373,13 @@ impl StudioApp {
                         .is_some_and(|id| channel_gizmos.iter().any(|g| g.id == id && !g.is_large_env))
                 {
                     Some((GizmoTarget::Channel, glam::Vec3::from(self.editor.char_pos), GizmoMode::MoveRotate))
+                } else if let Some(i) = self
+                    .editor
+                    .selected_bone
+                    .as_deref()
+                    .and_then(|name| proj_bones.iter().position(|b| b.name == name))
+                {
+                    Some((GizmoTarget::Bone(i), glam::Vec3::from(proj_bones[i].world_pos), GizmoMode::Rotate))
                 } else {
                     self.editor
                         .selected_light
@@ -377,7 +387,15 @@ impl StudioApp {
                         .and_then(|i| vp.lights.get(i).map(|l| (GizmoTarget::Light(i), glam::Vec3::from(l.pos), GizmoMode::Move)))
                 };
                 let gizmo = gizmo_target.and_then(|(_, origin, mode)| {
-                    let (vpm, _) = app::background_builder::camera_matrices(&vp, render_rect.width() / render_rect.height().max(1.0));
+                    // The matrix the last frame was painted with (exact), else the same camera rebuilt.
+                    let vpm = self
+                        .viewport_renderer
+                        .as_ref()
+                        .and_then(|r| r.lock().ok())
+                        .and_then(|r| r.last_view_proj())
+                        .unwrap_or_else(|| {
+                            app::background_builder::camera_matrices(&vp, render_rect.width() / render_rect.height().max(1.0)).0
+                        });
                     Gizmo::new(vpm, render_rect, origin, mode)
                 });
                 let gizmo_key = egui::Id::new("editor_gizmo_drag");
@@ -403,6 +421,12 @@ impl StudioApp {
                                     self.editor.char_pos[k] += d[k];
                                 }
                             }
+                            (GizmoTarget::Bone(i), GizmoHandle::Ring(axis)) => {
+                                let b = &proj_bones[i];
+                                let turn = glam::Quat::from_axis_angle(transform_gizmo::axis(axis), g.drag_rotate(axis, prev, pos));
+                                self.editor.rotate_bone_world(&b.name, glam::Quat::from_array(b.world_rot), turn);
+                            }
+                            (GizmoTarget::Bone(_), _) => {}
                             (GizmoTarget::Light(i), _) => {
                                 let d = g.drag_move(handle, prev, pos);
                                 if let Some(l) = vp.lights.get_mut(i) {
@@ -1319,8 +1343,51 @@ impl StudioApp {
                 Vec::new()
             };
 
+            // Rotation rings on the selected bone (Blender style): drag a ring to turn the bone
+            // about that world axis. They own any drag that starts on them.
+            let bone_gizmo = if face_pins_active {
+                None
+            } else {
+                self.animator.selected_bone.as_deref().and_then(|name| {
+                    let b = proj_bones.iter().find(|b| b.name == name)?;
+                    let vpm = self.viewport_renderer.as_ref()?.lock().ok()?.last_view_proj()?;
+                    let g = Gizmo::new(vpm, rect, glam::Vec3::from(b.world_pos), GizmoMode::Rotate)?;
+                    Some((b.name.clone(), b.world_rot, g))
+                })
+            };
+            let an_gizmo_key = egui::Id::new("animator_gizmo_drag");
+            let mut an_gizmo_drag: Option<GizmoHandle> = ui.data(|d| d.get_temp(an_gizmo_key)).flatten();
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                an_gizmo_drag = press.and_then(|p| bone_gizmo.as_ref()?.2.hit(p));
+                if an_gizmo_drag.is_some() {
+                    self.animator.push_undo();
+                }
+            }
+            if !ui.input(|i| i.pointer.primary_down()) || bone_gizmo.is_none() {
+                an_gizmo_drag = None;
+            }
+            if let (Some(handle), Some((name, wr, g))) = (an_gizmo_drag, bone_gizmo.as_ref()) {
+                if let (GizmoHandle::Ring(axis), Some(pos)) =
+                    (handle, response.interact_pointer_pos().filter(|_| response.dragged_by(egui::PointerButton::Primary)))
+                {
+                    let prev = pos - response.drag_delta();
+                    let turn = glam::Quat::from_axis_angle(transform_gizmo::axis(axis), g.drag_rotate(axis, prev, pos));
+                    self.animator.rotate_bone_world(name, glam::Quat::from_array(*wr), turn);
+                }
+                ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(handle));
+            }
+            ui.data_mut(|d| d.insert_temp(an_gizmo_key, an_gizmo_drag));
+            let an_gizmo_hover = if an_gizmo_drag.is_none() {
+                response.hover_pos().and_then(|p| bone_gizmo.as_ref()?.2.hit(p))
+            } else {
+                None
+            };
+            let on_bone_gizmo = an_gizmo_drag.is_some()
+                || response.interact_pointer_pos().and_then(|p| bone_gizmo.as_ref()?.2.hit(p)).is_some();
+
             // Click near a joint dot to select that bone directly on the 3D character (Pose mode)
-            if !face_pins_active && self.animator.show_joint_handles && response.clicked() {
+            if !face_pins_active && self.animator.show_joint_handles && response.clicked() && !on_bone_gizmo {
                 if let Some(click_pos) = response.interact_pointer_pos() {
                     if let Some((best_name, _, _, _, _)) = visible_joints
                         .iter()
@@ -1360,7 +1427,7 @@ impl StudioApp {
 
             // Latch the joint under the cursor when a posing drag begins, and
             // select it so the side-panel inspector follows the 3D selection.
-            if pose_input && response.drag_started_by(egui::PointerButton::Primary) {
+            if pose_input && an_gizmo_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
                 let press = response.interact_pointer_pos();
                 if let Some(name) = press.and_then(|p| joint_at(p, 22.0)) {
                     self.animator.drag_bone = Some(name.clone());
@@ -1377,6 +1444,7 @@ impl StudioApp {
             }
 
             let bone_drag_active = self.animator.active_face_pin.is_none()
+                && an_gizmo_drag.is_none()
                 && self.animator.drag_bone.is_some()
                 && response.dragged_by(egui::PointerButton::Primary);
 
@@ -1410,6 +1478,8 @@ impl StudioApp {
                     self.animator.pose_bone_from_drag(&bone, wr, right, up, delta.x, delta.y);
                 }
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            } else if an_gizmo_drag.is_some() {
+                // Handled above (bone rotation rings).
             } else if response.dragged() {
                 let delta = response.drag_delta();
                 let pan_btn = response.dragged_by(egui::PointerButton::Secondary)
@@ -1649,6 +1719,13 @@ impl StudioApp {
                             crate::theme::font_mono_compact(),
                             egui::Color32::WHITE,
                         );
+                    }
+                }
+
+                if let Some((_, _, ref g)) = bone_gizmo {
+                    g.paint(&ui.painter_at(rect), an_gizmo_hover, an_gizmo_drag);
+                    if let Some(h) = an_gizmo_hover {
+                        ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(h));
                     }
                 }
 

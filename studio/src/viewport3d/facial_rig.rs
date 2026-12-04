@@ -451,5 +451,7 @@ pub struct ProjectedBone {
     pub depth: f32,
     /// Bone world rotation (x, y, z, w) — used for screen-space bone posing.
     pub world_rot: [f32; 4],
+    /// Joint world position (the rotation gizmo's centre).
+    pub world_pos: [f32; 3],
 }
 

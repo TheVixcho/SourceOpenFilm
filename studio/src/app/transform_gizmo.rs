@@ -35,6 +35,18 @@ pub(crate) enum Mode {
     MoveRotate,
     /// Arrows and the centre circle only (lights, points).
     Move,
+    /// Rings only (bones, which pose by turning).
+    Rotate,
+}
+
+impl Mode {
+    fn rings(self) -> bool {
+        self != Mode::Move
+    }
+
+    fn moves(self) -> bool {
+        self != Mode::Rotate
+    }
 }
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
@@ -126,7 +138,7 @@ impl Gizmo {
 
     /// The handle under `pos`, preferring the centre, then arrows, then rings.
     pub(crate) fn hit(&self, pos: egui::Pos2) -> Option<Handle> {
-        if pos.distance(self.center) <= CENTER_PX + 3.0 {
+        if self.mode.moves() && pos.distance(self.center) <= CENTER_PX + 3.0 {
             return Some(Handle::Free);
         }
         let mut best: Option<(f32, Handle)> = None;
@@ -135,7 +147,7 @@ impl Gizmo {
                 best = Some((d, h));
             }
         };
-        for axis in 0..3 {
+        for axis in (0..3).filter(|_| self.mode.moves()) {
             if let Some(tip) = self.tip(axis) {
                 // Arrows seen end-on are too short to grab reliably; skip them.
                 if tip.distance(self.center) > 14.0 {
@@ -143,7 +155,7 @@ impl Gizmo {
                 }
             }
         }
-        if self.mode == Mode::MoveRotate {
+        if self.mode.rings() {
             for axis in 0..3 {
                 let pts = self.ring(axis);
                 for w in pts.windows(2) {
@@ -162,7 +174,7 @@ impl Gizmo {
         let dragging = active.is_some();
         let dim = |c: egui::Color32, f: f32| c.linear_multiply(f);
 
-        if self.mode == Mode::MoveRotate {
+        if self.mode.rings() {
             for axis in 0..3 {
                 let h = Handle::Ring(axis);
                 if dragging && active != Some(h) {
@@ -180,7 +192,7 @@ impl Gizmo {
         }
 
         // Arrows, the far ones first so nearer ones overlap them.
-        let mut order: Vec<usize> = (0..3).collect();
+        let mut order: Vec<usize> = if self.mode.moves() { (0..3).collect() } else { Vec::new() };
         order.sort_by(|&a, &b| {
             let da = (self.origin + AXES[a] * self.unit - self.cam_pos).length();
             let db = (self.origin + AXES[b] * self.unit - self.cam_pos).length();
@@ -222,6 +234,11 @@ impl Gizmo {
             );
         }
 
+        if !self.mode.moves() {
+            painter.circle_filled(self.center, 3.0, egui::Color32::WHITE);
+            painter.circle_stroke(self.center, 3.0, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(160)));
+            return;
+        }
         let free_col = if lit(Handle::Free) { HOVER } else { egui::Color32::WHITE };
         painter.circle_filled(self.center, CENTER_PX, egui::Color32::from_white_alpha(if lit(Handle::Free) { 60 } else { 22 }));
         painter.circle_stroke(self.center, CENTER_PX, egui::Stroke::new(1.8_f32, free_col));
@@ -271,6 +288,11 @@ impl Gizmo {
         let facing = AXES[axis].dot(self.cam_pos - self.origin) >= 0.0;
         if facing { -cw } else { cw }
     }
+}
+
+/// World axis 0 = X, 1 = Y, 2 = Z.
+pub(crate) fn axis(i: usize) -> Vec3 {
+    AXES[i]
 }
 
 /// Apply a world-axis rotation to XYZ Euler degrees (the studio's channel / prop convention).
@@ -332,6 +354,18 @@ mod tests {
         let r = Quat::from_axis_angle(Vec3::Y, a) * Vec3::X;
         let s = g.to_screen(r).unwrap();
         assert!(s.y < c.y - 10.0 && (s.x - c.x).abs() < 3.0);
+    }
+
+    #[test]
+    fn rotate_mode_offers_rings_only() {
+        let (vpm, rect) = camera(Vec3::new(0.0, 2.0, 8.0));
+        let g = Gizmo::new(vpm, rect, Vec3::ZERO, Mode::Rotate).unwrap();
+        // No arrows: halfway along where the X arrow would be is empty (the centre itself may sit on a ring
+        // seen edge-on, which is grabbable).
+        assert_eq!(g.hit(g.center + (g.tip(0).unwrap() - g.center) * 0.5), None);
+        // The front of the Y ring (towards the camera, off the other rings) is grabbable.
+        let front = g.to_screen(Vec3::new(0.7071, 0.0, 0.7071) * g.unit * RING_PX / ARROW_PX).unwrap();
+        assert_eq!(g.hit(front), Some(Handle::Ring(1)));
     }
 
     #[test]

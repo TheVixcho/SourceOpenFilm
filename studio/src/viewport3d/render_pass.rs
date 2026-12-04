@@ -253,6 +253,9 @@ impl ViewportRenderer {
             let far = (distance * 25.0).max(4000.0).min(100_000.0);
             let proj = Mat4::perspective_rh_gl(fov_deg.clamp(15.0, 110.0).to_radians(), aspect, near, far);
             let vp = proj * view;
+            if draw_overlays {
+                self.last_view_proj = Some(vp);
+            }
             // Kept for the post pass, which linearizes depth to trace ink contours.
             let depth_near_far = (near, far);
             let stylized = render_mode == RenderMode::Stylized;
@@ -1201,6 +1204,7 @@ impl ViewportRenderer {
                                         norm_y: (1.0 - ndc.y) * 0.5,
                                         depth: ndc.z,
                                         world_rot: wr.normalize().to_array(),
+                                        world_pos: wp.to_array(),
                                     });
                                 }
                             }
@@ -1218,15 +1222,9 @@ impl ViewportRenderer {
                                         let a = ch_world[j].transform_point3(Vec3::ZERO);
                                         let b = ch_world[p].transform_point3(Vec3::ZERO);
                                         if is_sel {
+                                            // The bone itself; its joint gets the rotation gizmo (viewport_panels.rs).
                                             active_sel_pts.push(a.to_array());
                                             active_sel_pts.push(b.to_array());
-                                            let d = 0.06 * ch_scl;
-                                            active_sel_pts.push([a.x - d, a.y, a.z]);
-                                            active_sel_pts.push([a.x + d, a.y, a.z]);
-                                            active_sel_pts.push([a.x, a.y - d, a.z]);
-                                            active_sel_pts.push([a.x, a.y + d, a.z]);
-                                            active_sel_pts.push([a.x, a.y, a.z - d]);
-                                            active_sel_pts.push([a.x, a.y, a.z + d]);
                                         } else if show_skeleton {
                                             active_skel_pts.push(a.to_array());
                                             active_skel_pts.push(b.to_array());
@@ -1393,6 +1391,7 @@ impl ViewportRenderer {
                                     norm_y: (1.0 - ndc.y) * 0.5,
                                     depth: ndc.z,
                                     world_rot: wr.normalize().to_array(),
+                                    world_pos: wp.to_array(),
                                 });
                             }
                         }
@@ -1773,15 +1772,9 @@ impl ViewportRenderer {
                                 let a = world_mats[j].transform_point3(Vec3::ZERO);
                                 let b = world_mats[p].transform_point3(Vec3::ZERO);
                                 if is_sel {
+                                    // The bone itself; its joint gets the rotation gizmo (viewport_panels.rs).
                                     sel_pts.push(a.to_array());
                                     sel_pts.push(b.to_array());
-                                    let d = 0.06 * char_scl;
-                                    sel_pts.push([a.x - d, a.y, a.z]);
-                                    sel_pts.push([a.x + d, a.y, a.z]);
-                                    sel_pts.push([a.x, a.y - d, a.z]);
-                                    sel_pts.push([a.x, a.y + d, a.z]);
-                                    sel_pts.push([a.x, a.y, a.z - d]);
-                                    sel_pts.push([a.x, a.y, a.z + d]);
                                 } else if show_skeleton {
                                     bone_pts.push(a.to_array());
                                     bone_pts.push(b.to_array());

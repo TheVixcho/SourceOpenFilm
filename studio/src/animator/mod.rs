@@ -580,10 +580,15 @@ impl AnimatorState {
         dx: f32,
         dy: f32,
     ) {
-        let old = self.eval_bone(bone);
         let sens = 0.009;
         let q_world = Quat::from_axis_angle(cam_up.normalize_or_zero(), dx * sens)
             * Quat::from_axis_angle(cam_right.normalize_or_zero(), dy * sens);
+        self.rotate_bone_world(bone, world_rot, q_world);
+    }
+
+    /// Turn a bone by a world-space rotation (the gizmo's rings, screen drags).
+    pub fn rotate_bone_world(&mut self, bone: &str, world_rot: Quat, q_world: Quat) {
+        let old = self.eval_bone(bone);
         let rw = world_rot.normalize();
         let dq = rw.inverse() * q_world * rw;
         let q_old = Quat::from_euler(

@@ -93,7 +93,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `composition.rs` | 2D/3D texture painting studio and per-hero custom texture library. |
 | `backgrounds/{mod,glb_merge}.rs` | Background Builder state, `.sofbg.json` save/load, and the multi-GLB → single-GLB merger (props saved in map-local space). |
 | `app/background_builder.rs` | Composition → Backgrounds page: prop library drag & drop, dedicated `bg_renderer` viewport, prop gizmo/move, Editor hand-off. |
-| `app/transform_gizmo.rs` | Blender-style screen-space transform gizmo (axis arrows, rotation rings, free-move centre) used by the Editor and the Background Builder. |
+| `app/transform_gizmo.rs` | Blender-style screen-space transform gizmo (axis arrows, rotation rings, free-move centre; rings only for bones) used by the Editor, the Animator and the Background Builder. |
 | `color/{mod,ui}.rs` | Color page grade model (serial corrector nodes, wheels, curves, HSL qualifier, `.cube` LUTs, spatial FX), CPU 33³ LUT bake, and widgets. |
 | `app/color_page.rs` | Color page (after Editor): read-only timeline viewer with before/after wipe, node graph, palettes. Grade applies only on Color + Export. |
 | `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |

@@ -1216,6 +1216,8 @@ pub struct ViewportRenderer {
     custom_anims: Vec<CustomAnimation>,
     /// Projected screen-space joint positions from the most recent rendered frame.
     last_projected_bones: Vec<ProjectedBone>,
+    /// The last painted frame's view-projection (screen overlays such as the transform gizmo).
+    last_view_proj: Option<Mat4>,
     last_active_limbs: Vec<LimbPose>,
     /// Projected 3D facial control handles for the interactive Face Editor overlay.
     last_projected_face_pins: Vec<ProjectedFacePin>,
@@ -1370,6 +1372,7 @@ impl ViewportRenderer {
                 pending_bg: None,
                 custom_anims: Vec::new(),
                 last_projected_bones: Vec::new(),
+                last_view_proj: None,
                 last_active_limbs: Vec::new(),
                 last_projected_face_pins: Vec::new(),
                 last_face_screen_basis: FaceScreenBasis::default(),
@@ -1652,6 +1655,11 @@ impl ViewportRenderer {
 
     pub fn projected_bones(&self) -> Vec<ProjectedBone> {
         self.last_projected_bones.clone()
+    }
+
+    /// The view-projection the last frame was painted with.
+    pub fn last_view_proj(&self) -> Option<Mat4> {
+        self.last_view_proj
     }
 
     pub fn projected_face_pins(&self) -> Vec<ProjectedFacePin> {
