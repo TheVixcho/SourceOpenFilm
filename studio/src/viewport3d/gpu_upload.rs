@@ -21,6 +21,10 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
     if let Some(g) = &game_lighting {
         textures.extend(g.textures());
     }
+    let game_particles = cpu.game_particles.and_then(|p| unsafe { game_particles::upload(gl, p) });
+    if let Some(p) = &game_particles {
+        textures.extend(p.textures());
+    }
     let lightmap_irr_tex = game_lighting
         .as_ref()
         .and_then(|g| g.dc_tex)
@@ -142,6 +146,7 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         skybox_tex,
         map_fog: cpu.map_fog,
         game_lighting,
+        game_particles,
     })
 }
 

@@ -186,6 +186,13 @@ pub(super) struct GameLightingGpu {
     pub refl: Option<game_reflections::ReflectionsGpu>,
 }
 
+impl GameLightingCpu {
+    /// Add runtime lights (the particle effects' own, game_particles.rs).
+    pub(super) fn add_lights(&mut self, lights: impl IntoIterator<Item = GameLight>) {
+        self.lights.extend(lights);
+    }
+}
+
 impl GameLightingGpu {
     pub(super) fn sky_parts(&self) -> Option<(&game_sky::SkyJson, glow::NativeTexture, [usize; 2])> {
         Some((self.sky.as_ref()?, self.sky_tex?, self.sky_size))

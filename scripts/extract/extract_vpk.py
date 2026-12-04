@@ -567,6 +567,14 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
             map_lighting.export_map_lighting(cli, map_vpk, slug, out_json.parent, txt)
         except Exception as exc:  # keep the legacy extraction working
             print(f"map lighting skipped: {exc}", file=sys.stderr)
+        # The map's particle effects, baked by the vendored Deadlock Bridge simulator.
+        try:
+            import map_particles
+
+            map_particles.bake_map(slug, out_json.parent / f"{slug}.map_particles.json", 30.0,
+                                   lambda m: print(m, file=sys.stderr))
+        except Exception as exc:  # the studio falls back to the map_fx emitters
+            print(f"map particles skipped: {exc}", file=sys.stderr)
         lights: list[dict] = []
         particles: list[dict] = []
         anchors: list[list[float]] = []

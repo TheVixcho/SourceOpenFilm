@@ -400,6 +400,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     let lightmap_irr_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_irradiance.png"), 2048) };
     let lightmap_sh_img_idx = if game_lit { None } else { queue_sidecar(base_dir.join("lightmap_shadows.png"), 2048) };
     let map_recipes = load_map_material_recipes(path, &mut queue_sidecar);
+    let mut game_lighting = if game_lit { game_lighting::load(path) } else { None };
+    let game_particles = if game_lit { super::game_particles::load(path) } else { None };
+    if let (Some(g), Some(p)) = (game_lighting.as_mut(), game_particles.as_ref()) {
+        g.add_lights(p.lights.iter().cloned());
+    }
     let parallax_map: HashMap<String, super::game_parallax::ParallaxCpu> =
         map_recipes.iter().filter_map(|(k, r)| r.parallax.clone().map(|p| (k.clone(), p))).collect();
     let layer_cb_map: HashMap<String, [f32; 4]> =
@@ -1669,7 +1674,8 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         lightmap_sh_img_idx,
         skybox_faces,
         map_fog,
-        game_lighting: if game_lit { game_lighting::load(path) } else { None },
+        game_lighting,
+        game_particles,
         npr_mats: super::npr_material::load_npr_materials(path),
         albedo_fx: albedo_fx_map,
         bloom_override: bloom_map,

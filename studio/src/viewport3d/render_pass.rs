@@ -426,7 +426,10 @@ impl ViewportRenderer {
                                 active_map_lights.push(Self::transform_map_light(l, env_mat, scl));
                             }
                         }
-                        gather(SceneFxSource::Map, &env.map_particles, env_mat, scl, &mut active_map_particles);
+                        // Maps with baked effects draw those instead (game_particles.rs).
+                        if env.game_particles.is_none() {
+                            gather(SceneFxSource::Map, &env.map_particles, env_mat, scl, &mut active_map_particles);
+                        }
                     }
                 }
                 if use_editor_channels {
@@ -1820,6 +1823,40 @@ impl ViewportRenderer {
                     }
                 }
             }
+            }
+
+            // The map's own baked effects (game_particles.rs), lit, fogged and tonemapped like the map.
+            if use_editor_channels && bg_kind == BackgroundKind::Env3D && !dbg_skip("game_particles") {
+                let env_mat = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(env_scale.max(0.005)),
+                    Quat::from_rotation_y(env_rot_y.to_radians()),
+                    Vec3::from(env_pos),
+                );
+                let prog = self.game_particle_program;
+                let (white, shadow_tex) = (self.white_tex, self.game_shadow_tex);
+                // The editor's time, so renders are repeatable (the loops are seamless).
+                let t_sec = (editor_frame - 1.0).max(0.0) / editor_fps.max(1.0);
+                if let Some(env) = self.env_scene.as_mut() {
+                    if let (Some(p), Some(g)) = (env.game_particles.as_mut(), env.game_lighting.as_ref()) {
+                        gl.use_program(Some(prog));
+                        game_lighting::bind(gl, prog, Some(g), env_mat);
+                        game_shadows::bind(gl, prog, game_shadow.as_ref(), shadow_tex);
+                        if let Some(loc) = gl.get_uniform_location(prog, "u_vp") {
+                            gl.uniform_matrix_4_f32_slice(Some(&loc), false, vp.as_ref());
+                        }
+                        if let Some(loc) = gl.get_uniform_location(prog, "u_cam_pos") {
+                            gl.uniform_3_f32(Some(&loc), cam_pos.x, cam_pos.y, cam_pos.z);
+                        }
+                        let inv = view.inverse();
+                        let cam = game_particles::Camera {
+                            pos: cam_pos,
+                            right: inv.x_axis.truncate().normalize(),
+                            up: inv.y_axis.truncate().normalize(),
+                            forward: -inv.z_axis.truncate().normalize(),
+                        };
+                        game_particles::draw(gl, prog, p, env_mat, &cam, t_sec, white);
+                    }
+                }
             }
 
             // Render 3D Particle Emitters (User Emitters + Active Map Atmospheric FX)

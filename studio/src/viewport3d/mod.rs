@@ -37,6 +37,7 @@ mod game_reflections;
 mod game_shadows;
 mod game_sky;
 mod game_lighting;
+mod game_particles;
 mod gltf_loader;
 mod gpu_upload;
 pub mod face_arkit;
@@ -668,6 +669,8 @@ struct CpuScene {
     map_fog: Option<MapFog>,
     /// Baked map lighting (HDR lightmap, probes, runtime lights), when extracted.
     game_lighting: Option<game_lighting::GameLightingCpu>,
+    /// The map's baked particle effects (`<map>.map_particles.json`), game-lit maps only.
+    game_particles: Option<game_particles::ParticlesCpu>,
     /// Per-material NPR parameters (lowercase material name), from `<model>.npr_materials.json`.
     npr_mats: HashMap<String, npr_material::NprMaterial>,
     /// Source 2 albedo correction + tint per lowercase material name (game-lit maps).
@@ -785,6 +788,7 @@ struct GpuScene {
     skybox_tex: Option<glow::NativeTexture>,
     map_fog: Option<MapFog>,
     game_lighting: Option<game_lighting::GameLightingGpu>,
+    game_particles: Option<game_particles::ParticlesGpu>,
 }
 
 impl GpuScene {
@@ -1132,6 +1136,8 @@ pub struct ViewportRenderer {
     pick_program: glow::NativeProgram,
     line_program: glow::NativeProgram,
     particle_program: glow::NativeProgram,
+    /// The map's baked spritecard particles (game_particles.rs).
+    game_particle_program: glow::NativeProgram,
     quad_program: glow::NativeProgram,
     /// Game bloom bright pass (game_bloom.rs) and its quarter-res target.
     bloom_program: glow::NativeProgram,
@@ -1236,6 +1242,11 @@ impl ViewportRenderer {
             let pick_program = compile_program(gl, MESH_VS, PICK_FS)?;
             let line_program = compile_program(gl, LINE_VS, LINE_FS)?;
             let particle_program = compile_program(gl, PARTICLE_VS, PARTICLE_FS)?;
+            let game_particle_program = compile_program(
+                gl,
+                game_particles::GAME_PARTICLE_VS,
+                &game_particles::fragment_source(&mesh_fs_source()),
+            )?;
             let post_fs = POST_QUAD_FS.replacen(
                 "vec3 editor_stage() {",
                 &format!("{}\n{}\nvec3 editor_stage() {{", game_bloom::CURVE_GLSL, game_bloom::APPLY_GLSL),
@@ -1294,6 +1305,7 @@ impl ViewportRenderer {
                 pick_program,
                 line_program,
                 particle_program,
+                game_particle_program,
                 quad_program,
                 bloom_program,
                 game_bloom: None,
