@@ -7,10 +7,23 @@
 use crate::*;
 use crate::viewport3d::{LightKind, SceneLight, MAX_SCENE_LIGHTS};
 
-/// Entity layer exported next to the map by Source2Viewer.
+/// Entity layer exported next to the map by Source2Viewer. None for game-lit maps (a
+/// `<map>.map_lighting.json` next to them): their own export already holds every entity
+/// prop, lit and corrected like the game, so the layer would draw them twice, unlit.
 pub(crate) fn map_entities_glb(map: &Path) -> Option<PathBuf> {
+    let stem = map.file_stem()?.to_str()?;
+    if map.with_file_name(format!("{stem}.map_lighting.json")).is_file() {
+        return None;
+    }
     let p = map.parent()?.join("default_ents.glb");
     p.is_file().then_some(p)
+}
+
+/// Whether an entity layer glb sits next to a game-lit map (`<folder>/<folder>.map_lighting.json`).
+pub(crate) fn entities_layer_redundant(glb: &Path) -> bool {
+    let Some(dir) = glb.parent() else { return false };
+    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return false };
+    dir.join(format!("{name}.map_lighting.json")).is_file()
 }
 
 /// Pick the point light that lights `focus` the most (intensity × falloff).

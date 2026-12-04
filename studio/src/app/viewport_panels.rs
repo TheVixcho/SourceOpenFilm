@@ -1827,6 +1827,15 @@ impl StudioApp {
     /// Switching active channels NEVER reloads models or resets the camera — only added,
     /// removed, or path-changed channels touch GPU memory!
     pub(crate) fn sync_editor_channel_pool(&mut self) {
+        // Projects saved before game-lit maps: their entity layer duplicates the map's props.
+        let redundant = self
+            .editor
+            .channels
+            .iter()
+            .any(|c| c.map_entities && c.glb.as_deref().is_some_and(super::map_setup::entities_layer_redundant));
+        if redundant {
+            self.editor.set_map_entities_layer(None);
+        }
         self.preview_glb = self.editor.active_model_glb.clone();
         let specs = self.editor.channel_model_specs();
         if let Some(ref r) = self.viewport_renderer {

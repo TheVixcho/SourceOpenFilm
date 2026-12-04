@@ -735,6 +735,9 @@ void shade_main() {
         // Source 2 architectural glass (F_GLASS): see-through arched panes + subtle blue-green Fresnel sheen.
         float fres_g = pow(1.0 - max(dot(geom_n, v), 0.0), 3.0);
         out_alpha = clamp(mix(0.11, 0.42, fres_g), 0.08, 0.50);
+        // F_GLASS's g_tGlassMask is ~1 (clear glass) on these panes: the grime colour texture
+        // hardly shows in the game, so take its mean instead of drawing its spots.
+        lin_albedo = pow(max(textureLod(u_albedo, v_uv, 16.0).rgb, vec3(0.0)), vec3(2.2)) * lin_factor;
         lin_albedo = mix(lin_albedo * 0.35 + vec3(0.025, 0.055, 0.075), vec3(0.18, 0.30, 0.36), fres_g);
     }
 

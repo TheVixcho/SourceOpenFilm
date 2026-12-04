@@ -750,9 +750,15 @@ float game_sh_factor(vec3 w, vec3 n) {
 
 vec3 game_lightmap(vec2 uv, vec3 n_world) {
     vec3 n = transpose(u_map_rot) * n_world;
-    vec3 dc = texture(u_lm_irradiance, uv).rgb;
+    // Triangles whose lightmap UVs collapse to one point (thin trims, mullions) sit on a texel
+    // centre of the full-size map; filtering the downscaled one would bleed the next chart in.
+    vec2 lm_size = vec2(textureSize(u_lm_irradiance, 0));
+    bool point_uv = max(fwidth(uv).x * lm_size.x, fwidth(uv).y * lm_size.y) < 0.5;
+    vec3 dc = point_uv ? texelFetch(u_lm_irradiance, ivec2(uv * lm_size), 0).rgb
+                       : texture(u_lm_irradiance, uv).rgb;
     if (u_has_band == 0) return dc * (0.886227 / 3.14159265);
-    vec3 u = texture(u_lm_band, uv).rgb * 2.0 - 1.0;
+    vec3 u = (point_uv ? texelFetch(u_lm_band, ivec2(uv * vec2(textureSize(u_lm_band, 0))), 0).rgb
+                       : texture(u_lm_band, uv).rgb) * 2.0 - 1.0;
     // Source band axes (-u.z, -u.x, u.y) in studio axes (Source y, z, x).
     return dc * game_sh_factor(vec3(-u.x, u.y, -u.z), n);
 }
