@@ -303,19 +303,28 @@ class Materials:
             self.log(f"particles: {what}")
 
     def layers(self, shading: dict) -> list[tuple[int, dict]]:
-        """The layers drawn (index into the renderer's layers, settings), at most MAX_LAYERS."""
+        """The layers drawn (index into the renderer's layers, settings), in order: at most MAX_LAYERS textured ones
+        (each with its own coordinates) and one colour lookup, which needs none."""
         out = []
+        textured = 0
         for index, layer in enumerate(shading["layers"]):
             if layer["kind"] in (R.TEXTURE_DISTORTION, R.TEXTURE_DISTORTION_ZOOM):
                 self.note("texture distortion layers are left out")
                 continue
             if layer["kind"] == R.TEXTURE_COLOR_LOOKUP:
-                self.note("colour lookup layers are left out")
+                if any(l["kind"] == R.TEXTURE_COLOR_LOOKUP for _, l in out):
+                    self.note("colour lookup layers past the first are left out")
+                    continue
+                out.append((index, layer))
+                continue
+            if textured >= MAX_LAYERS:
+                self.note("textured layers past the second are left out")
                 continue
             if layer["kind"] == R.TEXTURE_ZOOM:
                 self.note("zoom layers are drawn unzoomed")
             out.append((index, layer))
-        return out[:MAX_LAYERS]
+            textured += 1
+        return out
 
     def get(self, shading: dict, size_bounds=None) -> int:
         layers = []
@@ -324,8 +333,13 @@ class Materials:
                 tex, clamp = self.textures.gradient(layer["gradient"]), True
             else:
                 tex, clamp = (self.textures.texture(layer["texture"]) if layer["texture"] else None), False
-            layers.append({"tex": tex, "clamp": clamp, "channels": int(layer["channels"]),
-                           "blend_mode": int(layer["blend_mode"]), "blend": round(_num(layer["blend"]), 4)})
+            entry = {"tex": tex, "clamp": clamp, "channels": int(layer["channels"]),
+                     "blend_mode": int(layer["blend_mode"]), "blend": round(_num(layer["blend"]), 4)}
+            if layer["kind"] == R.TEXTURE_COLOR_LOOKUP:
+                # Indexed by the luminance of the layers below, along its first row, clamped at the ends.
+                entry["lookup"] = True
+                entry["clamp"] = True
+            layers.append(entry)
         remap = shading.get("alpha_remap")
         if shading.get("alpha_reference") is not None:
             self.note("per particle alpha reference drawn as plain alpha")
@@ -383,7 +397,8 @@ def _in_rect(placed: np.ndarray, rect) -> np.ndarray:
 def _uvs(batch, shading: dict, layers, card: np.ndarray, per_vertex: np.ndarray) -> np.ndarray:
     """(n, 8): each drawn layer's coordinate and its next frame's. ``per_vertex`` maps vertices to batch rows."""
     out = np.zeros((len(card), 8))
-    for slot, (index, _) in enumerate(layers[:2]):
+    textured = [(i, l) for i, l in layers if l["kind"] != R.TEXTURE_COLOR_LOOKUP]
+    for slot, (index, _) in enumerate(textured[:MAX_LAYERS]):
         layer = shading["layers"][index]
         offset = batch.offsets[index][per_vertex] if batch.offsets[index] is not None else None
         placed = _placed(card, layer, offset)

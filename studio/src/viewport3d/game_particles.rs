@@ -6,8 +6,9 @@
 //! mode, then fogged and tonemapped by the game chain like every other surface.
 //!
 //! Also the game's sprite size bounds (clamp and fade by size on screen), soft particle feathering against a
-//! copy of the scene depth, and alpha blended cards sorted back to front each frame. Left out: projected
-//! renderers, distortion and colour lookup layers (model and light renderers are drawn elsewhere).
+//! copy of the scene depth, alpha blended cards sorted back to front each frame, and colour lookup layers (1D
+//! ramps by luminance). Left out: projected renderers and UV distortion layers (model and light renderers are
+//! drawn elsewhere).
 
 use super::glow::{self, HasContext};
 use glam::{Mat4, Quat, Vec3};
@@ -19,6 +20,8 @@ use std::path::{Path, PathBuf};
 const LAYER_UNITS: [u32; 2] = [24, 25];
 /// The scene depth copy soft particles read.
 const DEPTH_UNIT: u32 = 26;
+/// A material's colour lookup ramp.
+const LOOKUP_UNIT: u32 = 27;
 /// Floats per baked vertex (map_particles.py VERTEX_FLOATS) and per drawn vertex.
 const BAKED_FLOATS: usize = 26;
 const DRAWN_FLOATS: usize = 16;
@@ -45,6 +48,9 @@ struct LayerJson {
     channels: i32,
     blend_mode: i32,
     blend: f32,
+    /// A 1D colour lookup by the luminance of the layers below (no coordinates of its own).
+    #[serde(default)]
+    lookup: bool,
 }
 
 #[derive(Deserialize, Clone)]
@@ -186,7 +192,7 @@ pub(super) fn load(glb: &Path) -> Option<ParticlesCpu> {
 }
 
 pub(super) unsafe fn upload(gl: &glow::Context, cpu: ParticlesCpu) -> Option<ParticlesGpu> {
-    if gl.get_parameter_i32(glow::MAX_TEXTURE_IMAGE_UNITS) <= DEPTH_UNIT as i32 {
+    if gl.get_parameter_i32(glow::MAX_TEXTURE_IMAGE_UNITS) <= LOOKUP_UNIT as i32 {
         return None;
     }
     let mut textures = HashMap::new();
@@ -346,15 +352,37 @@ unsafe fn bind_material(
     let mut chan = [1i32; 2];
     let mut mode = [0i32; 2];
     let mut amount = [1.0f32; 2];
-    for (i, l) in m.layers.iter().take(2).enumerate() {
-        chan[i] = l.channels;
-        mode[i] = l.blend_mode;
-        amount[i] = l.blend;
+    let mut textured = 0usize;
+    // (textured layers before it, channels, blend mode, blend amount)
+    let mut lookup: (i32, i32, i32, f32) = (-1, 0, 0, 1.0);
+    for l in &m.layers {
         let tex = l.tex.as_ref().and_then(|t| p.textures.get(t)).map(|(t, _)| *t).unwrap_or(white);
-        gl.active_texture(glow::TEXTURE0 + LAYER_UNITS[i]);
+        if l.lookup {
+            lookup = (textured as i32, l.channels, l.blend_mode, l.blend);
+            gl.active_texture(glow::TEXTURE0 + LOOKUP_UNIT);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            continue;
+        }
+        if textured >= 2 {
+            continue;
+        }
+        chan[textured] = l.channels;
+        mode[textured] = l.blend_mode;
+        amount[textured] = l.blend;
+        gl.active_texture(glow::TEXTURE0 + LAYER_UNITS[textured]);
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        textured += 1;
     }
     gl.active_texture(glow::TEXTURE0);
+    if let Some(l) = loc("u_pc_lookup_tex") {
+        gl.uniform_1_i32(Some(&l), LOOKUP_UNIT as i32);
+    }
+    if let Some(l) = loc("u_pc_lookup") {
+        gl.uniform_4_i32(Some(&l), lookup.0, lookup.1, lookup.2, 0);
+    }
+    if let Some(l) = loc("u_pc_lookup_amount") {
+        gl.uniform_1_f32(Some(&l), lookup.3);
+    }
     if let Some(l) = loc("u_pc_tex0") {
         gl.uniform_1_i32(Some(&l), LAYER_UNITS[0] as i32);
     }
@@ -362,7 +390,7 @@ unsafe fn bind_material(
         gl.uniform_1_i32(Some(&l), LAYER_UNITS[1] as i32);
     }
     if let Some(l) = loc("u_pc_layers") {
-        gl.uniform_1_i32(Some(&l), m.layers.len().min(2) as i32);
+        gl.uniform_1_i32(Some(&l), textured as i32);
     }
     if let Some(l) = loc("u_pc_chan") {
         gl.uniform_2_i32(Some(&l), chan[0], chan[1]);
@@ -588,6 +616,9 @@ uniform vec2 u_pc_amount;
 uniform vec4 u_pc_par;      // overbright, desaturation, blend frames, max luminance blend
 uniform vec4 u_pc_remap;    // alpha remap low, high, on; opaque
 uniform int u_pc_blend;     // 0 alpha, 1 additive, 5 mod2x
+uniform ivec4 u_pc_lookup;  // colour lookup: textured layers before it (-1: none), channels, blend mode
+uniform float u_pc_lookup_amount;
+uniform sampler2D u_pc_lookup_tex;
 uniform vec3 u_pc_feather;  // soft particles: fade start, fade distance end (metres), on
 uniform sampler2D u_pc_depth;
 uniform vec2 u_pc_near_far;
@@ -657,11 +688,27 @@ void pc_mix(int chan, int mode, float amount, vec4 s, bool first, inout vec3 acc
     acc_a = max(mix(acc_a, oa, amount), 0.0);
 }
 
+// _SpritecardShader._color_lookup: a 1D ramp indexed by the gamma-space luminance of the layers below
+// (their colour, colour x alpha, or alpha, by the channel mode), then mixed like any layer.
+void pc_lookup(bool first, inout vec3 acc, inout float acc_a) {
+    int chan = u_pc_lookup.y;
+    bool from_alpha = chan == 2 || chan == 7;
+    bool straight = chan == 0 || chan == 4 || chan == 5 || (chan >= 9 && chan <= 11);
+    vec3 src = from_alpha ? vec3(acc_a) : (straight ? acc : acc * acc_a);
+    float u = dot(pow(max(src, vec3(0.0)), vec3(1.0 / 2.2)), PC_LUMA);
+    vec3 ramp = texture(u_pc_lookup_tex, vec2(clamp(u, 0.0, 1.0), 0.5)).rgb;
+    float a = from_alpha ? dot(ramp, PC_LUMA_601) : acc_a;
+    pc_mix(chan, u_pc_lookup.z, u_pc_lookup_amount, vec4(ramp, a), first, acc, acc_a);
+}
+
 void main() {
     vec3 acc = vec3(1.0);
     float acc_a = 1.0;
-    if (u_pc_layers > 0) pc_mix(u_pc_chan.x, u_pc_mode.x, u_pc_amount.x, pc_sample(u_pc_tex0, v_pc_uv0, true), true, acc, acc_a);
+    if (u_pc_lookup.x == 0) pc_lookup(true, acc, acc_a);
+    if (u_pc_layers > 0) pc_mix(u_pc_chan.x, u_pc_mode.x, u_pc_amount.x, pc_sample(u_pc_tex0, v_pc_uv0, true), u_pc_lookup.x != 0, acc, acc_a);
+    if (u_pc_lookup.x == 1) pc_lookup(false, acc, acc_a);
     if (u_pc_layers > 1) pc_mix(u_pc_chan.y, u_pc_mode.y, u_pc_amount.y, pc_sample(u_pc_tex1, v_pc_uv1, false), false, acc, acc_a);
+    if (u_pc_lookup.x == 2) pc_lookup(false, acc, acc_a);
     vec3 color = v_pc_color.rgb * acc;
     float alpha = acc_a;
     if (u_pc_remap.z > 0.5) alpha = smoothstep(u_pc_remap.x, u_pc_remap.y, alpha);
