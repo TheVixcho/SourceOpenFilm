@@ -37,7 +37,7 @@ For a full human-oriented walkthrough of how every subsystem connects, see [docs
 | `scenes/backgrounds/` | Background Builder output: `<slug>/<slug>.glb` (merged props) + `.sofbg.json` layout (git-ignored). |
 | `scenes/color_presets/` | Saved Color page grades (`.sofgrade.json`, git-ignored). |
 | `renders/` | Rendered frames and final videos (git-ignored). |
-| `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), baked game lighting export (`map_lighting.py`), and `.vpcf` particle parser (`parse_vpcf.py`). |
+| `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), baked game lighting export (`map_lighting.py`), `.vpcf` particle parser (`parse_vpcf.py`), and hero skin mod import (`skin_import.py`, `extract_vpk.py extract-skin`). |
 | `scripts/blender/` | Headless Blender import, Deadlock NPR shader builder (`deadlock_shader.py`), and animation/editor baking (`import_glb.py`, `animations.py`). |
 | `scripts/animations/` | `build_default_dances.py`: regenerates the bundled original social-style dance loops in `assets/default_animations/`. |
 | `scripts/render/` | Blender + `ffmpeg` video rendering (`render_video.py`). |
@@ -83,6 +83,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/skeletal_anim.rs` | Skeletal hierarchy evaluation, lazy glTF keyframe sampling, `.sofanim` compilation, and skinning textures. |
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
 | `app/asset_library.rs` | Editor → Library: thumbnail grid (backgrounds, characters, props, VFX), drag & drop onto the viewport, background thumbnail renderer + `assets/_thumbs/` cache. |
+| `app/skin_import.rs` | Characters library *Import skin…*: runs `extract-skin` on a mod `.vpk`/`.zip`, and labels skin models (`<hero>/skins/<skin>/<hero>.glb`) as "hero · skin" everywhere models are listed. |
 | `editor/bone_pose.rs` | Viewport bone posing (Shift+drag / Bones mouse mode, camera-relative trackball) and anatomical joint limits. |
 | `viewport3d/shadows.rs` | Channel shadow casters (sun map) and the key point-light perspective shadow map. |
 | `app/map_setup.rs` | Auto map setup on map load: entity layer (`default_ents.glb`, all animations), map lights → Lights, shadow light pick. |

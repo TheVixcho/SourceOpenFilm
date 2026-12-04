@@ -941,16 +941,13 @@ impl eframe::App for StudioApp {
                                 );
                                 let cur_name = self
                                     .paint_glb
-                                    .as_ref()
-                                    .and_then(|p| p.file_name())
-                                    .and_then(|s| s.to_str())
-                                    .unwrap_or("...");
+                                    .as_ref().map(|p| super::skin_import::model_card_label(p)).unwrap_or_else(|| "...".into());
                                 egui::ComboBox::from_id_salt("comp_model_picker")
                                     .width(260.0)
                                     .selected_text(cur_name)
                                     .show_ui(ui, |ui| {
                                         for g in &local_glbs {
-                                            let lbl = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                            let lbl = super::skin_import::model_card_label(g);
                                             let is_cur = self.paint_glb.as_ref() == Some(g);
                                             if ui.selectable_label(is_cur, lbl).clicked() && !is_cur {
                                                 picked_paint_glb = Some(g.clone());

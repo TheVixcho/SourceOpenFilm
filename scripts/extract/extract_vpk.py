@@ -202,6 +202,20 @@ def resolve_map_vpk_entry(cli: Path, map_vpk: Path, internal_path: str) -> str:
     return expected
 
 
+def _vpk_entries(cli: Path, vpk: Path, extensions: str = "") -> list[str]:
+    """Internal paths of a VPK (read-only listing), optionally filtered by extension."""
+    cmd = [str(cli), "-i", str(vpk), "-l"]
+    if extensions:
+        cmd += ["-e", extensions]
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    out = []
+    for line in proc.stdout.splitlines():
+        vp = line.split(" CRC:", 1)[0].strip()
+        if vp:
+            out.append(vp)
+    return out
+
+
 def emit_progress(frac: float, label: str) -> None:
     clamped = max(0.0, min(1.0, frac))
     print(f"PROGRESS:{clamped:.3f}:{label}", flush=True)
@@ -213,7 +227,17 @@ def extract_asset(
     category: str | None,
     name: str | None,
     with_animations: bool,
+    input_vpk_override: Path | None = None,
+    dest_dir_override: Path | None = None,
+    npr_vpks: list[Path] | None = None,
+    progress_span: tuple[float, float] = (0.0, 1.0),
 ) -> int:
+    """Export one model/map into `assets/<category>/<name>/`.
+
+    The overrides serve skin mods: the model is read from the mod package
+    (`input_vpk_override`, base game files still resolve through `--game`),
+    written to `dest_dir_override` and its NPR materials looked up in
+    `npr_vpks` (priority order)."""
     project_root = Path(cfg["project_root"])
     cli = Path(cfg["source2viewer_cli"])
     deadlock_vpk = Path(cfg["deadlock_vpk"])
@@ -229,10 +253,16 @@ def extract_asset(
     asset_name = snake_case(name or internal_path)
     cat = category or infer_category(internal_path)
 
-    raw_dir = ensure_safe_output(project_root / "assets" / "_raw" / asset_name, project_root)
-    dest_dir = ensure_safe_output(project_root / "assets" / cat / asset_name, project_root)
+    raw_key = asset_name if dest_dir_override is None else f"_skin_{dest_dir_override.name}_{asset_name}"
+    raw_dir = ensure_safe_output(project_root / "assets" / "_raw" / raw_key, project_root)
+    dest_dir = ensure_safe_output(dest_dir_override or (project_root / "assets" / cat / asset_name), project_root)
     logs_dir = ensure_safe_output(project_root / "logs", project_root)
     logs_dir.mkdir(parents=True, exist_ok=True)
+
+    span_lo, span_hi = progress_span
+
+    def emit_progress(frac: float, label: str) -> None:  # noqa: F811 - scaled into the caller's span
+        globals()["emit_progress"](span_lo + (span_hi - span_lo) * max(0.0, min(1.0, frac)), label)
 
     emit_progress(0.03, f"Preparing {asset_name}...")
 
@@ -252,7 +282,7 @@ def extract_asset(
         prefer_gltf = input_vpk.stat().st_size >= 400 * 1024 * 1024
         export_anims = False
     else:
-        input_vpk = deadlock_vpk
+        input_vpk = input_vpk_override or deadlock_vpk
         vpk_filter = internal_path
         prefer_gltf = False
         export_anims = with_animations and cat != "maps"
@@ -428,7 +458,7 @@ def extract_asset(
     elif cat != "animations":
         emit_progress(0.97, "Reading NPR material parameters...")
         try:
-            export_npr_materials(cli, deadlock_vpk, primary_glb, dest_dir, asset_name, raw_dir, internal_path)
+            export_npr_materials(cli, npr_vpks or deadlock_vpk, primary_glb, dest_dir, asset_name, raw_dir, internal_path)
         except Exception as exc:  # optional sidecar: never fail the extraction for it
             print(f"NPR material parameters skipped: {exc}", file=sys.stderr)
 
@@ -1030,7 +1060,7 @@ def _png_average(png: Path) -> list[float] | None:
 
 def export_npr_materials(
     cli: Path,
-    deadlock_vpk: Path,
+    deadlock_vpk: Path | list[Path],
     gltf_path: Path,
     dest_dir: Path,
     asset_name: str,
@@ -1042,26 +1072,28 @@ def export_npr_materials(
     Matches every glTF material name to the `.vmat_c` of the same stem (preferring
     the model's own folder), decompiles them read-only and keeps the values the
     studio's Deadlock shader consumes.
+
+    `deadlock_vpk` may be a list of packages in priority order (a skin mod
+    first, then the base game), so a mod's own materials win.
     """
     mat_names = _read_gltf_material_names(gltf_path)
     if not mat_names:
         return None
-    lst = subprocess.run(
-        [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vmat_c"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-    )
+    vpks = [Path(v) for v in deadlock_vpk] if isinstance(deadlock_vpk, list) else [Path(deadlock_vpk)]
     model_dir = str(Path(model_internal_path).parent).lower() if model_internal_path else ""
     hero_key = asset_name.lower()
-    by_stem: dict[str, list[str]] = {}
-    for line in lst.stdout.splitlines():
-        vp = line.split(" CRC:", 1)[0].strip()
-        if vp.endswith(".vmat_c"):
-            by_stem.setdefault(Path(vp).name[:-7].lower(), []).append(vp)
+    by_stem: dict[str, list[tuple[int, str]]] = {}
+    for prio, vpk in enumerate(vpks):
+        for vp in _vpk_entries(cli, vpk, "vmat_c"):
+            if vp.endswith(".vmat_c"):
+                by_stem.setdefault(Path(vp).name[:-7].lower(), []).append((prio, vp))
 
-    def _pick(paths: list[str]) -> str:
-        def score(vp: str) -> tuple:
+    def _pick(paths: list[tuple[int, str]]) -> tuple[int, str]:
+        def score(entry: tuple[int, str]) -> tuple:
+            prio, vp = entry
             low = vp.lower()
             return (
+                -prio,
                 bool(model_dir) and low.startswith(model_dir),
                 f"/{hero_key}/" in low,
                 low.startswith("models/heroes"),
@@ -1075,16 +1107,17 @@ def export_npr_materials(
     vmat_dir = work_dir / "npr_vmats"
     if vmat_dir.exists():
         shutil.rmtree(vmat_dir, ignore_errors=True)
-    vlist = sorted(set(wanted.values()))
-    for i in range(0, len(vlist), 40):
-        subprocess.run(
-            [str(cli), "-i", str(deadlock_vpk), "-f", ",".join(vlist[i : i + 40]), "-d", "-o", str(vmat_dir)],
-            capture_output=True, text=True, errors="replace", check=False,
-        )
+    for prio, vpk in enumerate(vpks):
+        vlist = sorted({vp for p, vp in wanted.values() if p == prio})
+        for i in range(0, len(vlist), 40):
+            subprocess.run(
+                [str(cli), "-i", str(vpk), "-f", ",".join(vlist[i : i + 40]), "-d", "-o", str(vmat_dir)],
+                capture_output=True, text=True, errors="replace", check=False,
+            )
 
     records: dict[str, dict] = {}
     tex_refs: set[str] = set()
-    for mname, vp in wanted.items():
+    for mname, (_prio, vp) in wanted.items():
         vf = vmat_dir / (vp[:-2])  # "<path>.vmat"
         if not vf.is_file():
             continue
@@ -1102,17 +1135,13 @@ def export_npr_materials(
 
     # Non-default mask textures: decode and reduce to their average value.
     if tex_refs:
-        lst_t = subprocess.run(
-            [str(cli), "-i", str(deadlock_vpk), "-l", "-e", "vtex_c"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", check=False,
-        )
-        vtex = {}
-        for line in lst_t.stdout.splitlines():
-            vp = line.split(" CRC:", 1)[0].strip()
-            if vp.endswith(".vtex_c"):
-                vtex[vp[:-7].lower()] = vp
+        vtex: dict[str, tuple[Path, str]] = {}
+        for vpk in reversed(vpks):  # higher priority packages overwrite
+            for vp in _vpk_entries(cli, vpk, "vtex_c"):
+                if vp.endswith(".vtex_c"):
+                    vtex[vp[:-7].lower()] = (vpk, vp)
 
-        def _resolve(ref: str) -> str | None:
+        def _resolve(ref: str) -> tuple[Path, str] | None:
             low = ref.replace("\\", "/").lower()
             low = re.sub(r"_(?:nprtramsissivecolor1|rimlightmask1)\.[a-z0-9]+$", "", low)
             return vtex.get(low) or vtex.get(low.rsplit(".", 1)[0])
@@ -1120,11 +1149,12 @@ def export_npr_materials(
         tex_dir = work_dir / "npr_tex"
         avg_by_ref: dict[str, list[float]] = {}
         for ref in tex_refs:
-            vt = _resolve(ref)
-            if not vt:
+            hit = _resolve(ref)
+            if not hit:
                 continue
+            src_vpk, vt = hit
             subprocess.run(
-                [str(cli), "-i", str(deadlock_vpk), "-f", vt, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(tex_dir)],
+                [str(cli), "-i", str(src_vpk), "-f", vt, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(tex_dir)],
                 capture_output=True, text=True, errors="replace", check=False,
             )
             pngs = list(tex_dir.rglob(f"{Path(vt).name[:-7]}*.png"))
@@ -1160,7 +1190,13 @@ def refresh_npr_materials(cfg: dict, glb_path_str: str) -> int:
     work = ensure_safe_output(project_root / "assets" / "_raw" / f"_npr_{glb_path.stem}", project_root)
     work.mkdir(parents=True, exist_ok=True)
     try:
-        out = export_npr_materials(cli, deadlock_vpk, glb_path, glb_path.parent, glb_path.stem, work)
+        vpks: list[Path] = [deadlock_vpk]
+        skin_meta = glb_path.parent / "skin.json"
+        if skin_meta.is_file():  # skin: the mod's own materials first
+            mod = project_root / json.loads(skin_meta.read_text(encoding="utf-8")).get("mod_vpk", "")
+            if mod.is_file():
+                vpks.insert(0, mod)
+        out = export_npr_materials(cli, vpks, glb_path, glb_path.parent, glb_path.stem, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if out is None:
@@ -1274,6 +1310,10 @@ def main() -> int:
     p_npr = sub.add_parser("refresh-npr", help="Regenerate per-material NPR parameters for an extracted model GLB")
     p_npr.add_argument("glb", help="Path to existing extracted model .glb")
 
+    p_skin = sub.add_parser("extract-skin", help="Import a hero skin mod (.vpk or .zip) into assets/heroes/<hero>/skins/")
+    p_skin.add_argument("source", help="Mod .vpk (or a .zip holding it); only read, copied into assets/_mods/")
+    p_skin.add_argument("--name", default=None, help="Skin name (defaults to the file name)")
+
     args = parser.parse_args()
     cfg = load_config()
 
@@ -1283,6 +1323,10 @@ def main() -> int:
         return preview_model(cfg, internal_path=args.path)
     if args.cmd == "refresh-map":
         return refresh_map_extras(cfg, glb_path_str=args.glb)
+    if args.cmd == "extract-skin":
+        from skin_import import extract_skin
+
+        return extract_skin(cfg, src_str=args.source, name=args.name)
     if args.cmd == "refresh-npr":
         return refresh_npr_materials(cfg, glb_path_str=args.glb)
     return extract_asset(

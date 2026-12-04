@@ -301,6 +301,9 @@ impl StudioApp {
                     .desired_width(f32::INFINITY),
             );
             ui.label(egui::RichText::new(self.i18n.t("lib2_hint")).small().color(theme::TEXT_MUTED()));
+            if self.library.cat == LibCat::Characters {
+                self.draw_skin_import_button(ui);
+            }
         });
 
         // Build the card list for the current category.
@@ -352,14 +355,15 @@ impl StudioApp {
                     if is_hero != want_heroes || (!want_heroes && !Self::glb_matches_category(g, LibCategory::Props)) {
                         continue;
                     }
-                    let name = g.file_stem().and_then(|s| s.to_str()).unwrap_or("model").to_string();
+                    let name = super::skin_import::model_card_label(g);
                     if !matches(&name) {
                         continue;
                     }
+                    let badge = super::skin_import::skin_of(g).map(|_| "SKIN");
                     cards.push(Card {
                         key: g.clone(),
                         label: name,
-                        badge: None,
+                        badge,
                         source: ThumbSource::Model,
                         payload: LibPayload::Model(g.clone()),
                     });

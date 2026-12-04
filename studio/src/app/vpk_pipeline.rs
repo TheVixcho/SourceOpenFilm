@@ -126,7 +126,8 @@ impl StudioApp {
         if low.ends_with(".vmdl_c") {
             let existing = self.state.lock().ok().and_then(|g| {
                 g.local_glbs.iter().find(|p| {
-                    p.file_stem()
+                    super::skin_import::skin_of(p).is_none()
+                        && p.file_stem()
                         .and_then(|s| s.to_str())
                         .map(|s| sanitize_snake(s) == slug)
                         .unwrap_or(false)

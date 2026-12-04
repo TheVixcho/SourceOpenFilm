@@ -301,16 +301,12 @@ pub fn draw_editor_tool_panel(
 
                 ui.horizontal(|ui| {
                     ui.label(i18n.t("ed_character"));
-                    let cur_glb = preview_glb
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("...");
+                    let cur_glb = preview_glb.as_ref().map(|p| crate::app::skin_import::model_card_label(p)).unwrap_or_else(|| "...".into());
                     egui::ComboBox::from_id_salt("ed_glb_combo")
                         .selected_text(cur_glb)
                         .show_ui(ui, |ui| {
                             for g in local_glbs {
-                                let n = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                let n = crate::app::skin_import::model_card_label(g);
                                 if ui.selectable_label(preview_glb.as_ref() == Some(g), n).clicked() {
                                     *preview_glb = Some(g.clone());
                                     action = EditorAction::LoadGlb(g.clone());
@@ -456,17 +452,13 @@ pub fn draw_editor_tool_panel(
                 });
                 if !local_glbs.is_empty() {
                     ui.horizontal(|ui| {
-                        let cur_src = import_source_glb
-                            .as_ref()
-                            .and_then(|p| p.file_name())
-                            .and_then(|s| s.to_str())
-                            .unwrap_or("...");
+                        let cur_src = import_source_glb.as_ref().map(|p| crate::app::skin_import::model_card_label(p)).unwrap_or_else(|| "...".into());
                         egui::ComboBox::from_id_salt("ed_import_local_glb")
                             .width(150.0)
                             .selected_text(cur_src)
                             .show_ui(ui, |ui| {
                                 for g in local_glbs {
-                                    let n = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                    let n = crate::app::skin_import::model_card_label(g);
                                     ui.selectable_value(import_source_glb, Some(g.clone()), n);
                                 }
                             });
