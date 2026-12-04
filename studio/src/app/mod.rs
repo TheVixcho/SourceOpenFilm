@@ -11,6 +11,7 @@ pub(crate) mod map_setup;
 pub(crate) mod menu_bar;
 pub(crate) mod settings_ui;
 pub(crate) mod system_tools;
+pub(crate) mod transform_gizmo;
 pub(crate) mod viewer_ui;
 pub(crate) mod viewport_panels;
 pub(crate) mod vpk_pipeline;

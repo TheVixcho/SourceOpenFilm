@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 struct PropPayload(PathBuf);
 
 /// Camera matrices matching `render_pass.rs` in multi-channel mode.
-fn camera_matrices(vp: &ViewportSettings, aspect: f32) -> (glam::Mat4, glam::Vec3) {
+pub(crate) fn camera_matrices(vp: &ViewportSettings, aspect: f32) -> (glam::Mat4, glam::Vec3) {
     let target = glam::Vec3::new(0.0, 1.0, 0.0) + glam::Vec3::new(vp.pan_x, vp.pan_y, vp.pan_z);
     let offset = glam::Vec3::new(
         vp.distance * vp.pitch.cos() * vp.yaw.sin(),
@@ -52,6 +52,8 @@ fn snap_v(v: f32, step: f32) -> f32 {
         v
     }
 }
+
+use super::transform_gizmo::{self, Gizmo, Handle as GizmoHandle, Mode as GizmoMode};
 
 impl StudioApp {
     /// Push builder state to its renderer (map, channels, selection).
@@ -519,9 +521,60 @@ impl StudioApp {
                 }
             }
 
+            // Transform gizmo on the selected prop: arrows move along an axis, rings
+            // rotate, the centre circle moves in the camera plane.
+            let gizmo = self
+                .bg_builder
+                .props
+                .iter()
+                .find(|p| Some(p.id) == self.bg_builder.selected)
+                .map(|p| p.pos)
+                .and_then(|pos| {
+                    let vp = self.bg_settings.lock().unwrap();
+                    let (vpm, _) = camera_matrices(&vp, rect.width() / rect.height().max(1.0));
+                    Gizmo::new(vpm, rect, glam::Vec3::from(pos), GizmoMode::MoveRotate)
+                });
+            let gizmo_key = egui::Id::new("bgb_gizmo_drag");
+            let mut gizmo_drag: Option<(GizmoHandle, [f32; 3])> = ui.data(|d| d.get_temp(gizmo_key)).flatten();
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                let start = self.bg_builder.selected_prop_mut().map(|p| p.pos);
+                gizmo_drag = press.and_then(|p| gizmo.as_ref()?.hit(p)).zip(start);
+            }
+            if !ui.input(|i| i.pointer.primary_down()) {
+                gizmo_drag = None;
+            }
+            if let (Some((handle, mut raw)), Some(g)) = (gizmo_drag, gizmo.as_ref()) {
+                if let Some(pos) = response.interact_pointer_pos().filter(|_| response.dragged_by(egui::PointerButton::Primary)) {
+                    let prev = pos - response.drag_delta();
+                    let s = self.bg_builder.snap;
+                    if let Some(p) = self.bg_builder.selected_prop_mut() {
+                        if let GizmoHandle::Ring(axis) = handle {
+                            p.rot_deg = transform_gizmo::rotate_euler_deg(p.rot_deg, axis, g.drag_rotate(axis, prev, pos));
+                        } else {
+                            let d = g.drag_move(handle, prev, pos);
+                            raw = [raw[0] + d.x, raw[1] + d.y, raw[2] + d.z];
+                            p.pos = [snap_v(raw[0], s), snap_v(raw[1], s), snap_v(raw[2], s)];
+                        }
+                    }
+                    self.bg_builder.dirty = true;
+                    gizmo_drag = Some((handle, raw));
+                }
+                ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(handle));
+            }
+            ui.data_mut(|d| d.insert_temp(gizmo_key, gizmo_drag));
+            let gizmo_hover = if gizmo_drag.is_none() {
+                response.hover_pos().and_then(|p| gizmo.as_ref()?.hit(p))
+            } else {
+                None
+            };
+            if let Some(h) = gizmo_hover {
+                ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(h));
+            }
+
             // Selection + move.
             let drag_key = egui::Id::new("bgb_drag_state");
-            if response.drag_started_by(egui::PointerButton::Primary) {
+            if response.drag_started_by(egui::PointerButton::Primary) && gizmo_drag.is_none() {
                 let grabbed = response.interact_pointer_pos().and_then(&hit_prop);
                 if let Some(id) = grabbed {
                     self.bg_builder.selected = Some(id);
@@ -530,10 +583,14 @@ impl StudioApp {
                 ui.data_mut(|d| d.insert_temp(drag_key, start));
             }
             let moving: Option<[f32; 3]> = ui.data(|d| d.get_temp(drag_key)).flatten();
-            if response.clicked_by(egui::PointerButton::Primary) {
+            if response.clicked_by(egui::PointerButton::Primary)
+                && response.interact_pointer_pos().and_then(|p| gizmo.as_ref()?.hit(p)).is_none()
+            {
                 self.bg_builder.selected = response.interact_pointer_pos().and_then(&hit_prop);
             }
-            {
+            if gizmo_drag.is_some() {
+                // The gizmo owns this drag.
+            } else {
                 let mut vp = self.bg_settings.lock().unwrap();
                 if let (Some(mut raw), true) = (moving, response.dragged_by(egui::PointerButton::Primary)) {
                     let shift = ui.input(|i| i.modifiers.shift);
@@ -635,6 +692,9 @@ impl StudioApp {
                         theme::ACCENT_AMBER(),
                     );
                 }
+            }
+            if let Some(ref g) = gizmo {
+                g.paint(&painter, gizmo_hover, gizmo_drag.map(|(h, _)| h));
             }
             // Drop hint while dragging a prop over the viewport.
             if response.dnd_hover_payload::<PropPayload>().is_some() {

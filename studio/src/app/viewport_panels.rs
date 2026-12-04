@@ -2,6 +2,14 @@
 //! Animator (13-pin facial overlay & bone handles), and 3D Texture Paint.
 
 use crate::*;
+use app::transform_gizmo::{self, Gizmo, Handle as GizmoHandle, Mode as GizmoMode};
+
+/// What the Editor's transform gizmo is attached to.
+#[derive(Clone, Copy)]
+enum GizmoTarget {
+    Channel,
+    Light(usize),
+}
 
 impl StudioApp {
     pub(crate) fn draw_viewport_panel(&mut self, ui: &mut egui::Ui, busy: bool, editor_mode: bool) {
@@ -350,6 +358,72 @@ impl StudioApp {
                 let alt_held = ui.input(|i| i.modifiers.alt);
                 let shift_held = ui.input(|i| i.modifiers.shift);
 
+                // ── Transform gizmo (Blender style): the active model in Move mode gets
+                // axis arrows, rotation rings and a free-move centre; a selected point
+                // light gets the arrows and the centre. It owns any drag that starts on it.
+                let gizmo_target: Option<(GizmoTarget, glam::Vec3, GizmoMode)> = if !editor_mode {
+                    None
+                } else if self.editor.move_model_mode
+                    && self
+                        .editor
+                        .active_channel_id()
+                        .is_some_and(|id| channel_gizmos.iter().any(|g| g.id == id && !g.is_large_env))
+                {
+                    Some((GizmoTarget::Channel, glam::Vec3::from(self.editor.char_pos), GizmoMode::MoveRotate))
+                } else {
+                    self.editor
+                        .selected_light
+                        .filter(|i| proj_lights.iter().any(|l| l.index == *i && !l.is_sun))
+                        .and_then(|i| vp.lights.get(i).map(|l| (GizmoTarget::Light(i), glam::Vec3::from(l.pos), GizmoMode::Move)))
+                };
+                let gizmo = gizmo_target.and_then(|(_, origin, mode)| {
+                    let (vpm, _) = app::background_builder::camera_matrices(&vp, render_rect.width() / render_rect.height().max(1.0));
+                    Gizmo::new(vpm, render_rect, origin, mode)
+                });
+                let gizmo_key = egui::Id::new("editor_gizmo_drag");
+                let mut gizmo_drag: Option<GizmoHandle> = ui.data(|d| d.get_temp(gizmo_key)).flatten();
+                if response.drag_started_by(egui::PointerButton::Primary) {
+                    let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
+                    gizmo_drag = press.and_then(|p| gizmo.as_ref()?.hit(p));
+                }
+                if !ui.input(|i| i.pointer.primary_down()) || gizmo.is_none() {
+                    gizmo_drag = None;
+                }
+                if let (Some(handle), Some(g), Some((target, _, _))) = (gizmo_drag, gizmo.as_ref(), gizmo_target) {
+                    if let Some(pos) = response.interact_pointer_pos().filter(|_| response.dragged_by(egui::PointerButton::Primary)) {
+                        let prev = pos - response.drag_delta();
+                        match (target, handle) {
+                            (GizmoTarget::Channel, GizmoHandle::Ring(axis)) => {
+                                self.editor.char_rot_deg =
+                                    transform_gizmo::rotate_euler_deg(self.editor.char_rot_deg, axis, g.drag_rotate(axis, prev, pos));
+                            }
+                            (GizmoTarget::Channel, _) => {
+                                let d = g.drag_move(handle, prev, pos);
+                                for k in 0..3 {
+                                    self.editor.char_pos[k] += d[k];
+                                }
+                            }
+                            (GizmoTarget::Light(i), _) => {
+                                let d = g.drag_move(handle, prev, pos);
+                                if let Some(l) = vp.lights.get_mut(i) {
+                                    for k in 0..3 {
+                                        l.pos[k] += d[k];
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(handle));
+                }
+                ui.data_mut(|d| d.insert_temp(gizmo_key, gizmo_drag));
+                let gizmo_hover = if gizmo_drag.is_none() {
+                    response.hover_pos().and_then(|p| gizmo.as_ref()?.hit(p))
+                } else {
+                    None
+                };
+                let gizmo_active = gizmo_drag.is_some();
+                let on_gizmo = |p: Option<egui::Pos2>| p.and_then(|p| gizmo.as_ref()?.hit(p)).is_some();
+
                 // ── IK handles: drag a hand / foot whose IK is on, in the camera plane ──
                 let ik_handles: Vec<(String, egui::Pos2)> = limb_poses
                     .iter()
@@ -362,7 +436,7 @@ impl StudioApp {
                         ))
                     })
                     .collect();
-                if editor_mode && response.drag_started_by(egui::PointerButton::Primary) {
+                if editor_mode && !gizmo_active && response.drag_started_by(egui::PointerButton::Primary) {
                     let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
                     self.editor.ik_drag = press.and_then(|p| {
                         ik_handles
@@ -408,6 +482,7 @@ impl StudioApp {
                         .map(|(i, _)| i)
                 };
                 if editor_mode
+                    && !gizmo_active
                     && !ik_drag_active
                     && self.editor.ik_drag.is_none()
                     && response.drag_started_by(egui::PointerButton::Primary)
@@ -422,7 +497,7 @@ impl StudioApp {
                     self.editor.light_drag = None;
                 }
                 // Single click on a handle just selects that light.
-                if editor_mode && response.clicked_by(egui::PointerButton::Primary) {
+                if editor_mode && response.clicked_by(egui::PointerButton::Primary) && !on_gizmo(response.interact_pointer_pos()) {
                     if let Some(idx) = response.interact_pointer_pos().and_then(light_handle_at) {
                         self.editor.selected_light = Some(idx);
                     }
@@ -475,7 +550,7 @@ impl StudioApp {
                         .min_by(|a, b| (a.1 + a.0.depth * 4.0).total_cmp(&(b.1 + b.0.depth * 4.0)))
                         .map(|(b, _)| b)
                 };
-                if pose_input && !ik_drag_active && self.editor.ik_drag.is_none() && self.editor.light_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
+                if pose_input && !gizmo_active && !ik_drag_active && self.editor.ik_drag.is_none() && self.editor.light_drag.is_none() && response.drag_started_by(egui::PointerButton::Primary) {
                     let press = ui.input(|i| i.pointer.press_origin()).or_else(|| response.interact_pointer_pos());
                     self.editor.drag_bone = press
                         .and_then(|p| joint_at(p, if bones_mode { 40.0 } else { 16.0 }))
@@ -509,12 +584,13 @@ impl StudioApp {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                 }
 
-                let move_drag_active = !bone_drag_active && !light_drag_active && editor_mode
+                let move_drag_active = !gizmo_active && !bone_drag_active && !light_drag_active && editor_mode
                     && response.dragged_by(egui::PointerButton::Primary)
                     && (self.editor.move_model_mode || alt_held);
 
                 // Grabbing any model in Move Mode (or Alt+Drag) immediately selects it!
                 if editor_mode
+                    && !gizmo_active
                     && (self.editor.move_model_mode || alt_held)
                     && response.drag_started_by(egui::PointerButton::Primary)
                 {
@@ -528,7 +604,7 @@ impl StudioApp {
                 }
 
                 // Single click on any 3D model selects its channel instantly (ZERO reload!).
-                if editor_mode && !pose_input && response.clicked_by(egui::PointerButton::Primary) {
+                if editor_mode && !pose_input && response.clicked_by(egui::PointerButton::Primary) && !on_gizmo(response.interact_pointer_pos()) {
                     if let Some(pos) = response.interact_pointer_pos() {
                         if let Some(hit_id) = hit_channel_at(pos) {
                             if self.editor.switch_channel_by_id(hit_id) {
@@ -552,6 +628,8 @@ impl StudioApp {
                         self.editor.char_pos[2] += right.z * delta.x * speed + forward.z * (-delta.y * speed);
                     }
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if gizmo_active {
+                    // Handled above (transform gizmo).
                 } else if bone_drag_active {
                     // Handled above (bone posing).
                 } else if light_drag_active {
@@ -709,11 +787,20 @@ impl StudioApp {
                                 let r = if hov || dragging || selected { 9.0 } else { 7.0 };
                                 lp.circle_filled(p, r, col);
                                 lp.circle_stroke(p, r, egui::Stroke::new(2.0_f32, ring));
-                                // Move cross: four little arrows around the dot.
-                                let arm = r + 6.0;
-                                let ar = egui::Stroke::new(1.6_f32, ring);
-                                lp.line_segment([p - egui::vec2(arm, 0.0), p + egui::vec2(arm, 0.0)], ar);
-                                lp.line_segment([p - egui::vec2(0.0, arm), p + egui::vec2(0.0, arm)], ar);
+                                // Four little arrowheads around the dot (drag to move);
+                                // the selected light gets the full axis gizmo instead.
+                                if !selected {
+                                    for dir in [egui::vec2(1.0, 0.0), egui::vec2(-1.0, 0.0), egui::vec2(0.0, 1.0), egui::vec2(0.0, -1.0)] {
+                                        let tip = p + dir * (r + 9.0);
+                                        let base = p + dir * (r + 3.5);
+                                        let side = egui::vec2(-dir.y, dir.x) * 3.6;
+                                        lp.add(egui::Shape::convex_polygon(
+                                            vec![tip, base + side, base - side],
+                                            ring,
+                                            egui::Stroke::new(0.8_f32, egui::Color32::from_black_alpha(150)),
+                                        ));
+                                    }
+                                }
                                 if hov {
                                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
                                 }
@@ -842,6 +929,13 @@ impl StudioApp {
                                 crate::theme::font_compact(),
                                 egui::Color32::WHITE,
                             );
+                        }
+                    }
+
+                    if let Some(ref g) = gizmo {
+                        g.paint(&ui.painter_at(render_rect), gizmo_hover, gizmo_drag);
+                        if let Some(h) = gizmo_hover {
+                            ui.ctx().set_cursor_icon(transform_gizmo::cursor_for(h));
                         }
                     }
 
