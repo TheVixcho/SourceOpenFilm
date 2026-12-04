@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "vendor"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from deadlock_bridge import light_at as lightlib  # noqa: E402
 from deadlock_bridge.core import content as contentlib  # noqa: E402
@@ -68,6 +69,15 @@ def install_root() -> Path:
         if vpk and Path(vpk).is_file():
             return Path(vpk).resolve().parents[2]
     return REPO / "vpk_mirror"
+
+
+def source2viewer_cli() -> Path:
+    paths = REPO / "config" / "paths.json"
+    if paths.is_file():
+        cli = json.loads(paths.read_text()).get("source2viewer_cli")
+        if cli and Path(cli).is_file():
+            return Path(cli)
+    return REPO / "tools" / "source2viewer" / "Source2Viewer-CLI"
 
 
 def read_entities(content, slug: str) -> list:
@@ -470,7 +480,7 @@ def bake_map(slug: str, out_json: Path, rate: float, log) -> dict:
         started = started_at_spawn(entities)
 
         chunks, offset = [], 0
-        effects, skipped, lights = [], {}, []
+        effects, skipped, lights, models = [], {}, [], []
         for index, entity in enumerate(entities):
             if entity.classname != "info_particle_system":
                 continue
@@ -493,10 +503,28 @@ def bake_map(slug: str, out_json: Path, rate: float, log) -> dict:
                 continue
             draws = []
             light_batches: dict[int, list] = {}
+            model_seen: set[int] = set()
             for step, frame in enumerate(frames):
                 for _, renderer, batch in frame:
                     if isinstance(batch, R.Lights):
                         light_batches.setdefault(id(renderer), []).append(batch)
+                        continue
+                    if isinstance(batch, R.Models):
+                        # Placed once, as the loop starts (map_particle_models.py).
+                        if id(renderer) not in model_seen:
+                            model_seen.add(id(renderer))
+                            if batch.material:
+                                materials.note("model particles keep their own materials (override left out)")
+                            for k in range(batch.count):
+                                if batch.alpha[k] <= 0.0:
+                                    continue
+                                models.append({
+                                    "model": batch.paths[int(batch.model[k])],
+                                    "name": f"{entity.targetname or Path(path).stem}_{k}",
+                                    "matrix": batch.matrix[k].tolist(),
+                                    "tint": [float(np.clip(c, 0.0, 1.0)) for c in batch.tint[k]],
+                                    "alpha": float(np.clip(batch.alpha[k], 0.0, 1.0)),
+                                })
                         continue
                     if isinstance(batch, R.Sprites):
                         layers = materials.layers(batch.shading)
@@ -543,6 +571,22 @@ def bake_map(slug: str, out_json: Path, rate: float, log) -> dict:
             "lights": lights,
         }
         out_json.write_text(json.dumps(payload, separators=(",", ":")))
+        stem = out_json.name.split(".map_particles.json")[0]
+        stale = out_json.parent / f"{stem}.particle_models.glb"
+        if stale.is_file():
+            stale.unlink()
+        if models:
+            try:
+                import map_particle_models
+
+                root = install_root()
+                glb = map_particle_models.export_models(
+                    source2viewer_cli(), root / "game" / "citadel" / "pak01_dir.vpk", root / "game" / "citadel",
+                    models, out_json.parent, stem, log)
+                if glb is not None:
+                    log(f"particle models: {len(models)} placed in {glb.name}")
+            except Exception as error:  # noqa: BLE001 - sprites and ropes are still usable
+                log(f"particle models failed: {error}")
         return payload
     finally:
         content.close()

@@ -1828,13 +1828,30 @@ impl StudioApp {
     /// removed, or path-changed channels touch GPU memory!
     pub(crate) fn sync_editor_channel_pool(&mut self) {
         // Projects saved before game-lit maps: their entity layer duplicates the map's props.
+        // They get the map's particle models instead, when it has any.
         let redundant = self
             .editor
             .channels
             .iter()
-            .any(|c| c.map_entities && c.glb.as_deref().is_some_and(super::map_setup::entities_layer_redundant));
-        if redundant {
-            self.editor.set_map_entities_layer(None);
+            .find(|c| c.map_entities && c.glb.as_deref().is_some_and(super::map_setup::entities_layer_redundant))
+            .and_then(|c| c.glb.clone());
+        if let Some(glb) = redundant {
+            let replacement = glb.parent().and_then(|dir| {
+                let name = dir.file_name()?.to_str()?;
+                super::map_setup::map_entities_glb(&dir.join(format!("{name}.glb")))
+            });
+            self.editor.set_map_entities_layer(replacement);
+        }
+        // A game-lit map's layer is its particle models (fortune teller, floating book): make sure it is there
+        // for projects that picked the map before it was baked.
+        if self.editor.bg_kind == BackgroundKind::Env3D {
+            if let Some(want) = self.editor.bg_path.as_deref().and_then(super::map_setup::map_entities_glb) {
+                let is_particles = want.to_string_lossy().ends_with(".particle_models.glb");
+                let have = self.editor.channels.iter().find(|c| c.map_entities).and_then(|c| c.glb.clone());
+                if is_particles && have.as_deref() != Some(want.as_path()) {
+                    self.editor.set_map_entities_layer(Some(want));
+                }
+            }
         }
         self.preview_glb = self.editor.active_model_glb.clone();
         let specs = self.editor.channel_model_specs();

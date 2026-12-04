@@ -890,7 +890,8 @@ impl ViewportRenderer {
                 let mut active_sel_pts: Vec<[f32; 3]> = Vec::new();
 
                 for ch in &editor_channels {
-                    if !ch.visible {
+                    // SOF_SKIP=characters: only the map's entity layer (look comparisons).
+                    if !ch.visible || (!ch.all_anims && dbg_skip("characters")) {
                         continue;
                     }
                     let Some(entry) = self.editor_channel_scenes.get_mut(&ch.id) else {

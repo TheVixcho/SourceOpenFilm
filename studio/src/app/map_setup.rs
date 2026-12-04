@@ -7,20 +7,26 @@
 use crate::*;
 use crate::viewport3d::{LightKind, SceneLight, MAX_SCENE_LIGHTS};
 
-/// Entity layer exported next to the map by Source2Viewer. None for game-lit maps (a
-/// `<map>.map_lighting.json` next to them): their own export already holds every entity
-/// prop, lit and corrected like the game, so the layer would draw them twice, unlit.
+/// Entity layer exported next to the map by Source2Viewer. Game-lit maps (a `<map>.map_lighting.json`
+/// next to them) already hold every entity prop in their own export, lit and corrected like the game, so
+/// `default_ents.glb` would draw them twice, unlit; their layer is instead the models their particle
+/// effects draw (`<map>.particle_models.glb`, scripts/extract/map_particle_models.py), when there are any.
 pub(crate) fn map_entities_glb(map: &Path) -> Option<PathBuf> {
     let stem = map.file_stem()?.to_str()?;
     if map.with_file_name(format!("{stem}.map_lighting.json")).is_file() {
-        return None;
+        let p = map.with_file_name(format!("{stem}.particle_models.glb"));
+        return p.is_file().then_some(p);
     }
     let p = map.parent()?.join("default_ents.glb");
     p.is_file().then_some(p)
 }
 
-/// Whether an entity layer glb sits next to a game-lit map (`<folder>/<folder>.map_lighting.json`).
+/// Whether an entity layer glb is a `default_ents.glb` next to a game-lit map
+/// (`<folder>/<folder>.map_lighting.json`), which the map's own export already covers.
 pub(crate) fn entities_layer_redundant(glb: &Path) -> bool {
+    if glb.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".particle_models.glb")) {
+        return false;
+    }
     let Some(dir) = glb.parent() else { return false };
     let Some(name) = dir.file_name().and_then(|n| n.to_str()) else { return false };
     dir.join(format!("{name}.map_lighting.json")).is_file()
