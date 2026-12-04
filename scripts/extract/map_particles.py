@@ -285,6 +285,10 @@ def _num(value) -> float:
         return 0.0
 
 
+# The bridge's (VRF's) defaults: no clamp, no fade.
+DEFAULT_SIZE_BOUNDS = (0.0, 1e8, 2e8, 5000.0)
+
+
 class Materials:
     def __init__(self, textures: Textures, log):
         self.textures = textures
@@ -313,7 +317,7 @@ class Materials:
             out.append((index, layer))
         return out[:MAX_LAYERS]
 
-    def get(self, shading: dict) -> int:
+    def get(self, shading: dict, size_bounds=None) -> int:
         layers = []
         for _, layer in self.layers(shading):
             if layer["gradient"] is not None:
@@ -325,8 +329,6 @@ class Materials:
         remap = shading.get("alpha_remap")
         if shading.get("alpha_reference") is not None:
             self.note("per particle alpha reference drawn as plain alpha")
-        if shading.get("feather"):
-            self.note("feathering (soft particles) is left out")
         mat = {
             "blend": int(shading["blend_mode"]),
             "overbright": round(_num(shading["overbright"]), 4),
@@ -337,6 +339,13 @@ class Materials:
             "opaque": bool(shading["opaque"]),
             "layers": layers,
         }
+        feather = shading.get("feather")
+        if feather:
+            # Soft particles: fade out where the card nears the surface behind it (metres).
+            mat["feather"] = [round(_num(feather[0]) * UNIT, 4), round(_num(feather[1]) * UNIT, 4)]
+        if size_bounds is not None and tuple(size_bounds) != DEFAULT_SIZE_BOUNDS:
+            # Radius per unit of view depth: [min, start fade, end fade, max].
+            mat["size_bounds"] = [round(float(x), 5) for x in size_bounds]
         key = json.dumps(mat, sort_keys=True)
         if key not in self.index:
             self.index[key] = len(self.items)
@@ -539,7 +548,7 @@ def bake_map(slug: str, out_json: Path, rate: float, log) -> dict:
                         continue
                     if not len(verts):
                         continue
-                    mat = materials.get(batch.shading)
+                    mat = materials.get(batch.shading, getattr(batch, "size_bounds", None))
                     chunks.append(verts)
                     draws.append([step, mat, facing, offset // 4, len(verts) // 4])
                     offset += len(verts)

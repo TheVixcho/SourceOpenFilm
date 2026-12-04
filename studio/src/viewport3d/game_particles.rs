@@ -5,8 +5,9 @@
 //! sideways across their direction) and shaded by deadlock_particle's layer mix, overbright factor and blend
 //! mode, then fogged and tonemapped by the game chain like every other surface.
 //!
-//! Left out: model, light and projected renderers, distortion and colour lookup layers, soft particle
-//! feathering and the size clamp. Alpha blended cards are sorted back to front each frame.
+//! Also the game's sprite size bounds (clamp and fade by size on screen), soft particle feathering against a
+//! copy of the scene depth, and alpha blended cards sorted back to front each frame. Left out: projected
+//! renderers, distortion and colour lookup layers (model and light renderers are drawn elsewhere).
 
 use super::glow::{self, HasContext};
 use glam::{Mat4, Quat, Vec3};
@@ -16,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 /// Texture units of the two layers (after the game lighting's 13-20).
 const LAYER_UNITS: [u32; 2] = [24, 25];
+/// The scene depth copy soft particles read.
+const DEPTH_UNIT: u32 = 26;
 /// Floats per baked vertex (map_particles.py VERTEX_FLOATS) and per drawn vertex.
 const BAKED_FLOATS: usize = 26;
 const DRAWN_FLOATS: usize = 16;
@@ -54,6 +57,12 @@ struct MaterialJson {
     max_luminance_blend: bool,
     opaque: bool,
     layers: Vec<LayerJson>,
+    /// Soft particles: fade over this distance (metres) in front of the surface behind.
+    #[serde(default)]
+    feather: Option<[f32; 2]>,
+    /// Sprite radius per unit of view depth: min, start fade, end fade, max.
+    #[serde(default)]
+    size_bounds: Option<[f32; 4]>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +106,15 @@ pub(super) struct ParticlesGpu {
     ebo: glow::NativeBuffer,
     ebo_quads: usize,
     scratch: Vec<f32>,
+    /// Scene depth copy for soft particles: framebuffer, texture, size.
+    soft: Option<(glow::NativeFramebuffer, glow::NativeTexture, (i32, i32))>,
+}
+
+/// What soft particles need from the pass drawing them.
+pub(super) struct SceneDepth {
+    pub fbo: glow::NativeFramebuffer,
+    pub size: (i32, i32),
+    pub near_far: (f32, f32),
 }
 
 impl ParticlesGpu {
@@ -168,7 +186,7 @@ pub(super) fn load(glb: &Path) -> Option<ParticlesCpu> {
 }
 
 pub(super) unsafe fn upload(gl: &glow::Context, cpu: ParticlesCpu) -> Option<ParticlesGpu> {
-    if gl.get_parameter_i32(glow::MAX_TEXTURE_IMAGE_UNITS) <= LAYER_UNITS[1] as i32 {
+    if gl.get_parameter_i32(glow::MAX_TEXTURE_IMAGE_UNITS) <= DEPTH_UNIT as i32 {
         return None;
     }
     let mut textures = HashMap::new();
@@ -221,6 +239,7 @@ pub(super) unsafe fn upload(gl: &glow::Context, cpu: ParticlesCpu) -> Option<Par
         ebo,
         ebo_quads: 0,
         scratch: Vec::new(),
+        soft: None,
     })
 }
 
@@ -237,6 +256,57 @@ pub(super) struct Camera {
 }
 
 /// One baked vertex placed in the world: the spritecard's corner, or the rope's side.
+/// The game's sprite size bounds for one quad: (scale for its corners, alpha factor). `radius` is the card's
+/// world half size, `depth` its distance along the view.
+fn size_clamp(bounds: &[f32; 4], radius: f32, depth: f32) -> (f32, f32) {
+    if radius <= 1e-6 || depth <= 1e-4 {
+        return (1.0, 1.0);
+    }
+    let s = radius / depth;
+    let [min, start, end, max] = *bounds;
+    let fade = if end > start { 1.0 - ((s - start) / (end - start)).clamp(0.0, 1.0) } else { 1.0 };
+    (s.clamp(min, max.max(min)) / s, fade)
+}
+
+/// Copy the scene's depth (everything drawn so far) for soft particles to read while the
+/// pass keeps depth testing against the original.
+unsafe fn copy_scene_depth(gl: &glow::Context, p: &mut ParticlesGpu, sd: &SceneDepth) {
+    let (w, h) = sd.size;
+    if p.soft.is_some_and(|(_, _, size)| size != sd.size) {
+        if let Some((fbo, tex, _)) = p.soft.take() {
+            gl.delete_framebuffer(fbo);
+            gl.delete_texture(tex);
+        }
+    }
+    if p.soft.is_none() {
+        let (Ok(fbo), Ok(tex)) = (gl.create_framebuffer(), gl.create_texture()) else { return };
+        gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D, 0, glow::DEPTH_COMPONENT24 as i32, w, h, 0, glow::DEPTH_COMPONENT, glow::UNSIGNED_INT, None,
+        );
+        for (k, v) in [
+            (glow::TEXTURE_MIN_FILTER, glow::NEAREST),
+            (glow::TEXTURE_MAG_FILTER, glow::NEAREST),
+            (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            (glow::TEXTURE_COMPARE_MODE, glow::NONE),
+        ] {
+            gl.tex_parameter_i32(glow::TEXTURE_2D, k, v as i32);
+        }
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::DEPTH_ATTACHMENT, glow::TEXTURE_2D, Some(tex), 0);
+        gl.draw_buffer(glow::NONE);
+        gl.read_buffer(glow::NONE);
+        p.soft = Some((fbo, tex, sd.size));
+    }
+    let Some((copy, _, _)) = p.soft else { return };
+    gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(sd.fbo));
+    gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(copy));
+    gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, glow::DEPTH_BUFFER_BIT, glow::NEAREST);
+    gl.bind_framebuffer(glow::FRAMEBUFFER, Some(sd.fbo));
+}
+
 fn place(b: &[f32], facing: u32, env: &Mat4, rot: Quat, scl: f32, cam: &Camera) -> Vec3 {
     let center = env.transform_point3(v3(b, 0));
     if facing >= RIBBON_CAMERA {
@@ -264,7 +334,14 @@ fn place(b: &[f32], facing: u32, env: &Mat4, rot: Quat, scl: f32, cam: &Camera) 
     center + right * (b[9] * scl) + up * (b[10] * scl)
 }
 
-unsafe fn bind_material(gl: &glow::Context, program: glow::NativeProgram, p: &ParticlesGpu, m: &MaterialJson, white: glow::NativeTexture) {
+unsafe fn bind_material(
+    gl: &glow::Context,
+    program: glow::NativeProgram,
+    p: &ParticlesGpu,
+    m: &MaterialJson,
+    white: glow::NativeTexture,
+    feathering: bool,
+) {
     let loc = |n: &str| gl.get_uniform_location(program, n);
     let mut chan = [1i32; 2];
     let mut mode = [0i32; 2];
@@ -307,6 +384,10 @@ unsafe fn bind_material(gl: &glow::Context, program: glow::NativeProgram, p: &Pa
     if let Some(l) = loc("u_pc_blend") {
         gl.uniform_1_i32(Some(&l), m.blend);
     }
+    if let Some(l) = loc("u_pc_feather") {
+        let (lo, hi, on) = m.feather.filter(|_| feathering).map_or((0.0, 1.0, 0.0), |f| (f[0], f[1], 1.0));
+        gl.uniform_3_f32(Some(&l), lo, hi, on);
+    }
     match m.blend {
         1 => gl.blend_func_separate(glow::ONE, glow::ONE, glow::ZERO, glow::ONE),
         5 => gl.blend_func_separate(glow::DST_COLOR, glow::ZERO, glow::ZERO, glow::ONE),
@@ -324,6 +405,7 @@ pub(super) unsafe fn draw(
     cam: &Camera,
     t_sec: f32,
     white: glow::NativeTexture,
+    scene: Option<&SceneDepth>,
 ) {
     let (scale, rot, _) = env.to_scale_rotation_translation();
     let scl = scale.x;
@@ -349,11 +431,32 @@ pub(super) unsafe fn draw(
     // (material, first placed quad, quads, mean view depth)
     let mut runs: Vec<(usize, usize, usize, f32)> = Vec::with_capacity(draws.len());
     let mut at = 0usize;
+    let mut corner = [0.0f32; BAKED_FLOATS];
     for &(mat, facing, first, quads) in &draws {
         let mut depth = 0.0f32;
+        let bounds = p.materials[mat].size_bounds.filter(|_| facing < RIBBON_CAMERA);
         for q in first..first + quads {
+            let quad = &p.verts[q * qf..(q + 1) * qf];
+            let (grow, fade) = match bounds {
+                Some(ref sb) => {
+                    let (lo, hi) = (0..4).fold((f32::MAX, f32::MIN), |(lo, hi), c| {
+                        let x = quad[c * BAKED_FLOATS + 9];
+                        (lo.min(x), hi.max(x))
+                    });
+                    let center = env.transform_point3(v3(quad, 0));
+                    size_clamp(sb, (hi - lo) * 0.5 * scl, (center - cam.pos).dot(cam.forward))
+                }
+                None => (1.0, 1.0),
+            };
             for c in 0..4 {
-                let b = &p.verts[q * qf + c * BAKED_FLOATS..q * qf + (c + 1) * BAKED_FLOATS];
+                let mut b = &quad[c * BAKED_FLOATS..(c + 1) * BAKED_FLOATS];
+                if grow != 1.0 || fade != 1.0 {
+                    corner.copy_from_slice(b);
+                    corner[9] *= grow;
+                    corner[10] *= grow;
+                    corner[16] *= fade;
+                    b = &corner;
+                }
                 let w = place(b, facing, &env, rot, scl, cam);
                 depth += (w - cam.pos).dot(cam.forward);
                 placed.extend_from_slice(&[w.x, w.y, w.z]);
@@ -396,6 +499,21 @@ pub(super) unsafe fn draw(
     let draws: Vec<(usize, usize)> = runs.iter().map(|r| (r.0, r.2)).collect();
 
     gl.use_program(Some(program));
+    let soft = scene.filter(|_| draws.iter().any(|d| p.materials[d.0].feather.is_some()));
+    if let Some(sd) = soft {
+        copy_scene_depth(gl, p, sd);
+        if let Some((_, tex, _)) = p.soft {
+            gl.active_texture(glow::TEXTURE0 + DEPTH_UNIT);
+            gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+            gl.active_texture(glow::TEXTURE0);
+        }
+        if let Some(l) = gl.get_uniform_location(program, "u_pc_depth") {
+            gl.uniform_1_i32(Some(&l), DEPTH_UNIT as i32);
+        }
+        if let Some(l) = gl.get_uniform_location(program, "u_pc_near_far") {
+            gl.uniform_2_f32(Some(&l), sd.near_far.0, sd.near_far.1);
+        }
+    }
     gl.bind_vertex_array(Some(p.vao));
     gl.bind_buffer(glow::ARRAY_BUFFER, Some(p.vbo));
     let bytes = std::slice::from_raw_parts(out.as_ptr() as *const u8, out.len() * 4);
@@ -423,7 +541,7 @@ pub(super) unsafe fn draw(
             i += 1;
         }
         let m = p.materials[mat].clone();
-        bind_material(gl, program, p, &m, white);
+        bind_material(gl, program, p, &m, white, soft.is_some());
         gl.draw_elements(glow::TRIANGLES, (quads * 6) as i32, glow::UNSIGNED_INT, (quad * 6 * 4) as i32);
         quad += quads;
     }
@@ -470,6 +588,22 @@ uniform vec2 u_pc_amount;
 uniform vec4 u_pc_par;      // overbright, desaturation, blend frames, max luminance blend
 uniform vec4 u_pc_remap;    // alpha remap low, high, on; opaque
 uniform int u_pc_blend;     // 0 alpha, 1 additive, 5 mod2x
+uniform vec3 u_pc_feather;  // soft particles: fade start, fade distance end (metres), on
+uniform sampler2D u_pc_depth;
+uniform vec2 u_pc_near_far;
+
+float pc_view_depth(float d) {
+    float n = u_pc_near_far.x, f = u_pc_near_far.y;
+    return 2.0 * n * f / (f + n - (d * 2.0 - 1.0) * (f - n));
+}
+
+// Soft particles: fade the card out as it nears the surface behind it.
+float pc_feather() {
+    if (u_pc_feather.z < 0.5) return 1.0;
+    vec2 uv = gl_FragCoord.xy / vec2(textureSize(u_pc_depth, 0));
+    float gap = pc_view_depth(texture(u_pc_depth, uv).r) - pc_view_depth(gl_FragCoord.z);
+    return clamp((gap - u_pc_feather.x) / max(u_pc_feather.y - u_pc_feather.x, 1e-4), 0.0, 1.0);
+}
 
 const vec3 PC_LUMA = vec3(0.2125, 0.7154, 0.0721);
 const vec3 PC_LUMA_601 = vec3(0.299, 0.587, 0.114);
@@ -532,7 +666,7 @@ void main() {
     float alpha = acc_a;
     if (u_pc_remap.z > 0.5) alpha = smoothstep(u_pc_remap.x, u_pc_remap.y, alpha);
     if (u_pc_par.y != 0.0) color = mix(color, vec3(dot(color, PC_LUMA)), u_pc_par.y);
-    alpha *= v_pc_color.a;
+    alpha *= v_pc_color.a * pc_feather();
     if (u_pc_blend == 5) {
         // Modulate: what is behind times twice the colour, grey (no change) where transparent.
         vec3 tint = mix(vec3(0.5), mix(vec3(0.5), color, v_pc_color.rgb), alpha);
@@ -569,6 +703,23 @@ pub(super) fn fragment_source(mesh_fs: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn size_bounds_clamp_and_fade() {
+        // The candle glow's bounds: min 0.0025, fade 0.05..0.1, max 0.2 (radius per metre of depth).
+        let b = [0.0025, 0.05, 0.1, 0.2];
+        // Far away: tiny, grown to the minimum, fully visible.
+        let (g, f) = size_clamp(&b, 0.01, 10.0);
+        assert!((0.01 * g / 10.0 - 0.0025).abs() < 1e-6 && f == 1.0);
+        // Halfway through the fade.
+        let (g, f) = size_clamp(&b, 0.075, 1.0);
+        assert!((g - 1.0).abs() < 1e-6 && (f - 0.5).abs() < 1e-5);
+        // Up close: shrunk to the maximum and faded out.
+        let (g, f) = size_clamp(&b, 1.0, 1.0);
+        assert!((g - 0.2).abs() < 1e-6 && f == 0.0);
+        // The bake's defaults change nothing.
+        assert_eq!(size_clamp(&[0.0, 1e8, 2e8, 5000.0], 0.3, 4.0), (1.0, 1.0));
+    }
 
     fn baked(pos: [f32; 3], g0: [f32; 3], g1: [f32; 3], a: f32, b: f32, roll: f32) -> Vec<f32> {
         let mut v = vec![0.0; BAKED_FLOATS];

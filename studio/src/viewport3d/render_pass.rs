@@ -1836,6 +1836,7 @@ impl ViewportRenderer {
                 );
                 let prog = self.game_particle_program;
                 let (white, shadow_tex) = (self.white_tex, self.game_shadow_tex);
+                let (scene_fbo, fbo_size) = (self.fbo, self.fbo_size);
                 // The editor's time, so renders are repeatable (the loops are seamless).
                 let t_sec = (editor_frame - 1.0).max(0.0) / editor_fps.max(1.0);
                 if let Some(env) = self.env_scene.as_mut() {
@@ -1856,7 +1857,8 @@ impl ViewportRenderer {
                             up: inv.y_axis.truncate().normalize(),
                             forward: -inv.z_axis.truncate().normalize(),
                         };
-                        game_particles::draw(gl, prog, p, env_mat, &cam, t_sec, white);
+                        let scene_depth = scene_fbo.map(|fbo| game_particles::SceneDepth { fbo, size: fbo_size, near_far: depth_near_far });
+                        game_particles::draw(gl, prog, p, env_mat, &cam, t_sec, white, scene_depth.as_ref());
                     }
                 }
             }
