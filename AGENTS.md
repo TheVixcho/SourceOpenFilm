@@ -36,7 +36,7 @@ For a full human-oriented walkthrough of how every subsystem connects, see [docs
 | `scenes/editor_projects/` | Saved `.sofedit.json` multi-channel Editor projects (git-ignored). |
 | `scenes/backgrounds/` | Background Builder output: `<slug>/<slug>.glb` (merged props) + `.sofbg.json` layout (git-ignored). |
 | `scenes/color_presets/` | Saved Color page grades (`.sofgrade.json`, git-ignored). |
-| `renders/` | Rendered frames and final videos (git-ignored). |
+| `renders/` | Rendered frames, final videos and exported Deadlock mods (`renders/mods/`) (git-ignored). |
 | `scripts/extract/` | Read-only VPK listing, GLB/map/lightmap/skybox extraction (`extract_vpk.py`), baked game lighting export (`map_lighting.py`), `.vpcf` particle parser (`parse_vpcf.py`), and hero skin mod import (`skin_import.py`, `extract_vpk.py extract-skin`). |
 | `scripts/blender/` | Headless Blender import, Deadlock NPR shader builder (`deadlock_shader.py`), and animation/editor baking (`import_glb.py`, `animations.py`). |
 | `scripts/animations/` | `build_default_dances.py`: regenerates the bundled original social-style dance loops in `assets/default_animations/`. |
@@ -84,7 +84,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
 | `app/asset_library.rs` | Editor → Library: thumbnail grid (backgrounds, characters, props, VFX), drag & drop onto the viewport, background thumbnail renderer + `assets/_thumbs/` cache. |
 | `app/skin_import.rs` | Characters library *Import skin…*: runs `extract-skin` on a mod `.vpk`/`.zip`, and labels skin models (`<hero>/skins/<skin>/<hero>.glb`) as "hero · skin" everywhere models are listed. |
-| `app/mod_export_ui.rs` | Composition → *Mod (.vpk)*: export the character's edited textures as a Deadlock mod (`exports/mods/<name>/pak01_dir.vpk`). |
+| `app/mod_export_ui.rs` | Composition → *Mod (.vpk)*: export the character's edited textures as a Deadlock mod (`renders/mods/<name>/pak01_dir.vpk`). |
 | `modding/vtex.rs` | Patch compiled `.vtex_c` textures: decode, regenerate mips, re-encode (BC7/DXT1/DXT5/RGBA, pure Rust) with header and layout kept byte-identical. |
 | `modding/mod_export.rs` | Mod build: find each edited texture's `.vtex_c` (skin mod first, then the base clone), patch it, carry a skin's other files over, `--vpk_create`. |
 | `editor/bone_pose.rs` | Viewport bone posing (Shift+drag / Bones mouse mode, camera-relative trackball) and anatomical joint limits. |
@@ -110,5 +110,5 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 
 - **Names:** `snake_case` everywhere for files, folders, and identifiers.
 - **Projects:** `scenes/projects/<YYYY-MM-DD>_<name>.blend`.
-- **Renders:** `renders/video/<project>_<fps>fps.<ext>`.
+- **Renders:** `renders/video/<project>_<fps>fps.<ext>`; mods: `renders/mods/<name>/pak01_dir.vpk`.
 - **Logs:** `logs/<YYYY-MM-DD_HHMMSS>_<action>.log`.

@@ -1,6 +1,6 @@
 //! Composition → Mod: pack the character's edited textures (Composition →
 //! Textures: tint, replace, 3D paint) into a Deadlock mod `pak01_dir.vpk`
-//! (`modding::mod_export`). The file lands in `exports/mods/<name>/`; the
+//! (`modding::mod_export`). The file lands in `renders/mods/<name>/`; the
 //! user installs it with Deadlock Mod Manager or copies it to `addons/`.
 
 use crate::modding::mod_export::{self, ModExportJob};
@@ -58,7 +58,7 @@ impl StudioApp {
                 egui::RichText::new(self.i18n.tf(
                     "mod_output",
                     "path",
-                    format!("exports/mods/{}/pak01_dir.vpk", mod_export::mod_slug(&self.mod_export.name)),
+                    format!("renders/mods/{}/pak01_dir.vpk", mod_export::mod_slug(&self.mod_export.name)),
                 ))
                 .small()
                 .color(theme::TEXT_MUTED()),

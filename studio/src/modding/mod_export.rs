@@ -13,7 +13,7 @@
 //! the edits on top.
 //!
 //! Nothing is ever written outside the repo: the result goes to
-//! `exports/mods/<name>/pak01_dir.vpk`, and the user installs it with Deadlock
+//! `renders/mods/<name>/pak01_dir.vpk`, and the user installs it with Deadlock
 //! Mod Manager ("Local file") or by copying it to `game/citadel/addons/`.
 
 use super::vtex::Vtex;
@@ -131,7 +131,7 @@ fn merged_pixels(vt: &Vtex, edited: &Path) -> Result<Vec<u8>, String> {
 
 pub fn export_mod(job: &ModExportJob, progress: &dyn Fn(f32, &str)) -> Result<ModExportResult, String> {
     let slug = mod_slug(&job.name);
-    let out_dir = job.root.join("exports").join("mods").join(&slug);
+    let out_dir = job.root.join("renders").join("mods").join(&slug);
     let stage = job.root.join("assets").join("_raw").join(format!("_modpack_{slug}"));
     safe_dir(&job.root, &out_dir)?;
     safe_dir(&job.root, &stage)?;
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn refuses_steamapps() {
         let root = Path::new("/r");
-        assert!(safe_dir(root, Path::new("/r/exports/mods/x")).is_ok());
+        assert!(safe_dir(root, Path::new("/r/renders/mods/x")).is_ok());
         assert!(safe_dir(root, Path::new("/r/steamapps/x")).is_err());
         assert!(safe_dir(root, Path::new("/elsewhere/x")).is_err());
     }
