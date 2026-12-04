@@ -11,6 +11,7 @@ mod composition;
 mod editor;
 mod i18n;
 mod icons;
+mod modding;
 mod face_presets_ui;
 mod render_mode_ui;
 mod ui_kit;
@@ -147,6 +148,8 @@ pub(crate) enum CompositionSection {
     Textures,
     /// Background Builder: dress maps with props and bake them into a `.glb`.
     Backgrounds,
+    /// Pack the edited textures into a Deadlock mod `.vpk`.
+    Mod,
 }
 
 /// What the Export page produces.
@@ -480,6 +483,8 @@ pub(crate) struct StudioApp {
     pub(crate) show_deadlock_style_bar: bool,
     /// Active Composition sub-section (Textures / Backgrounds).
     pub(crate) comp_section: CompositionSection,
+    /// Composition → Mod export settings and last result.
+    pub(crate) mod_export: app::mod_export_ui::ModExportUi,
     /// Background Builder state + its own dedicated renderer (never Editor's).
     pub(crate) bg_builder: backgrounds::BackgroundBuilderState,
     pub(crate) bg_settings: Arc<Mutex<ViewportSettings>>,
@@ -712,6 +717,7 @@ impl StudioApp {
             pending_face_focus_glb: None,
             show_deadlock_style_bar: false,
             comp_section: CompositionSection::Textures,
+            mod_export: Default::default(),
             bg_builder: backgrounds::BackgroundBuilderState::default(),
             bg_settings,
             bg_renderer,

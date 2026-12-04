@@ -33,6 +33,7 @@ Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**
   - Opening the mouth now carries teeth, tongue and the modeled mouth interior with the jaw.
 - **Composition & Export**
   - Real-time 3D texture painting with undo/reset and non-destructive texture overrides.
+  - **Export as a Deadlock mod** (*Composition → Mod (.vpk)*): your tints, replaced textures and 3D paint are re-encoded into the game's own texture format and packed into a `pak01_dir.vpk` (`exports/mods/<name>/`), ready for Deadlock Mod Manager (*Local file*) or `game/citadel/addons/`. Imported skins keep all their files with your edits on top.
   - **Background Builder** (*Composition → Backgrounds*): drag & drop props onto a map and save them as one merged `.glb` (+ re-editable `.sofbg.json`) in `scenes/backgrounds/`, usable from *Editor → Environment*.
   - Direct OpenGL frame/video capture (`PNG`, `JPG`, `MP4`, `WebM`, `MOV` via `ffmpeg`) or headless **Blender** baking & **Cycles RT** snapshots.
 - **UI & i18n**

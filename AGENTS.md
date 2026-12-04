@@ -84,6 +84,9 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/particles.rs` | `ParticleEmitter`, multi-layer `.vpcf` JSON assets, local VFX discovery, and billboard simulation. |
 | `app/asset_library.rs` | Editor → Library: thumbnail grid (backgrounds, characters, props, VFX), drag & drop onto the viewport, background thumbnail renderer + `assets/_thumbs/` cache. |
 | `app/skin_import.rs` | Characters library *Import skin…*: runs `extract-skin` on a mod `.vpk`/`.zip`, and labels skin models (`<hero>/skins/<skin>/<hero>.glb`) as "hero · skin" everywhere models are listed. |
+| `app/mod_export_ui.rs` | Composition → *Mod (.vpk)*: export the character's edited textures as a Deadlock mod (`exports/mods/<name>/pak01_dir.vpk`). |
+| `modding/vtex.rs` | Patch compiled `.vtex_c` textures: decode, regenerate mips, re-encode (BC7/DXT1/DXT5/RGBA, pure Rust) with header and layout kept byte-identical. |
+| `modding/mod_export.rs` | Mod build: find each edited texture's `.vtex_c` (skin mod first, then the base clone), patch it, carry a skin's other files over, `--vpk_create`. |
 | `editor/bone_pose.rs` | Viewport bone posing (Shift+drag / Bones mouse mode, camera-relative trackball) and anatomical joint limits. |
 | `viewport3d/shadows.rs` | Channel shadow casters (sun map) and the key point-light perspective shadow map. |
 | `app/map_setup.rs` | Auto map setup on map load: entity layer (`default_ents.glb`, all animations), map lights → Lights, shadow light pick. |

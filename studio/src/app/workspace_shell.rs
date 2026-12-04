@@ -907,6 +907,7 @@ impl eframe::App for StudioApp {
                                 for (sec, icon, key) in [
                                     (CompositionSection::Textures, Icon::Brush, "comp_sec_textures"),
                                     (CompositionSection::Backgrounds, Icon::Public, "comp_sec_backgrounds"),
+                                    (CompositionSection::Mod, Icon::Share, "comp_sec_mod"),
                                 ] {
                                     let lbl = self.i18n.t(key);
                                     let active = self.comp_section == sec;
@@ -961,6 +962,10 @@ impl eframe::App for StudioApp {
                         }
 
                         self.composition.sync_to_model(self.paint_glb.as_ref());
+                        if self.comp_section == CompositionSection::Mod {
+                            self.draw_mod_export_section(ui);
+                            return;
+                        }
                         if let Some(ref r) = self.paint_renderer {
                             if let Ok(guard) = r.lock() {
                                 self.composition

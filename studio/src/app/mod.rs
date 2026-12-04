@@ -9,6 +9,7 @@ pub(crate) mod editor_page;
 pub(crate) mod export_pipeline;
 pub(crate) mod map_setup;
 pub(crate) mod menu_bar;
+pub(crate) mod mod_export_ui;
 pub(crate) mod settings_ui;
 pub(crate) mod skin_import;
 pub(crate) mod system_tools;

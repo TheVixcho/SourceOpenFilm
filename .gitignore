@@ -61,3 +61,6 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+
+# Deadlock mods built in Composition -> Mod
+exports/
