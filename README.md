@@ -22,6 +22,7 @@ Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**
   - **Multi-Track Timeline:** Animation Clips (split, trim, drag, duplicate), Bone & Facial Keyframes, Camera Keyframes, Light Keyframes, 3D Particles (`.vpcf_c` + presets), Image / 3D Map Backgrounds, and self-contained `.sofedit.json` project save/load.
   - **Per-Model FX & Movement Keys:** exposure, contrast, saturation, temperature, hue and tint clips on each model's FX lane (plus an Environment lane), all keyframeable; position/rotation/scale keyframes (`K`) with Linear / Smooth / Hold easing.
   - **Library:** video-editor style thumbnail grid of backgrounds, characters, props and VFX — drag a card into the viewport to place it.
+  - **Skins & texture looks per character:** in *Character*, pick the hero's *Skin* (default or any imported skin mod) and its *Textures* (game textures, your Composition draft or any saved preset). Every model in the scene keeps its own look, and the look is saved with the project. Saved presets also show up in the Library as "hero · preset" cards.
   - **Direct Bone Posing:** `Shift + Drag` a joint (or switch the mouse to *Bones*) with optional joint limits so poses stay natural.
   - **Automatic Map Setup:** loading `dl_hideout` adds its animated NPCs & props, copies the map's lights into *Lights*, and enables character/prop shadows plus a key lamp shadow.
 - **Color (DaVinci-style Grading)**

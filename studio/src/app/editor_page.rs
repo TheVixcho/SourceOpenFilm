@@ -141,6 +141,10 @@ impl StudioApp {
                 self.editor.set_active_model(Some(glb));
                 self.sync_editor_channel_pool();
             }
+            EditorAction::SwapModel(glb) => {
+                self.editor.set_active_model(Some(glb));
+                self.sync_editor_channel_pool();
+            }
             EditorAction::ImportCustomAnim => {
                 if let Some(file) = rfd::FileDialog::new()
                     .add_filter("Animations", &["sofanim.json", "json", "glb", "gltf", "fbx", "blend"])

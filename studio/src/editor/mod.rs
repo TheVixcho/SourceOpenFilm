@@ -21,6 +21,7 @@ use std::path::PathBuf;
 pub mod bone_pose;
 pub mod effects;
 pub mod transform_keys;
+pub mod texture_looks;
 mod ik_panel;
 mod left_panel;
 mod timeline_header;
@@ -325,6 +326,10 @@ pub struct ModelChannel {
     pub collapsed: bool,
     /// Live IK keys per limb (`arm_L`, `leg_R`, ...), see `viewport3d::ik`.
     pub ik_keys: crate::viewport3d::ik::IkTracks,
+    /// Texture look (`texture_looks`): `None` = game textures.
+    pub texture_look: Option<String>,
+    /// `texture_look` resolved to `texture file -> image` (rebuilt on change/load).
+    pub texture_table: HashMap<String, PathBuf>,
 }
 
 impl ModelChannel {
@@ -351,6 +356,8 @@ impl ModelChannel {
             track_scale: 1.0,
             collapsed: false,
             ik_keys: Default::default(),
+            texture_look: None,
+            texture_table: HashMap::new(),
         }
     }
 }
@@ -717,6 +724,7 @@ impl EditorState {
                     fx: effects::eval_fx(&ch.fx_clips, f),
                     all_anims: ch.map_entities,
                     ik_keys: ch.ik_keys.clone(),
+                    tex_overrides: ch.texture_table.clone(),
                 }
             })
             .collect();
@@ -1090,6 +1098,14 @@ impl EditorState {
 
     /// Set the active channel's model path (live + stored). Automatically gives
     /// generic channel names (`Model N`) a clean readable label from the model file.
+    /// Dress a channel in a texture look (`texture_looks`; `None` = game textures).
+    pub fn set_channel_texture_look(&mut self, idx: usize, look: Option<String>) {
+        if let Some(ch) = self.channels.get_mut(idx) {
+            ch.texture_table = texture_looks::resolve(ch.glb.as_deref(), look.as_deref());
+            ch.texture_look = look;
+        }
+    }
+
     pub fn set_active_model(&mut self, glb: Option<PathBuf>) {
         if self.active_model_glb != glb {
             self.hidden_parts.clear();
@@ -1099,6 +1115,11 @@ impl EditorState {
         }
         self.active_model_glb = glb.clone();
         if let Some(ch) = self.channels.get_mut(self.active_channel) {
+            if ch.glb != glb {
+                // A look belongs to one model's textures (a skin has its own).
+                ch.texture_look = None;
+                ch.texture_table.clear();
+            }
             ch.glb = glb.clone();
             ch.hidden_parts = self.hidden_parts.clone();
             ch.default_clip_seeded = self.default_clip_seeded;
@@ -1165,6 +1186,8 @@ pub struct SavedModelChannel {
     pub collapsed: bool,
     #[serde(default)]
     pub ik_keys: crate::viewport3d::ik::IkTracks,
+    #[serde(default)]
+    pub texture_look: Option<String>,
 }
 
 fn default_track_scale() -> f32 {
@@ -1279,6 +1302,7 @@ impl EditorState {
                         track_scale: ch.track_scale,
                         collapsed: ch.collapsed,
                         ik_keys: ch.ik_keys.clone(),
+                        texture_look: ch.texture_look.clone(),
                     }
                 } else {
                     SavedModelChannel {
@@ -1300,6 +1324,7 @@ impl EditorState {
                         track_scale: ch.track_scale,
                         collapsed: ch.collapsed,
                         ik_keys: ch.ik_keys.clone(),
+                        texture_look: ch.texture_look.clone(),
                     }
                 }
             })
@@ -1395,6 +1420,8 @@ impl EditorState {
                         track_scale: sc.track_scale,
                         collapsed: sc.collapsed,
                         ik_keys: sc.ik_keys.clone(),
+                        texture_table: texture_looks::resolve(sc.glb.as_deref().map(std::path::Path::new), sc.texture_look.as_deref()),
+                        texture_look: sc.texture_look.clone(),
                     }
                 })
                 .collect();
@@ -1431,6 +1458,8 @@ impl EditorState {
                 track_scale: 1.0,
                 collapsed: false,
                 ik_keys: Default::default(),
+                texture_look: None,
+                texture_table: HashMap::new(),
             };
             self.channels = vec![ch];
             self.active_channel = usize::MAX;
@@ -1443,6 +1472,9 @@ impl EditorState {
 pub enum EditorAction {
     None,
     LoadGlb(PathBuf),
+    /// Swap the active channel's model for another variant of the same hero
+    /// (base / skin), keeping its clips, poses and transform.
+    SwapModel(PathBuf),
     ImportCustomAnim,
     ImportLocalGlb(PathBuf),
     SetBackground(BackgroundKind, Option<PathBuf>),

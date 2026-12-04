@@ -773,41 +773,13 @@ impl ViewportRenderer {
 
             if use_editor_channels {
                 // Refresh texture override cache once for all channels.
-                let removed_keys: Vec<String> = self
-                    .override_gl_cache
-                    .keys()
-                    .filter(|k| !self.tex_overrides.contains_key(*k))
+                let wanted: Vec<PathBuf> = self
+                    .tex_overrides
+                    .values()
+                    .chain(editor_channels.iter().flat_map(|c| c.tex_overrides.values()))
                     .cloned()
                     .collect();
-                for k in removed_keys {
-                    if let Some((_, _, _, old_t)) = self.override_gl_cache.remove(&k) {
-                        gl.delete_texture(old_t);
-                    }
-                }
-                for (name, ov_path) in &self.tex_overrides {
-                    let (mtime, fsize) = std::fs::metadata(ov_path)
-                        .map(|m| (m.modified().ok(), m.len()))
-                        .unwrap_or((None, 0));
-                    let needs_reload = self
-                        .override_gl_cache
-                        .get(name)
-                        .map(|(p, mt, sz, _)| p != ov_path || *mt != mtime || *sz != fsize)
-                        .unwrap_or(true);
-                    if needs_reload {
-                        if let Ok(im) = image::open(ov_path) {
-                            let rgba = im.to_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            if let Ok(new_t) = create_rgba_texture(gl, w as i32, h as i32, rgba.as_raw()) {
-                                if let Some((_, _, _, old_t)) = self.override_gl_cache.insert(
-                                    name.clone(),
-                                    (ov_path.clone(), mtime, fsize, new_t),
-                                ) {
-                                    gl.delete_texture(old_t);
-                                }
-                            }
-                        }
-                    }
-                }
+                refresh_override_cache(gl, &mut self.override_gl_cache, &wanted);
 
                 // Ground contact shadows under visible non-map channels in Deadlock/RT modes.
                 if (render_mode == RenderMode::RaytracedLook || render_mode == RenderMode::Deadlock) && !dbg_skip("shadow") {
@@ -1054,7 +1026,7 @@ impl ViewportRenderer {
                             let tex = prim
                                 .tex_name
                                 .as_deref()
-                                .and_then(|nm| self.override_gl_cache.get(nm).map(|(_, _, _, t)| *t))
+                                .and_then(|nm| override_tex(&self.override_gl_cache, &self.tex_overrides, Some(&ch.tex_overrides), nm))
                                 .or(prim.tex)
                                 .unwrap_or(self.white_tex);
                             gl.active_texture(glow::TEXTURE0);
@@ -1590,43 +1562,8 @@ impl ViewportRenderer {
                         }
                     }
                 }
-                let removed_keys: Vec<String> = self
-                    .override_gl_cache
-                    .keys()
-                    .filter(|k| !self.tex_overrides.contains_key(*k))
-                    .cloned()
-                    .collect();
-                for k in removed_keys {
-                    if let Some((_, _, _, old_t)) = self.override_gl_cache.remove(&k) {
-                        gl.delete_texture(old_t);
-                    }
-                }
-
-                // Refresh any new or modified texture overrides (checks path, mtime, and size).
-                for (name, ov_path) in &self.tex_overrides {
-                    let (mtime, fsize) = std::fs::metadata(ov_path)
-                        .map(|m| (m.modified().ok(), m.len()))
-                        .unwrap_or((None, 0));
-                    let needs_reload = self
-                        .override_gl_cache
-                        .get(name)
-                        .map(|(p, mt, sz, _)| p != ov_path || *mt != mtime || *sz != fsize)
-                        .unwrap_or(true);
-                    if needs_reload {
-                        if let Ok(im) = image::open(ov_path) {
-                            let rgba = im.to_rgba8();
-                            let (w, h) = rgba.dimensions();
-                            if let Ok(new_t) = create_rgba_texture(gl, w as i32, h as i32, rgba.as_raw()) {
-                                if let Some((_, _, _, old_t)) = self.override_gl_cache.insert(
-                                    name.clone(),
-                                    (ov_path.clone(), mtime, fsize, new_t),
-                                ) {
-                                    gl.delete_texture(old_t);
-                                }
-                            }
-                        }
-                    }
-                }
+                let wanted: Vec<PathBuf> = self.tex_overrides.values().cloned().collect();
+                refresh_override_cache(gl, &mut self.override_gl_cache, &wanted);
 
                 // Apply pending 3D brush strokes via GPU UV+PrimID pick pass & sub-upload dirty rects.
                 if let Some(ref mut sess) = self.paint_session {
@@ -1725,7 +1662,7 @@ impl ViewportRenderer {
                                         }
                                     }
                                 }
-                                self.override_gl_cache.get(nm).map(|(_, _, _, t)| *t)
+                                override_tex(&self.override_gl_cache, &self.tex_overrides, None, nm)
                             })
                             .or(prim.tex)
                             .unwrap_or(self.white_tex);

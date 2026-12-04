@@ -89,6 +89,7 @@ impl StudioApp {
                     facial_keyframes: BTreeMap::new(),
                     hidden_parts: BTreeSet::new(),
                     material_overrides: HashMap::new(),
+                    tex_overrides: HashMap::new(),
                     selected_bone: None,
                     fx: viewport3d::ModelFx::default(),
                     all_anims: false,

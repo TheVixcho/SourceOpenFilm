@@ -160,7 +160,7 @@ impl ViewportRenderer {
             }
             self.tex_overrides.insert(tex_name.clone(), dst.clone());
             // Force override GL cache to reload the freshly saved PNG.
-            if let Some((_, _, _, old_t)) = self.override_gl_cache.remove(&tex_name) {
+            if let Some((_, _, old_t)) = self.override_gl_cache.remove(&dst) {
                 self.stale_gl_textures.push(old_t);
             }
             saved.push((tex_name, dst));

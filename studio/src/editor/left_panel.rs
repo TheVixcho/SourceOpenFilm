@@ -330,6 +330,8 @@ pub fn draw_editor_tool_panel(
                         });
                 });
 
+                super::texture_looks::draw_look_picker(ui, ed, i18n, local_glbs, &mut action);
+
                 ui.horizontal(|ui| {
                     ui.label(i18n.t("anim_target_scene"));
                     let cur_sc = selected_scene

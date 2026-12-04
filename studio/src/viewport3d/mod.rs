@@ -983,6 +983,47 @@ impl ModelFx {
     }
 }
 
+pub(crate) type OverrideCache = HashMap<PathBuf, (Option<std::time::SystemTime>, u64, glow::NativeTexture)>;
+
+/// Load new / changed override images (path, mtime and size are checked) and
+/// drop the ones no longer wanted.
+pub(crate) fn refresh_override_cache<'a>(gl: &glow::Context, cache: &mut OverrideCache, wanted: impl IntoIterator<Item = &'a PathBuf>) {
+    let wanted: std::collections::HashSet<&PathBuf> = wanted.into_iter().collect();
+    let stale: Vec<PathBuf> = cache.keys().filter(|k| !wanted.contains(k)).cloned().collect();
+    for k in stale {
+        if let Some((_, _, t)) = cache.remove(&k) {
+            unsafe { gl.delete_texture(t) };
+        }
+    }
+    for path in wanted {
+        let (mtime, fsize) = std::fs::metadata(path).map(|m| (m.modified().ok(), m.len())).unwrap_or((None, 0));
+        if cache.get(path).map(|(mt, sz, _)| *mt == mtime && *sz == fsize).unwrap_or(false) {
+            continue;
+        }
+        if let Ok(im) = image::open(path) {
+            let rgba = im.to_rgba8();
+            let (w, h) = rgba.dimensions();
+            if let Ok(t) = unsafe { create_rgba_texture(gl, w as i32, h as i32, rgba.as_raw()) } {
+                if let Some((_, _, old)) = cache.insert(path.clone(), (mtime, fsize, t)) {
+                    unsafe { gl.delete_texture(old) };
+                }
+            }
+        }
+    }
+}
+
+/// Override texture for a primitive's albedo: the channel's look first, then
+/// the global table.
+pub(crate) fn override_tex(
+    cache: &OverrideCache,
+    global: &HashMap<String, PathBuf>,
+    channel: Option<&HashMap<String, PathBuf>>,
+    name: &str,
+) -> Option<glow::NativeTexture> {
+    let path = channel.and_then(|c| c.get(name)).or_else(|| global.get(name))?;
+    cache.get(path).map(|(_, _, t)| *t)
+}
+
 /// Per-frame render state for one persistent model channel in the Editor.
 #[derive(Clone, Debug)]
 pub struct ChannelRenderState {
@@ -1005,6 +1046,9 @@ pub struct ChannelRenderState {
     pub all_anims: bool,
     /// Live IK tracks (limb id → frame → key), see `ik`.
     pub ik_keys: ik::IkTracks,
+    /// This model's texture look (texture file name -> edited image), on top
+    /// of the global overrides: a Composition preset or the working draft.
+    pub tex_overrides: HashMap<String, PathBuf>,
 }
 
 /// Joint positions of one IK limb of the active channel (model space) and the
@@ -1171,7 +1215,9 @@ pub struct ViewportRenderer {
     last_channel_world: HashMap<u64, (Mat4, Vec<Mat4>)>,
     particle_tex_cache: HashMap<String, glow::NativeTexture>,
     tex_overrides: HashMap<String, PathBuf>,
-    override_gl_cache: HashMap<String, (PathBuf, Option<std::time::SystemTime>, u64, glow::NativeTexture)>,
+    /// Override textures by file: `path -> (mtime, size, texture)`, shared by the
+    /// global table (Composition / Viewer) and per-channel looks (Editor).
+    override_gl_cache: OverrideCache,
     stale_gl_textures: Vec<glow::NativeTexture>,
     paint_session: Option<PaintSession>,
     fbo: Option<glow::NativeFramebuffer>,
@@ -1558,6 +1604,7 @@ impl ViewportRenderer {
     pub fn set_texture_overrides(&mut self, table: HashMap<String, PathBuf>) {
         self.tex_overrides = table;
     }
+
 
     /// Deduplicated, sorted list of albedo (`base_color_texture`) filenames bound to
     /// primitives of the currently loaded scene. Only these can be 3D-painted.

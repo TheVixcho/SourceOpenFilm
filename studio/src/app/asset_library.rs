@@ -26,6 +26,8 @@ pub(crate) enum LibPayload {
     Map(PathBuf),
     SavedBackground(SavedBackgroundRef),
     Model(PathBuf),
+    /// A model dressed in a saved Composition texture look (`texture_looks` key).
+    ModelLook(PathBuf, String),
     Vfx(LocalParticleAsset),
 }
 
@@ -367,6 +369,22 @@ impl StudioApp {
                         source: ThumbSource::Model,
                         payload: LibPayload::Model(g.clone()),
                     });
+                    // Saved texture looks of this character (Composition presets).
+                    if want_heroes {
+                        for e in crate::composition::list_hero_texture_library(g) {
+                            let label = format!("{} · {}", super::skin_import::model_card_label(g), e.name);
+                            if !matches(&label) {
+                                continue;
+                            }
+                            cards.push(Card {
+                                key: e.dir.clone(),
+                                label,
+                                badge: Some("TEX"),
+                                source: ThumbSource::Captured { file: e.dir.join("thumb.png"), fallback: Some(thumb_file(&root, g)) },
+                                payload: LibPayload::ModelLook(g.clone(), editor::texture_looks::preset_key(&e.slug)),
+                            });
+                        }
+                    }
                 }
             }
             LibCat::Vfx => {
@@ -472,6 +490,18 @@ impl StudioApp {
                 self.editor.char_pos = pos.to_array();
                 self.sync_editor_channel_pool();
                 Self::push_log(&self.state, format!("Added {} to the scene.", glb.display()));
+            }
+            LibPayload::ModelLook(glb, look) => {
+                let active_empty = self.editor.active_model_glb.is_none() && self.editor.clips.is_empty();
+                if !active_empty {
+                    self.editor.add_channel();
+                }
+                self.editor.set_active_model(Some(glb.clone()));
+                self.editor.char_pos = pos.to_array();
+                let idx = self.editor.active_channel;
+                self.editor.set_channel_texture_look(idx, Some(look));
+                self.sync_editor_channel_pool();
+                Self::push_log(&self.state, format!("Added {} with a saved texture look.", glb.display()));
             }
             LibPayload::Vfx(asset) => {
                 let end_f = self.editor.total_frames.max(60);
