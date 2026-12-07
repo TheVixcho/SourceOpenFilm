@@ -66,7 +66,7 @@ pub(crate) struct PathsConfig {
     pub(crate) default_render_engine: String,
     #[serde(default = "default_lang")]
     pub(crate) language: String,
-    /// Selected UI theme id (see `theme::THEMES`). Defaults to "dark".
+    /// Selected UI theme id (see `theme::THEMES`). Defaults to "aurora".
     #[serde(default = "default_theme")]
     pub(crate) theme: String,
     /// Auto-update channel: "release" (Main / Releases only) or "beta" (Beta + Main / PreRelease + Release).
@@ -87,7 +87,7 @@ pub(crate) fn default_lang() -> String {
 }
 
 pub(crate) fn default_theme() -> String {
-    "dark".to_string()
+    "aurora".to_string()
 }
 
 pub(crate) fn default_update_channel() -> String {
@@ -133,6 +133,8 @@ pub(crate) struct AnimatorWorkspace {
 /// DaVinci Resolve style bottom switcher: Viewer, Composition, Animator, Editor and Export.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkspacePage {
+    /// Landing page: welcome banner + first-time setup (tool paths, game folder).
+    Home,
     Viewer,
     Animator,
     Editor,
@@ -151,6 +153,8 @@ pub(crate) enum CompositionSection {
     Backgrounds,
     /// Pack the edited textures into a Deadlock mod `.vpk`.
     Mod,
+    /// Edit the model's geometry (sculpt, clothing, parts) for a mod.
+    Model,
 }
 
 /// What the Export page produces.
@@ -490,6 +494,10 @@ pub(crate) struct StudioApp {
     pub(crate) comp_section: CompositionSection,
     /// Composition → Mod export settings and last result.
     pub(crate) mod_export: app::mod_export_ui::ModExportUi,
+    /// Composition → Model: geometry editor.
+    pub(crate) model_editor: app::model_editor::ModelEditorUi,
+    /// Characters library → Skin from Blender (.blend → mod VPK → skin).
+    pub(crate) blend_skin: app::blend_skin_ui::BlendSkinUi,
     /// Audio output (sound previews + Editor timeline audio).
     pub(crate) audio: audio::engine::AudioEngine,
     /// Game sounds / dialogue browser (Viewer → Sounds, Editor → Audio).
@@ -528,16 +536,18 @@ pub(crate) fn load_app_icon_texture(ctx: &egui::Context) -> Option<egui::Texture
     Some(ctx.load_texture("sof_app_icon", color_image, egui::TextureOptions::LINEAR))
 }
 
-/// Development aid: `SOF_START_PAGE=editor|animator|composition|color|export`
-/// opens the app on that page (default: Viewer).
+/// Development aid: `SOF_START_PAGE=editor|animator|composition|model|color|export`
+/// opens the app on that page (default: Home); `model` is Composition → Model,
+/// with `SOF_START_MODEL=<glb>` as the model picked.
 fn start_page_from_env() -> WorkspacePage {
     match std::env::var("SOF_START_PAGE").unwrap_or_default().to_ascii_lowercase().as_str() {
         "editor" => WorkspacePage::Editor,
         "animator" => WorkspacePage::Animator,
-        "composition" => WorkspacePage::Composition,
+        "composition" | "model" => WorkspacePage::Composition,
         "color" => WorkspacePage::Color,
         "export" => WorkspacePage::Export,
-        _ => WorkspacePage::Viewer,
+        "viewer" => WorkspacePage::Viewer,
+        _ => WorkspacePage::Home,
     }
 }
 
@@ -706,7 +716,7 @@ impl StudioApp {
             viewport_renderer,
             paint_settings,
             paint_renderer,
-            paint_glb: None,
+            paint_glb: std::env::var_os("SOF_START_MODEL").map(PathBuf::from),
             preview_settings,
             preview_renderer,
             library_preview_glb: None,
@@ -727,8 +737,10 @@ impl StudioApp {
             app_icon_tex: load_app_icon_texture(&cc.egui_ctx),
             pending_face_focus_glb: None,
             show_deadlock_style_bar: false,
-            comp_section: CompositionSection::Textures,
+            comp_section: CompositionSection::Model,
             mod_export: Default::default(),
+            model_editor: Default::default(),
+            blend_skin: Default::default(),
             audio: Default::default(),
             sounds: Default::default(),
             game_catalog: Default::default(),
@@ -907,7 +919,7 @@ mod tool_check_tests {
         }"#;
         let cfg: PathsConfig = serde_json::from_str(legacy_json).expect("legacy config deserializes");
         assert_eq!(cfg.update_channel, "release");
-        assert_eq!(cfg.theme, "dark");
+        assert_eq!(cfg.theme, "aurora");
         assert_eq!(cfg.language, "en");
 
         let upd_json = r#"{

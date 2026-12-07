@@ -75,7 +75,7 @@ fn source_packages(root: &Path, glb: &Path) -> Result<(Vec<PathBuf>, Option<Path
 
 /// Runs Source2Viewer-CLI. Reads pass `--game` = the clone so the CLI never
 /// goes looking for the Steam install.
-fn run_cli(cli: &Path, game: Option<&Path>, args: &[&std::ffi::OsStr]) -> Result<String, String> {
+pub(crate) fn run_cli(cli: &Path, game: Option<&Path>, args: &[&std::ffi::OsStr]) -> Result<String, String> {
     let mut cmd = Command::new(cli);
     cmd.args(args);
     if let Some(game) = game {
@@ -103,7 +103,7 @@ fn list_vtex(cli: &Path, game: Option<&Path>, pkg: &Path) -> Result<HashMap<Stri
         .collect())
 }
 
-fn safe_dir(root: &Path, p: &Path) -> Result<(), String> {
+pub(crate) fn safe_dir(root: &Path, p: &Path) -> Result<(), String> {
     let bad = p.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("steamapps"));
     if bad || !p.starts_with(root) {
         return Err(format!("Safety block: refusing to write outside the project: {}", p.display()));
@@ -114,7 +114,7 @@ fn safe_dir(root: &Path, p: &Path) -> Result<(), String> {
 /// Edited pixels for a texture: RGB from the edit (resized to the texture if
 /// needed), alpha kept from the game texture (it often holds a mask the
 /// exported PNG does not show).
-fn merged_pixels(vt: &Vtex, edited: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn merged_pixels(vt: &Vtex, edited: &Path) -> Result<Vec<u8>, String> {
     let img = image::open(edited).map_err(|e| format!("{}: {e}", edited.display()))?.to_rgba8();
     let img = if img.dimensions() == (vt.width, vt.height) {
         img

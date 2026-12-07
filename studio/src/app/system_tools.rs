@@ -444,7 +444,7 @@ pub(crate) fn load_paths_config() -> PathsConfig {
         default_fps: 30,
         default_render_engine: "BLENDER_EEVEE".to_string(),
         language: "en".to_string(),
-        theme: "dark".to_string(),
+        theme: "aurora".to_string(),
         update_channel: "release".to_string(),
         user_folders: Vec::new(),
         ui_scale: 0.0,

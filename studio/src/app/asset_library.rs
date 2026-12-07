@@ -54,6 +54,8 @@ pub(crate) struct LibraryState {
     pub(crate) renderer: Option<Arc<Mutex<ViewportRenderer>>>,
     /// A drop (or double-click) waiting to be applied: payload + world drop point.
     pub(crate) pending_drop: Option<(LibPayload, Option<glam::Vec3>)>,
+    /// Characters: outfit picked in each hero's wardrobe (hero → outfit key).
+    pub(crate) wardrobe: HashMap<String, PathBuf>,
 }
 
 impl LibraryState {
@@ -67,6 +69,7 @@ impl LibraryState {
             settings,
             renderer,
             pending_drop: None,
+            wardrobe: HashMap::new(),
         }
     }
 }
@@ -317,6 +320,7 @@ impl StudioApp {
             }
             if self.library.cat == LibCat::Characters {
                 self.draw_skin_import_button(ui);
+                self.draw_blend_skin_button(ui);
             }
         });
         if self.library.cat != LibCat::Backgrounds && self.game_catalog.source == super::game_catalog::LibSource::Game {
@@ -331,6 +335,8 @@ impl StudioApp {
             badge: Option<&'static str>,
             source: ThumbSource,
             payload: LibPayload,
+            /// Characters: `(hero, [(outfit key, label)], picked key)`.
+            wardrobe: Option<(String, Vec<(PathBuf, String)>, PathBuf)>,
         }
         let q = self.library.search.trim().to_lowercase();
         let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
@@ -349,6 +355,7 @@ impl StudioApp {
                         badge: Some("BG"),
                         source: ThumbSource::Captured { file: thumb, fallback },
                         payload: LibPayload::SavedBackground(s),
+                        wardrobe: None,
                     });
                 }
                 for m in full_maps(local_maps) {
@@ -363,44 +370,69 @@ impl StudioApp {
                         badge: Some("MAP"),
                         source: ThumbSource::Captured { file: thumb_file(&root, &m), fallback: sky },
                         payload: LibPayload::Map(m),
+                        wardrobe: None,
                     });
                 }
             }
-            LibCat::Characters | LibCat::Props => {
-                let want_heroes = self.library.cat == LibCat::Characters;
+            LibCat::Characters => {
+                let heroes: Vec<PathBuf> =
+                    local_glbs.iter().filter(|g| Self::glb_matches_category(g, LibCategory::Heroes)).cloned().collect();
+                let wardrobes = super::wardrobe::build_wardrobes(&heroes, |g| {
+                    crate::composition::list_hero_texture_library(g)
+                        .into_iter()
+                        .map(|e| (e.dir.clone(), e.name.clone(), editor::texture_looks::preset_key(&e.slug)))
+                        .collect()
+                });
+                let original = self.i18n.t("wardrobe_original");
+                for (hero, outfits) in wardrobes {
+                    if !matches(&hero) && !outfits.iter().any(|o| o.label.as_deref().is_some_and(&matches)) {
+                        continue;
+                    }
+                    let picked = self
+                        .library
+                        .wardrobe
+                        .get(&hero)
+                        .and_then(|k| outfits.iter().find(|o| &o.key == k))
+                        .unwrap_or(&outfits[0])
+                        .clone();
+                    let source = if picked.is_look {
+                        ThumbSource::Captured { file: picked.key.join("thumb.png"), fallback: Some(thumb_file(&root, &picked.glb)) }
+                    } else {
+                        ThumbSource::Model
+                    };
+                    let choices = outfits.iter().map(|o| (o.key.clone(), o.label.clone().unwrap_or_else(|| original.clone()))).collect();
+                    let badge = if picked.is_look { Some("TEX") } else if picked.is_skin { Some("SKIN") } else { None };
+                    let label = match &picked.label {
+                        Some(l) => format!("{hero} · {l}"),
+                        None => hero.clone(),
+                    };
+                    cards.push(Card {
+                        key: if picked.is_look { picked.key.clone() } else { picked.glb.clone() },
+                        label,
+                        badge,
+                        source,
+                        payload: picked.payload.clone(),
+                        wardrobe: Some((hero, choices, picked.key.clone())),
+                    });
+                }
+            }
+            LibCat::Props => {
                 for g in local_glbs {
-                    let is_hero = Self::glb_matches_category(g, LibCategory::Heroes);
-                    if is_hero != want_heroes || (!want_heroes && !Self::glb_matches_category(g, LibCategory::Props)) {
+                    if Self::glb_matches_category(g, LibCategory::Heroes) || !Self::glb_matches_category(g, LibCategory::Props) {
                         continue;
                     }
                     let name = super::skin_import::model_card_label(g);
                     if !matches(&name) {
                         continue;
                     }
-                    let badge = super::skin_import::skin_of(g).map(|_| "SKIN");
                     cards.push(Card {
                         key: g.clone(),
                         label: name,
-                        badge,
+                        badge: None,
                         source: ThumbSource::Model,
                         payload: LibPayload::Model(g.clone()),
+                        wardrobe: None,
                     });
-                    // Saved texture looks of this character (Composition presets).
-                    if want_heroes {
-                        for e in crate::composition::list_hero_texture_library(g) {
-                            let label = format!("{} · {}", super::skin_import::model_card_label(g), e.name);
-                            if !matches(&label) {
-                                continue;
-                            }
-                            cards.push(Card {
-                                key: e.dir.clone(),
-                                label,
-                                badge: Some("TEX"),
-                                source: ThumbSource::Captured { file: e.dir.join("thumb.png"), fallback: Some(thumb_file(&root, g)) },
-                                payload: LibPayload::ModelLook(g.clone(), editor::texture_looks::preset_key(&e.slug)),
-                            });
-                        }
-                    }
                 }
             }
             LibCat::Vfx => {
@@ -418,6 +450,7 @@ impl StudioApp {
                             None => ThumbSource::Captured { file: PathBuf::new(), fallback: None },
                         },
                         payload: LibPayload::Vfx(a.clone()),
+                        wardrobe: None,
                     });
                 }
             }
@@ -446,6 +479,9 @@ impl StudioApp {
                     let id = egui::Id::new(("lib_card", &card.key));
                     let label = card.label.clone();
                     let badge = card.badge;
+                    let mut picked_outfit: Option<(String, PathBuf)> = None;
+                    let mut double = false;
+                    ui.vertical(|ui| {
                     let resp = ui
                         .dnd_drag_source(id, card.payload.clone(), |ui| {
                             ui.vertical(|ui| {
@@ -471,10 +507,32 @@ impl StudioApp {
                             });
                         })
                         .response;
-                    if resp.double_clicked() {
+                    double = resp.double_clicked();
+                    resp.on_hover_text(format!("{label}\n{}", self.i18n.t("lib2_card_tip")));
+                    if let Some((hero, choices, current)) = &card.wardrobe {
+                        if choices.len() > 1 {
+                            let shown = choices.iter().find(|c| &c.0 == current).map(|c| c.1.clone()).unwrap_or_default();
+                            egui::ComboBox::from_id_salt(("wardrobe", hero))
+                                .width(card_w - 8.0)
+                                .selected_text(egui::RichText::new(format!("{} {shown}", self.i18n.t("wardrobe"))).small())
+                                .show_ui(ui, |ui| {
+                                    for (k, l) in choices {
+                                        if ui.selectable_label(k == current, l).clicked() && k != current {
+                                            picked_outfit = Some((hero.clone(), k.clone()));
+                                        }
+                                    }
+                                })
+                                .response
+                                .on_hover_text(self.i18n.t("wardrobe_tip"));
+                        }
+                    }
+                    });
+                    if double {
                         double_clicked = Some(card.payload.clone());
                     }
-                    resp.on_hover_text(format!("{label}\n{}", self.i18n.t("lib2_card_tip")));
+                    if let Some((hero, k)) = picked_outfit {
+                        self.library.wardrobe.insert(hero, k);
+                    }
                     if (i + 1) % cols == 0 {
                         ui.end_row();
                     }

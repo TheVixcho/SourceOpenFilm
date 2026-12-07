@@ -62,9 +62,31 @@ pub struct ThemeDef {
     pub palette: Palette,
 }
 
-/// All selectable themes. The first entry is the default (dark).
+/// All selectable themes. The first entry is the default (Aurora).
 pub static THEMES: &[ThemeDef] = &[
-    // 0 — Dark (the original SourceOpenFilm look).
+    // 0 — Aurora (modern phone-app dark: vivid blue accent, soft surfaces).
+    ThemeDef {
+        id: "aurora",
+        name_key: "theme_aurora",
+        tag_key: "theme_aurora_tag",
+        palette: Palette {
+            bg_dark: rgb(11, 11, 16),
+            bg_panel: rgb(20, 20, 27),
+            bg_card: rgb(29, 29, 39),
+            bg_widget: rgb(41, 41, 54),
+            bg_widget_hover: rgb(55, 55, 72),
+            border_subtle: rgb(47, 47, 62),
+            accent_blue: rgb(10, 132, 255),
+            accent_amber: rgb(255, 159, 10),
+            accent_green: rgb(48, 209, 88),
+            text_primary: rgb(246, 246, 250),
+            text_muted: rgb(150, 150, 172),
+            extreme_bg: rgb(8, 8, 12),
+            accent_ink: rgb(24, 16, 0),
+            is_light: false,
+        },
+    },
+    // 1 — Dark (the original SourceOpenFilm look).
     ThemeDef {
         id: "dark",
         name_key: "theme_dark",
@@ -284,7 +306,11 @@ pub const FONT_HEADING: f32 = 16.0;
 /// Text painted inside compact canvases (timeline clips, badges, rulers).
 pub const FONT_COMPACT: f32 = 11.0;
 /// Height shared by every button, toggle, dropdown and text field.
-pub const BTN_H: f32 = 26.0;
+pub const BTN_H: f32 = 32.0;
+/// Corner radius of buttons, inputs and menus (phone-app look).
+pub const RADIUS: f32 = 10.0;
+/// Corner radius of cards and windows.
+pub const RADIUS_CARD: f32 = 16.0;
 
 pub fn font_body() -> egui::FontId {
     egui::FontId::proportional(FONT_BODY)
@@ -318,12 +344,12 @@ pub fn apply_theme(ctx: &egui::Context, index: usize) {
         (TextStyle::Heading, FontId::proportional(FONT_HEADING)),
     ]
     .into();
-    style.spacing.item_spacing = Vec2::new(8.0, 6.0);
-    style.spacing.button_padding = Vec2::new(10.0, 4.0);
+    style.spacing.item_spacing = Vec2::new(10.0, 8.0);
+    style.spacing.button_padding = Vec2::new(14.0, 6.0);
     // Every regular button / combo / text field shares this height.
     style.spacing.interact_size = Vec2::new(40.0, BTN_H);
     style.spacing.combo_height = 320.0;
-    style.spacing.window_margin = egui::Margin::same(10.0);
+    style.spacing.window_margin = egui::Margin::same(14.0);
     style.spacing.indent = 14.0;
 
     let mut v = if p.is_light {
@@ -340,8 +366,8 @@ pub fn apply_theme(ctx: &egui::Context, index: usize) {
     v.selection.stroke = Stroke::new(1.0_f32, p.accent_blue);
     v.hyperlink_color = p.accent_blue;
 
-    let round = Rounding::same(6.0);
-    v.window_rounding = round;
+    let round = Rounding::same(RADIUS);
+    v.window_rounding = Rounding::same(RADIUS_CARD);
     v.menu_rounding = round;
     v.widgets.noninteractive.bg_fill = p.bg_card;
     v.widgets.noninteractive.weak_bg_fill = p.bg_card;
@@ -357,7 +383,7 @@ pub fn apply_theme(ctx: &egui::Context, index: usize) {
 
     v.widgets.hovered.bg_fill = p.bg_widget_hover;
     v.widgets.hovered.weak_bg_fill = p.bg_widget_hover;
-    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_blue);
+    v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_blue.linear_multiply(0.6));
     v.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     v.widgets.hovered.rounding = round;
 
@@ -387,21 +413,21 @@ pub fn card_frame() -> egui::Frame {
     egui::Frame::none()
         .fill(BG_CARD())
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE()))
-        .rounding(Rounding::same(8.0))
-        .inner_margin(egui::Margin::same(10.0))
+        .rounding(Rounding::same(RADIUS_CARD))
+        .inner_margin(egui::Margin::same(14.0))
 }
 
 pub fn primary_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(egui::RichText::new(label).color(Color32::WHITE).strong())
         .fill(ACCENT_BLUE())
-        .rounding(Rounding::same(6.0))
+        .rounding(Rounding::same(BTN_H / 2.0))
         .min_size(Vec2::new(0.0, BTN_H))
 }
 
 pub fn accent_button(label: &str) -> egui::Button<'_> {
     egui::Button::new(egui::RichText::new(label).color(active().accent_ink).strong())
         .fill(ACCENT_AMBER())
-        .rounding(Rounding::same(6.0))
+        .rounding(Rounding::same(BTN_H / 2.0))
         .min_size(Vec2::new(0.0, BTN_H))
 }
 

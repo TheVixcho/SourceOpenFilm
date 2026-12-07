@@ -102,6 +102,7 @@ material_icons! {
     OpenInNew => "open_in_new",
     AspectRatio => "aspect_ratio",
     Palette => "palette",
+    Home => "home",
     Translate => "translate",
     ZoomIn => "zoom_in",
     ZoomOut => "zoom_out",

@@ -23,6 +23,7 @@ block_compression = { version = "0.11.0", default-features = false, features = [
 # Audio playback (game sounds / dialogue in the Viewer, audio tracks in the
 # Editor). Pure Rust decoders (symphonia) for mp3/wav; cpal talks to ALSA.
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav"] }
+lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
 
 # File dialogs. On Linux the default `xdg-portal` backend silently returns
 # `None` (so "Browse" buttons do nothing) when no XDG Desktop Portal service is

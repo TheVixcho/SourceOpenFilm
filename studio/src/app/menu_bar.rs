@@ -10,7 +10,8 @@ const MENU_ICON: f32 = 16.0;
 const MENU_W: f32 = 260.0;
 
 /// Workspace pages in menu / tab order: page, icon, i18n key, shortcut.
-pub(crate) const PAGES: [(WorkspacePage, Icon, &str, &str); 6] = [
+pub(crate) const PAGES: [(WorkspacePage, Icon, &str, &str); 7] = [
+    (WorkspacePage::Home, Icon::Home, "page_home", "Ctrl+0"),
     (WorkspacePage::Viewer, Icon::ViewInAr, "page_viewer", "Ctrl+1"),
     (WorkspacePage::Composition, Icon::Brush, "page_composition", "Ctrl+2"),
     (WorkspacePage::Animator, Icon::Animation, "page_animator", "Ctrl+3"),
@@ -112,9 +113,12 @@ impl StudioApp {
         if consume(cmd(Key::Comma)) {
             self.open_settings(SettingsCategory::General);
         }
+        if consume(KeyboardShortcut::new(Modifiers::COMMAND, Key::Num0)) {
+            self.go_page(WorkspacePage::Home);
+        }
         for (i, key) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6].into_iter().enumerate() {
             if consume(cmd(key)) {
-                self.go_page(PAGES[i].0);
+                self.go_page(PAGES[i + 1].0);
             }
         }
         if consume(KeyboardShortcut::new(Modifiers::NONE, Key::F11)) {
@@ -762,7 +766,7 @@ impl StudioApp {
                             ("Ctrl+O", "menu_open_project"),
                             ("Ctrl+S", "menu_save"),
                             ("Ctrl+Shift+S", "menu_save_as"),
-                            ("Ctrl+1 … Ctrl+6", "sc_pages"),
+                            ("Ctrl+0 … Ctrl+6", "sc_pages"),
                             ("Ctrl+,", "menu_preferences"),
                             ("F5", "btn_refresh"),
                             ("F11", "menu_fullscreen"),

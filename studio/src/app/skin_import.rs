@@ -56,6 +56,12 @@ impl StudioApp {
     }
 
     pub(crate) fn run_skin_import(&self, src: PathBuf) {
+        self.run_skin_import_named(src, None);
+    }
+
+    /// Imports a mod VPK as a skin; `name` overrides the file name (a built
+    /// mod is always `pak01_dir.vpk`).
+    pub(crate) fn run_skin_import_named(&self, src: PathBuf, name: Option<String>) {
         let root = self.root();
         let script = root.join("scripts/extract/extract_vpk.py");
         let state = Arc::clone(&self.state);
@@ -82,6 +88,7 @@ impl StudioApp {
                 .arg(&script)
                 .arg("extract-skin")
                 .arg(&src)
+                .args(name.iter().flat_map(|n| ["--name".to_string(), n.clone()]))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
                 .spawn();

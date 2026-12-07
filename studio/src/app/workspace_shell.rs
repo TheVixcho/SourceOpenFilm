@@ -646,6 +646,11 @@ impl eframe::App for StudioApp {
                     self.draw_settings_panel(ui, ctx, busy);
                     return;
                 }
+                // Home works before the game is cloned: it is where setup happens.
+                if self.page == WorkspacePage::Home {
+                    self.draw_welcome(ui, ctx, busy);
+                    return;
+                }
 
                 // Safety gate: the app only works with a CLONE of the game's
                 // VPKs, never the originals. Until a clone exists, block the
@@ -656,6 +661,7 @@ impl eframe::App for StudioApp {
                 }
 
                 match self.page {
+                    WorkspacePage::Home => {} // handled above (works before the clone exists)
                     WorkspacePage::Editor => {
                         self.draw_editor_page(
                             ui,
@@ -904,27 +910,54 @@ impl eframe::App for StudioApp {
                     }
 
                     WorkspacePage::Composition => {
-                        // Section switch: hero Textures vs. Background Builder.
+                        // Section switch: the Model (its mesh, pieces, textures and paint)
+                        // first, then the Background Builder and the texture-only Mod export.
+                        let in_model = matches!(self.comp_section, CompositionSection::Model | CompositionSection::Textures);
+                        let mut go_to: Option<CompositionSection> = None;
                         theme::card_frame().show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                for (sec, icon, key) in [
-                                    (CompositionSection::Textures, Icon::Brush, "comp_sec_textures"),
-                                    (CompositionSection::Backgrounds, Icon::Public, "comp_sec_backgrounds"),
-                                    (CompositionSection::Mod, Icon::Share, "comp_sec_mod"),
+                                for (sec, icon, key, active) in [
+                                    (CompositionSection::Model, Icon::DeployedCode, "comp_sec_model", in_model),
+                                    (CompositionSection::Backgrounds, Icon::Public, "comp_sec_backgrounds", self.comp_section == CompositionSection::Backgrounds),
+                                    (CompositionSection::Mod, Icon::Share, "comp_sec_mod", self.comp_section == CompositionSection::Mod),
                                 ] {
-                                    let lbl = self.i18n.t(key);
-                                    let active = self.comp_section == sec;
-                                    if ui.add(icons::toggle_button(&ctx, active, icon, &lbl)).clicked() && !active {
-                                        // Leaving Textures keeps the strokes: an open 3D paint
-                                        // session is saved, never silently thrown away.
-                                        if self.composition.painting {
-                                            self.commit_paint_session();
-                                        }
-                                        self.comp_section = sec;
+                                    if ui.add(icons::toggle_button(&ctx, active, icon, &self.i18n.t(key))).clicked() && !active {
+                                        go_to = Some(sec);
                                     }
                                 }
                             });
+                            if in_model {
+                                ui.horizontal(|ui| {
+                                    ui.add_space(18.0);
+                                    for (sec, icon, key) in [
+                                        (CompositionSection::Model, Icon::ViewInAr, "comp_sub_mesh"),
+                                        (CompositionSection::Textures, Icon::Brush, "comp_sec_textures"),
+                                    ] {
+                                        let active = self.comp_section == sec;
+                                        if ui.add(icons::toggle_button(&ctx, active, icon, &self.i18n.t(key))).clicked() && !active {
+                                            go_to = Some(sec);
+                                        }
+                                    }
+                                });
+                            }
                         });
+                        if let Some(sec) = go_to {
+                            // Leaving Textures keeps the strokes: an open 3D paint
+                            // session is saved, never silently thrown away.
+                            if self.composition.painting {
+                                self.commit_paint_session();
+                            }
+                            if self.comp_section == CompositionSection::Model {
+                                let mut saved = self.model_editor.save_textures_now();
+                                saved.retain(|(_, p)| super::model_paint::is_composition_variant(p));
+                                self.composition.mark_variants(&saved);
+                            }
+                            if sec == CompositionSection::Model && self.comp_section == CompositionSection::Textures {
+                                // Pick up what Composition → Textures changed.
+                                self.model_editor.reload_textures(&ctx);
+                            }
+                            self.comp_section = sec;
+                        }
                         if self.comp_section == CompositionSection::Backgrounds {
                             self.draw_background_builder(ui, &local_glbs, &local_maps);
                             return;
@@ -963,6 +996,10 @@ impl eframe::App for StudioApp {
                         self.composition.sync_to_model(self.paint_glb.as_ref());
                         if self.comp_section == CompositionSection::Mod {
                             self.draw_mod_export_section(ui);
+                            return;
+                        }
+                        if self.comp_section == CompositionSection::Model {
+                            self.draw_model_editor_section(ui);
                             return;
                         }
                         if let Some(ref r) = self.paint_renderer {
