@@ -26,42 +26,10 @@ const NOT_UI: &[&str] = &[
 
 /// Budgets: allowed hard-coded items per file. Files not listed must be 0.
 const BUDGET: &[(&str, usize)] = &[
-    // Baseline before the redesign; lower as files are cleaned (target: none listed).
-    ("animator/dopesheet_ui.rs", 20),
-    ("animator/mod.rs", 14),
-    ("animator/panels_ui.rs", 27),
-    ("app/animator_page.rs", 2),
-    ("app/asset_library.rs", 5),
-    ("app/audio_browser.rs", 23),
-    ("app/background_builder.rs", 11),
-    ("app/blend_skin_ui.rs", 7),
-    ("app/color_page.rs", 4),
-    ("app/game_catalog.rs", 8),
-    ("app/game_previews.rs", 2),
-    ("app/menu_bar.rs", 3),
-    ("app/mod_export_ui.rs", 6),
-    ("app/model_editor.rs", 4),
-    ("app/model_editor_panel.rs", 21),
-    ("app/model_modal.rs", 6),
-    ("app/model_sections_panel.rs", 11),
-    ("app/settings_ui.rs", 29),
-    ("app/skin_import.rs", 1),
-    ("app/transform_gizmo.rs", 9),
-    ("app/viewer_ui.rs", 16),
-    ("app/viewport_panels.rs", 39),
-    ("app/welcome.rs", 9),
-    ("color/ui.rs", 41),
-    ("composition.rs", 1),
-    ("editor/audio_track.rs", 9),
-    ("editor/ik_panel.rs", 2),
-    ("editor/left_panel.rs", 48),
-    ("editor/mod.rs", 6),
-    ("editor/timeline_header.rs", 8),
-    ("editor/timeline_toolbar.rs", 5),
-    ("editor/timeline_ui.rs", 33),
-    ("editor/tool_rail.rs", 4),
-    ("editor/vfx_panel.rs", 21),
-    ("render_mode_ui.rs", 23),
+    // Only data colours remain (values being edited, not UI chrome):
+    ("app/model_editor.rs", 1), // default paint brush colour
+    ("app/model_modal.rs", 1),  // default body fill colour
+    ("color/ui.rs", 1),         // graded pixel value -> paint colour
 ];
 
 const COLOR_PATTERNS: &[&str] = &[

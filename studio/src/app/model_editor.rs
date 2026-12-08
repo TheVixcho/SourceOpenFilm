@@ -24,6 +24,8 @@ use crate::modding::blend_skin::{self, ModTarget};
 use crate::modding::hero_mesh;
 use crate::modding::mesh_edit::{Brush, EditMesh, Piece};
 use crate::modding::mod_export::mod_slug;
+use crate::theme::{size, space};
+use crate::ui_kit::{self, Btn, BtnSize, SegWidth, Tab, Tone, Variant};
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -671,9 +673,7 @@ impl StudioApp {
             self.model_editor.message = Some(Err(e));
         }
         let Some(picked) = self.paint_glb.clone() else {
-            theme::card_frame().show(ui, |ui| {
-                ui.label(egui::RichText::new(self.i18n.t("me_pick_model")).color(theme::TEXT_MUTED()));
-            });
+            ui_kit::empty_state(ui, Icon::DeployedCode, &self.i18n.t("me_title"), &self.i18n.t("me_pick_model"));
             return;
         };
         // The model picked above loads by itself unless there are unsaved edits.
@@ -684,19 +684,65 @@ impl StudioApp {
         }
         let busy = self.state.lock().map(|g| g.busy).unwrap_or(false);
 
-        let full = ui.available_rect_before_wrap();
-        let panel_w = 300.0f32.min(full.width() * 0.4);
-        let panel = egui::Rect::from_min_size(full.min, egui::vec2(panel_w, full.height()));
-        let view_rect = egui::Rect::from_min_max(egui::pos2(full.min.x + panel_w + 8.0, full.min.y), full.max);
-        ui.allocate_rect(full, egui::Sense::hover());
-
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(panel).layout(egui::Layout::top_down(egui::Align::Min)));
-        egui::ScrollArea::vertical().id_salt("model_editor_tools").auto_shrink([false, false]).show(&mut child, |ui| {
-            ui.set_max_width(panel_w - 12.0);
-            self.draw_model_tools(ui, &picked, &root, busy);
+        ui_kit::side_panel("model_editor_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("model_editor_tools").auto_shrink([false, false]).show(ui, |ui| {
+                self.draw_model_tools(ui, &picked, &root, busy);
+            });
         });
+        egui::CentralPanel::default().frame(ui_kit::central_frame(0.0)).show_inside(ui, |ui| {
+            self.draw_model_toolbar(ui);
+            self.draw_model_viewport(ui, &ctx);
+        });
+    }
 
-        // ---- viewport
+    /// Tool switch, undo / redo and view toggles above the model viewport.
+    fn draw_model_toolbar(&mut self, ui: &mut egui::Ui) {
+        let i18n = &self.i18n;
+        let me = &mut self.model_editor;
+        ui_kit::toolbar(ui, |ui| {
+            let tabs = [
+                Tab::new(ModelTool::Sculpt, Icon::Face, i18n.t("me_tool_sculpt")),
+                Tab::new(ModelTool::Select, Icon::MyLocation, i18n.t("me_tool_select")),
+                Tab::new(ModelTool::Transform, Icon::OpenWith, i18n.t("me_tool_move")),
+                Tab::new(ModelTool::Paint, Icon::Brush, i18n.t("me_tool_paint")),
+            ];
+            let h = size::CONTROL_SM + space::XXS;
+            if let Some(t) = ui_kit::segmented_ex(ui, Some(me.tool), &tabs, SegWidth::Natural, false, true, h) {
+                me.tool = t;
+            }
+            ui_kit::toolbar_divider(ui);
+            let paint_undo = me.tool == ModelTool::Paint && me.paint.can_undo();
+            let (can_undo, can_redo) = me.mesh.as_ref().map(|m| (m.can_undo() || paint_undo, m.can_redo())).unwrap_or((false, false));
+            let undo = Btn::icon_only(Variant::Ghost, Icon::Undo).size(BtnSize::Sm).tooltip(i18n.t("me_undo"));
+            if ui.add_enabled(can_undo, undo).clicked() {
+                me.undo();
+            }
+            let redo = Btn::icon_only(Variant::Ghost, Icon::Redo).size(BtnSize::Sm).tooltip(i18n.t("me_redo"));
+            if ui.add_enabled(can_redo, redo).clicked() {
+                if let Some(m) = me.mesh.as_mut() {
+                    m.redo();
+                }
+            }
+            ui_kit::toolbar_divider(ui);
+            let view_toggle = |ui: &mut egui::Ui, on: &mut bool, icon: Icon, tip: String, keys: Option<&str>| {
+                let mut b = Btn::icon_only(Variant::Ghost, icon).size(BtnSize::Sm).selected(*on).tooltip(tip);
+                if let Some(k) = keys {
+                    b = b.shortcut(k);
+                }
+                if ui.add(b).clicked() {
+                    *on = !*on;
+                }
+            };
+            view_toggle(ui, &mut me.textured, Icon::Texture, i18n.t("me_textured"), None);
+            view_toggle(ui, &mut me.modeling.wire, Icon::GridOn, i18n.t("me_view_wire"), None);
+            view_toggle(ui, &mut me.modeling.xray, Icon::Layers, i18n.t("me_view_xray"), Some("Alt+Z"));
+        });
+    }
+
+    /// The model viewport: input, GL paint callback and overlays.
+    fn draw_model_viewport(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let view_rect = ui.available_rect_before_wrap();
+        ui.allocate_rect(view_rect, egui::Sense::hover());
         let me = &mut self.model_editor;
         let resp = ui.interact(view_rect, ui.id().with("model_editor_view"), egui::Sense::click_and_drag());
         me.viewport_input(ui, &resp, view_rect);
@@ -715,13 +761,16 @@ impl StudioApp {
         ui.painter().add(egui::PaintCallback { rect: view_rect, callback: Arc::new(cb) });
 
         let painter = ui.painter_at(view_rect);
-        if let Some(e) = me.view.lock().unwrap().error.clone() {
-            painter.text(view_rect.center(), egui::Align2::CENTER_CENTER, e, theme::font_body(), egui::Color32::from_rgb(230, 90, 80));
-        }
+        let error = me.view.lock().unwrap().error.clone();
+        let mut pills: Vec<(Option<Icon>, String, Tone)> = Vec::new();
         if me.loading_what.is_some() {
-            let badge = egui::Rect::from_center_size(view_rect.center(), egui::vec2(220.0, 34.0));
-            painter.rect_filled(badge, 6.0, egui::Color32::from_black_alpha(190));
-            painter.text(badge.center(), egui::Align2::CENTER_CENTER, self.i18n.t("me_loading"), theme::font_body(), theme::ACCENT_AMBER());
+            pills.push((Some(Icon::Sync), self.i18n.t("me_loading"), Tone::Warning));
+        }
+        if let Some(e) = error {
+            pills.push((Some(Icon::Error), e, Tone::Danger));
+        }
+        if !pills.is_empty() {
+            ui_kit::overlay_stack(ui, view_rect.center(), egui::Align2::CENTER_CENTER, &pills);
         }
         // Brush ring at the surface under the pointer.
         if me.tool != ModelTool::Transform {
@@ -738,7 +787,7 @@ impl StudioApp {
                 }
             }
         } else if let Some(c) = me.mesh.as_ref().and_then(|m| m.selection_center()).and_then(|c| me.cam.project(view_rect, c)) {
-            painter.circle_filled(c, 4.0, theme::ACCENT_AMBER());
+            painter.circle_filled(c, space::XS, theme::ACCENT_AMBER());
         }
         let hint = match me.tool {
             ModelTool::Sculpt => "me_hint_sculpt",
@@ -746,12 +795,13 @@ impl StudioApp {
             ModelTool::Transform => "me_hint_move",
             ModelTool::Paint => "me_hint_paint",
         };
-        painter.text(
-            view_rect.left_bottom() + egui::vec2(8.0, -8.0),
+        ui_kit::overlay_pill(
+            ui,
+            view_rect.left_bottom() + egui::vec2(space::SM, -space::SM),
             egui::Align2::LEFT_BOTTOM,
-            self.i18n.t(hint),
-            egui::FontId::proportional(11.0),
-            theme::TEXT_MUTED(),
+            Some(Icon::Keyboard),
+            &self.i18n.t(hint),
+            Tone::Neutral,
         );
         let modal_hint = if me.modeling.modal.is_some() { self.i18n.t("me_modal_hint") } else { self.i18n.t("me_box_hint") };
         me.draw_modeling_overlay(&painter, view_rect, &modal_hint);

@@ -110,8 +110,9 @@ pub fn tick_step(px_per_frame: f32, min_px: f32) -> i32 {
 
 /// Default row height at zoom 1.0.
 pub const BASE_TRACK_H: f32 = 28.0;
-/// Height of a collapsed channel row.
-pub const COLLAPSED_H: f32 = 18.0;
+/// Height of a collapsed channel row, also the smallest row height (keeps the
+/// header buttons usable).
+pub const COLLAPSED_H: f32 = 24.0;
 /// Gap between a clip row and its FX lane.
 pub const GAP_FX: f32 = 2.0;
 /// Gap between consecutive rows.
@@ -121,7 +122,7 @@ pub const MAX_TRACK_SCALE: f32 = 5.0;
 
 /// Global row height for a track zoom factor.
 pub fn track_height(zoom: f32) -> f32 {
-    (BASE_TRACK_H * zoom).clamp(16.0, 96.0)
+    (BASE_TRACK_H * zoom).clamp(COLLAPSED_H, 96.0)
 }
 
 /// FX lane height for a global row height.
@@ -173,7 +174,7 @@ pub fn layout_tracks(top: f32, base_h: f32, channels: &[(f32, bool)], audio_lane
         let row = if collapsed {
             RowGeom::new(y, COLLAPSED_H, 0.0)
         } else {
-            let h = (base_h * scale.clamp(MIN_TRACK_SCALE, MAX_TRACK_SCALE)).clamp(16.0, 240.0);
+            let h = (base_h * scale.clamp(MIN_TRACK_SCALE, MAX_TRACK_SCALE)).clamp(COLLAPSED_H, 240.0);
             RowGeom::new(y, h, fx_h)
         };
         y = row.bottom + GAP_ROW;

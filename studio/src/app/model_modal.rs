@@ -20,6 +20,7 @@ use super::model_editor::{ModelEditorUi, ModelTool, XformMode};
 use super::model_view::OrbitCam;
 use crate::modding::mesh_edit::SelectOp;
 use crate::modding::mesh_regions::BodyRegion;
+use crate::theme::{radius, space};
 use crate::*;
 
 /// A running keyboard transform (G / R / S).
@@ -88,7 +89,7 @@ const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 const AXIS_NAMES: [&str; 3] = ["X", "Y", "Z"];
 
 pub(crate) fn axis_color(a: usize) -> egui::Color32 {
-    [egui::Color32::from_rgb(230, 80, 80), egui::Color32::from_rgb(120, 210, 90), egui::Color32::from_rgb(90, 140, 240)][a]
+    theme::axis_color(a)
 }
 
 impl Modal {
@@ -434,10 +435,12 @@ impl ModelEditorUi {
         }
         if !lines.is_empty() {
             let text = lines.join("\n");
-            let galley = painter.layout_no_wrap(text, egui::FontId::monospace(12.0), egui::Color32::WHITE);
-            let pos = rect.center_top() + egui::vec2(-galley.size().x * 0.5, 10.0);
-            painter.rect_filled(egui::Rect::from_min_size(pos, galley.size()).expand(6.0), 5.0, egui::Color32::from_black_alpha(170));
-            painter.galley(pos, galley, egui::Color32::WHITE);
+            let ink = theme::OVERLAY_TEXT();
+            let galley = painter.layout_no_wrap(text, theme::font_mono_compact(), ink);
+            let pad = space::SM;
+            let pos = rect.center_top() + egui::vec2(-galley.size().x * 0.5, space::MD + pad);
+            painter.rect_filled(egui::Rect::from_min_size(pos, galley.size()).expand(pad), radius::MD, theme::OVERLAY_BG());
+            painter.galley(pos, galley, ink);
         }
     }
 

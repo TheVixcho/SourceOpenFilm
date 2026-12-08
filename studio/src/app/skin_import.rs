@@ -39,13 +39,15 @@ fn addons_dir(deadlock_dir: &str) -> Option<PathBuf> {
 impl StudioApp {
     /// "Import skin…" button for the Characters library.
     pub(crate) fn draw_skin_import_button(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let busy = self.state.lock().map(|g| g.busy).unwrap_or(false);
-        let resp = ui
-            .add_enabled(!busy, icons::small_button(&ctx, Icon::Texture, &self.i18n.t("skin_import")))
-            .on_hover_text(self.i18n.t("skin_import_hint"));
+        let resp = ui.add_enabled(
+            !busy,
+            crate::ui_kit::Btn::secondary(self.i18n.t("skin_import"))
+                .icon(Icon::Texture)
+                .tooltip(self.i18n.t("skin_import_hint")),
+        );
         if resp.clicked() {
-            let mut dlg = rfd::FileDialog::new().add_filter("Deadlock mod", &["vpk", "zip"]);
+            let mut dlg = rfd::FileDialog::new().add_filter(self.i18n.t("skin_file_filter"), &["vpk", "zip"]);
             if let Some(dir) = addons_dir(&self.cfg.deadlock_dir) {
                 dlg = dlg.set_directory(dir);
             }

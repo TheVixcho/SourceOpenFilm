@@ -1,70 +1,15 @@
-//! Home page: ASCII welcome banner plus the initial setup (where Blender,
-//! Source2Viewer-CLI, ffmpeg and the Deadlock folder live). It is the first page
-//! in the bottom page switcher and the default landing page.
+//! Home page (default landing page): hero title, the main project actions,
+//! recent projects and the first-time setup checklist (external tools + the
+//! safe copy of the game files). The checklist comes first, opened, while
+//! something is missing; once everything is ready it folds away at the bottom.
 
+use crate::app::settings_ui::widgets::{self, Check};
 use crate::*;
-use eframe::egui::{Color32, Margin, RichText, Rounding, Stroke};
+use theme::{size, space};
+use ui_kit::{Btn, Section, Tone};
 
-const MAX_W: f32 = 780.0;
-
-/// Plain-ASCII banner (the default monospace font has no box-drawing glyphs).
-const BANNER: &str = r"__        __  _____  _       ____   ___   __  __  _____
-\ \      / / | ____|| |     / ___| / _ \ |  \/  || ____|
- \ \ /\ / /  |  _|  | |    | |    | | | || |\/| ||  _|
-  \ V  V /   | |___ | |___ | |___ | |_| || |  | || |___
-   \_/\_/    |_____||_____| \____| \___/ |_|  |_||_____|";
-
-/// Small rounded status chip ("Ready", "Not found", ...).
-fn pill(ui: &mut egui::Ui, text: &str, color: Color32) {
-    egui::Frame::none()
-        .fill(color.linear_multiply(0.16))
-        .stroke(Stroke::new(1.0_f32, color.linear_multiply(0.55)))
-        .rounding(Rounding::same(20.0))
-        .inner_margin(Margin::symmetric(10.0, 2.0))
-        .show(ui, |ui| {
-            ui.label(RichText::new(text).small().strong().color(color));
-        });
-}
-
-/// One tool row: name, role, status chip, editable path and a Browse button.
-/// Returns true when the path changed (so the caller can persist it).
-fn tool_row(ui: &mut egui::Ui, i18n: &I18n, name: &str, role: String, hint: String, path: &mut String, ok: bool) -> bool {
-    let mut changed = false;
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(name).strong().size(15.0));
-            ui.label(RichText::new(role).color(theme::TEXT_MUTED()));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ok {
-                    pill(ui, &i18n.t("tools_status_ok"), theme::ACCENT_GREEN());
-                } else {
-                    pill(ui, &i18n.t("tools_status_missing"), theme::ACCENT_AMBER());
-                }
-            });
-        });
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let w = (ui.available_width() - 110.0).max(120.0);
-            let r = ui.add_sized([w, theme::BTN_H], egui::TextEdit::singleline(path));
-            if r.lost_focus() && r.changed() {
-                changed = true;
-            }
-            if r.changed() {
-                changed = true;
-            }
-            if ui.add_sized([96.0, theme::BTN_H], egui::Button::new(i18n.t("set_browse"))).clicked() {
-                if let Some(f) = rfd::FileDialog::new().pick_file() {
-                    *path = f.display().to_string();
-                    changed = true;
-                }
-            }
-        });
-        if !ok {
-            ui.label(RichText::new(hint).small().color(theme::ACCENT_AMBER()));
-        }
-    });
-    changed
-}
+/// Recent projects listed on Home.
+const RECENT_MAX: usize = 8;
 
 impl StudioApp {
     /// Fill every tool path with the best guess (PATH lookup, then default locations).
@@ -81,153 +26,215 @@ impl StudioApp {
         self.save_config();
     }
 
+    fn home_go(&mut self, page: WorkspacePage) {
+        self.page = page;
+        self.show_settings = false;
+    }
+
     pub(crate) fn draw_welcome(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context, busy: bool) {
         let root = self.root();
-        let blender_ok = check_tool_status(&self.cfg.blender, &root).is_ready();
-        let s2v_ok = check_tool_status(&self.cfg.source2viewer_cli, &root).is_ready();
-        let ffmpeg_ok = check_tool_status(&self.cfg.ffmpeg, &root).is_ready();
-        let missing = [blender_ok, s2v_ok, ffmpeg_ok].iter().filter(|ok| !**ok).count();
+        let missing = self.missing_tools_count();
+        let cloned = self.has_clone();
+        let setup_done = missing == 0 && cloned;
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let side = ((ui.available_width() - MAX_W) * 0.5).max(0.0);
-            ui.horizontal_top(|ui| {
-                ui.add_space(side);
-                ui.vertical(|ui| {
-                    ui.set_max_width(MAX_W.min(ui.available_width()));
-
-                    // ── Hero ────────────────────────────────────────────────
-                    ui.add_space(12.0);
-                    theme::card_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.vertical_centered(|ui| {
-                            ui.label(
-                                RichText::new(BANNER)
-                                    .monospace()
-                                    .size(15.0)
-                                    .color(theme::ACCENT_BLUE()),
-                            );
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(self.i18n.t("wel_title")).size(20.0).strong());
-                            ui.label(RichText::new(self.i18n.t("wel_subtitle")).color(theme::TEXT_MUTED()));
-                        });
+            egui::Frame::none()
+                .inner_margin(egui::Margin::symmetric(space::XL, space::XXL))
+                .show(ui, |ui| {
+                    ui_kit::centered_column(ui, size::CONTENT_MAX, |ui| {
+                        self.home_hero(ui);
+                        ui.add_space(space::XXL);
+                        if setup_done {
+                            self.home_recent(ui);
+                            ui.add_space(space::XL);
+                            self.home_setup(ui, &root, busy, missing, true);
+                        } else {
+                            self.home_setup(ui, &root, busy, missing, false);
+                            ui.add_space(space::XL);
+                            self.home_recent(ui);
+                        }
                     });
-                    ui.add_space(16.0);
+                });
+        });
+    }
 
-                    // ── Setup ───────────────────────────────────────────────
-                    ui.add_space(18.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(self.i18n.t("wel_setup_heading")).strong().size(16.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(self.i18n.t("wel_autodetect")).rounding(Rounding::same(theme::BTN_H / 2.0))).clicked() {
-                                self.autodetect_tools();
-                            }
-                        });
+    /// Title, subtitle and the main actions.
+    fn home_hero(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if let Some(ref tex) = self.app_icon_tex {
+                ui.add(egui::Image::new((tex.id(), egui::vec2(size::ICON_XL, size::ICON_XL))));
+                ui.add_space(space::SM);
+            }
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = space::XXS;
+                ui.label(egui::RichText::new(self.i18n.t("wel_title")).font(theme::font_display()).color(theme::TEXT_PRIMARY()));
+                ui.add(egui::Label::new(theme::muted(self.i18n.t("wel_subtitle"))).wrap());
+            });
+        });
+        ui.add_space(space::XL);
+        ui.horizontal_wrapped(|ui| {
+            let new = Btn::primary(self.i18n.t("menu_new_project")).icon(Icon::NoteAdd).shortcut("Ctrl+N");
+            if ui.add(new).clicked() {
+                self.confirm_new_project = true;
+            }
+            let open = Btn::secondary(self.i18n.t("menu_open_project")).icon(Icon::FolderOpen).shortcut("Ctrl+O");
+            if ui.add(open).clicked() {
+                self.home_go(WorkspacePage::Editor);
+                self.load_editor_project();
+            }
+            let start = Btn::ghost(self.i18n.t("wel_start")).trailing_icon(Icon::ArrowForward);
+            if ui.add(start).clicked() {
+                self.home_go(WorkspacePage::Viewer);
+            }
+        });
+    }
+
+    /// Recent projects (same list as File → Open recent).
+    fn home_recent(&mut self, ui: &mut egui::Ui) {
+        let recent = self.recent_editor_projects(RECENT_MAX);
+        ui_kit::section_header(ui, Some(Icon::History), &self.i18n.t("menu_open_recent"));
+        ui_kit::divider(ui);
+        ui.add_space(space::XS);
+        if recent.is_empty() {
+            ui_kit::empty_state(ui, Icon::History, &self.i18n.t("menu_no_recent"), &self.i18n.t("wel_recent_empty"));
+            return;
+        }
+        let open_lbl = self.i18n.t("wel_open");
+        let mut picked: Option<PathBuf> = None;
+        for p in recent {
+            let file = p.file_name().and_then(|s| s.to_str()).unwrap_or_default().to_string();
+            let name = file.trim_end_matches(".json").trim_end_matches(".sofedit").to_string();
+            let current = self.editor_project_path.as_ref() == Some(&p);
+            let row = ui_kit::list_row(ui, ("home_recent", &file), current, |ui, hovered| {
+                ui.add(icons::image(ui.ctx(), Icon::Article, size::ICON, theme::TEXT_MUTED()));
+                ui.label(theme::strong(&name));
+                ui.add(egui::Label::new(theme::caption(&file)).truncate());
+                if hovered {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(theme::caption(&open_lbl));
+                        ui.add(icons::image(ui.ctx(), Icon::ArrowForward, size::ICON, theme::ACCENT_BLUE()));
                     });
-                    ui.label(RichText::new(self.i18n.t("wel_setup_hint")).color(theme::TEXT_MUTED()));
-                    ui.add_space(6.0);
+                }
+            });
+            if row.on_hover_text(p.display().to_string()).clicked() {
+                picked = Some(p);
+            }
+        }
+        if let Some(p) = picked {
+            self.home_go(WorkspacePage::Editor);
+            if self.load_editor_project_from_path(&p) {
+                self.editor_project_path = Some(p);
+            }
+        }
+    }
 
-                    let mut changed = false;
-                    changed |= tool_row(
-                        ui,
-                        &self.i18n,
-                        "Blender",
-                        self.i18n.t("tools_blender_role"),
-                        self.i18n.t("tools_blender_where"),
-                        &mut self.cfg.blender,
-                        blender_ok,
-                    );
-                    changed |= tool_row(
-                        ui,
-                        &self.i18n,
+    /// Setup checklist: tools + game copy. `done` folds it into a collapsed section.
+    fn home_setup(&mut self, ui: &mut egui::Ui, root: &Path, busy: bool, missing: usize, done: bool) {
+        let title = self.i18n.t("wel_setup_heading");
+        let section = Section::new("home_setup", &title).icon(Icon::Build).default_open(!done);
+        let section = if done { section.subtitle(self.i18n.t("wel_setup_done")) } else { section };
+        let mut autodetect = false;
+        let autodetect_lbl = self.i18n.t("wel_autodetect");
+        section.show_with_actions(
+            ui,
+            |ui| {
+                let b = Btn::ghost(autodetect_lbl).icon(Icon::AutoAwesome).size(ui_kit::BtnSize::Sm);
+                if ui.add(b).clicked() {
+                    autodetect = true;
+                }
+            },
+            |ui| {
+                if !done {
+                    ui_kit::hint(ui, self.i18n.t("wel_setup_hint"));
+                    ui.add_space(space::XS);
+                }
+                let statuses = [
+                    check_tool_status(&self.cfg.blender, root),
+                    check_tool_status(&self.cfg.source2viewer_cli, root),
+                    check_tool_status(&self.cfg.ffmpeg, root),
+                ];
+                let tools = [
+                    ("blender", "Blender", self.i18n.t("tools_blender_role"), self.i18n.t("tools_blender_where")),
+                    (
+                        "s2v",
                         "Source2Viewer-CLI",
                         self.i18n.t("tools_s2v_role"),
                         self.i18n.tf("tools_s2v_where", "path", root.join("tools/source2viewer").display()),
-                        &mut self.cfg.source2viewer_cli,
-                        s2v_ok,
-                    );
-                    changed |= tool_row(
-                        ui,
-                        &self.i18n,
-                        "ffmpeg",
-                        self.i18n.t("tools_ffmpeg_role"),
-                        self.i18n.t("tools_ffmpeg_where"),
-                        &mut self.cfg.ffmpeg,
-                        ffmpeg_ok,
-                    );
-                    if changed {
-                        self.save_config();
-                    }
+                    ),
+                    ("ffmpeg", "ffmpeg", self.i18n.t("tools_ffmpeg_role"), self.i18n.t("tools_ffmpeg_where")),
+                ];
+                let mut changed = false;
+                for (k, (id, name, role, hint)) in tools.iter().enumerate() {
+                    let (tone, status, ready) = widgets::tool_check_status(&self.i18n, &statuses[k]);
+                    let check = Check { id, name, role, hint, tone, status, ready };
+                    let path = match k {
+                        0 => &mut self.cfg.blender,
+                        1 => &mut self.cfg.source2viewer_cli,
+                        _ => &mut self.cfg.ffmpeg,
+                    };
+                    changed |= widgets::check_row(ui, &self.i18n, &check, path, false, true, |_| {});
+                }
+                if changed {
+                    self.save_config();
+                }
+                self.home_game_row(ui, busy);
 
-                    // ── Deadlock game folder (read-only source for the clone) ─
-                    ui.add_space(4.0);
-                    theme::card_frame().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        let dir = PathBuf::from(self.cfg.deadlock_dir.trim());
-                        let valid = dir.join("game/citadel/pak01_dir.vpk").is_file()
-                            || dir.join("citadel/pak01_dir.vpk").is_file();
-                        let cloned = self.has_clone();
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(self.i18n.t("wel_game_title")).strong().size(15.0));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if cloned {
-                                    pill(ui, &self.i18n.t("wel_game_cloned"), theme::ACCENT_GREEN());
-                                } else if valid {
-                                    pill(ui, &self.i18n.t("tools_status_ok"), theme::ACCENT_GREEN());
-                                } else {
-                                    pill(ui, &self.i18n.t("tools_status_missing"), theme::ACCENT_AMBER());
-                                }
-                            });
-                        });
-                        ui.label(RichText::new(self.i18n.t("wel_game_hint")).small().color(theme::TEXT_MUTED()));
-                        ui.add_space(4.0);
-                        ui.horizontal(|ui| {
-                            let w = (ui.available_width() - 110.0).max(120.0);
-                            ui.add_sized([w, theme::BTN_H], egui::TextEdit::singleline(&mut self.cfg.deadlock_dir));
-                            if ui.add_sized([96.0, theme::BTN_H], egui::Button::new(self.i18n.t("set_browse"))).clicked() {
-                                if let Some(f) = rfd::FileDialog::new().pick_folder() {
-                                    self.cfg.deadlock_dir = f.display().to_string();
-                                    self.save_config();
-                                }
-                            }
-                        });
-                        if !cloned {
-                            ui.add_space(4.0);
-                            if ui
-                                .add_enabled(!busy && valid, theme::accent_button(&self.i18n.t("gate_clone_btn")))
-                                .clicked()
-                            {
-                                self.clone_deadlock_vpks();
-                            }
-                            if busy {
-                                ui.horizontal(|ui| {
-                                    ui.spinner();
-                                    ui.label(self.i18n.t("status_cloning_vpk"));
-                                });
-                                self.draw_inline_progress(ui);
-                            }
-                        }
-                    });
+                if missing > 0 {
+                    ui.add_space(space::SM);
+                    ui_kit::callout(ui, Tone::Warning, Icon::Warning, self.i18n.tf("wel_missing_note", "count", missing));
+                }
+            },
+        );
+        if autodetect {
+            self.autodetect_tools();
+        }
+    }
 
-                    // ── Footer ──────────────────────────────────────────────
-                    ui.add_space(14.0);
-                    if missing > 0 {
-                        ui.label(
-                            RichText::new(self.i18n.tf("wel_missing_note", "count", missing))
-                                .color(theme::ACCENT_AMBER()),
-                        );
-                        ui.add_space(4.0);
-                    }
-                    ui.horizontal(|ui| {
-                        if ui
-                            .add_sized([160.0, theme::BTN_H + 4.0], theme::primary_button(&self.i18n.t("wel_start")))
-                            .clicked()
-                        {
-                            self.page = WorkspacePage::Viewer;
-                        }
-                    });
-                    ui.add_space(24.0);
-                });
+    /// Deadlock folder (read-only source for the one-time clone) + Clone button.
+    fn home_game_row(&mut self, ui: &mut egui::Ui, busy: bool) {
+        let dir = PathBuf::from(self.cfg.deadlock_dir.trim());
+        let valid = dir.join("game/citadel/pak01_dir.vpk").is_file() || dir.join("citadel/pak01_dir.vpk").is_file();
+        let cloned = self.has_clone();
+        let (tone, status) = if cloned {
+            (Tone::Success, self.i18n.t("wel_game_cloned"))
+        } else if valid {
+            (Tone::Accent, self.i18n.t("tools_status_ok"))
+        } else {
+            (Tone::Warning, self.i18n.t("tools_status_missing"))
+        };
+        let name = self.i18n.t("wel_game_title");
+        let hint = self.i18n.t("wel_game_hint");
+        let role = if cloned { String::new() } else { self.i18n.t("wel_game_role") };
+        let check = Check { id: "game", name: &name, role: &role, hint: &hint, tone, status, ready: cloned };
+        let clone_lbl = self.i18n.t("gate_clone_btn");
+        let cloning_lbl = self.i18n.t("status_cloning_vpk");
+        let mut clone = false;
+        let mut path = self.cfg.deadlock_dir.clone();
+        let changed = widgets::check_row(ui, &self.i18n, &check, &mut path, true, true, |ui| {
+            if cloned {
+                return;
+            }
+            ui.add_space(space::XS);
+            ui.horizontal(|ui| {
+                let b = Btn::accent(clone_lbl).icon(Icon::ContentCopy);
+                if ui.add_enabled(!busy && valid, b).clicked() {
+                    clone = true;
+                }
+                if busy {
+                    ui.add(egui::Spinner::new().size(size::ICON).color(theme::ACCENT_BLUE()));
+                    ui.label(theme::muted(cloning_lbl));
+                }
             });
         });
+        if changed {
+            self.cfg.deadlock_dir = path;
+            self.save_config();
+        }
+        if !cloned && busy {
+            self.draw_inline_progress(ui);
+        }
+        if clone {
+            self.clone_deadlock_vpks();
+        }
     }
 }

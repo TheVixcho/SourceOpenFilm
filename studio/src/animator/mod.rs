@@ -1,7 +1,10 @@
 //! Character Pose & Facial Animator state, presets, mirror math, and `.sofanim.json` storage.
 //!
 //! Submodules:
-//! - [`panels_ui`]: Facial, Pose, Bone Inspector, and Animation Library UI panels
+//! - [`panels_ui`]: inspector entry point (header, character & backdrop, tabs) and the Face tab
+//! - [`pose_ui`]: Body & Pose tab and the bone inspector
+//! - [`library_ui`]: Saved & Share tab
+//! - [`widgets`]: small inspector helpers shared by the panels
 //! - [`dopesheet_ui`]: Bottom Dope-Sheet keyframe timeline
 
 use crate::i18n::I18n;
@@ -12,7 +15,7 @@ use crate::viewport3d::{
     AnimEasing, BackgroundKind, BonePoseDelta, CustomAnimCategory, CustomAnimation, FaceCalOffset,
     FaceCalibration, FacialPose, ViewportSettings,
 };
-use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 use glam::Quat;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -22,7 +25,10 @@ pub type BoneBasisMap = HashMap<String, (Quat, Quat)>;
 
 
 mod dopesheet_ui;
+mod library_ui;
 mod panels_ui;
+mod pose_ui;
+mod widgets;
 
 pub use dopesheet_ui::draw_animator_timeline;
 pub use panels_ui::draw_animator_left_panel;
@@ -78,16 +84,16 @@ impl FaceCategory {
         }
     }
 
-    /// Accent color of this face part, matching its 3D pin dots on the viewport.
+    /// Identity colour of this face part (theme categorical palette).
     pub fn color(self) -> Color32 {
-        match self {
-            FaceCategory::Brows => Color32::from_rgb(78, 196, 255),
-            FaceCategory::Eyes => Color32::from_rgb(255, 200, 72),
-            FaceCategory::Gaze => Color32::from_rgb(82, 232, 152),
-            FaceCategory::Cheeks => Color32::from_rgb(245, 138, 148),
-            FaceCategory::Mouth => Color32::from_rgb(255, 148, 72),
-            FaceCategory::Jaw => Color32::from_rgb(255, 112, 102),
-        }
+        theme::categorical(match self {
+            FaceCategory::Brows => 0,
+            FaceCategory::Eyes => 6,
+            FaceCategory::Gaze => 2,
+            FaceCategory::Cheeks => 3,
+            FaceCategory::Mouth => 1,
+            FaceCategory::Jaw => 4,
+        })
     }
 
     /// Which face part a 3D face pin belongs to (keeps the grid and the 3D pins
@@ -158,17 +164,18 @@ impl AnimatorBoneGroup {
         }
     }
 
-    /// Accent color for the card (left/right arms kept visually distinct).
+    /// Identity colour for the card (theme categorical palette; left/right
+    /// arms kept visually distinct).
     pub fn color(self) -> Color32 {
         match self {
-            AnimatorBoneGroup::All => Color32::from_rgb(150, 160, 175),
-            AnimatorBoneGroup::Face => Color32::from_rgb(255, 148, 72),
-            AnimatorBoneGroup::Torso => Color32::from_rgb(120, 200, 255),
-            AnimatorBoneGroup::ArmL => Color32::from_rgb(130, 220, 160),
-            AnimatorBoneGroup::ArmR => Color32::from_rgb(90, 190, 230),
-            AnimatorBoneGroup::Hands => Color32::from_rgb(235, 200, 110),
-            AnimatorBoneGroup::Legs => Color32::from_rgb(210, 140, 235),
-            AnimatorBoneGroup::Props => Color32::from_rgb(200, 120, 120),
+            AnimatorBoneGroup::All => theme::TEXT_MUTED(),
+            AnimatorBoneGroup::Torso => theme::categorical(0),
+            AnimatorBoneGroup::Face => theme::categorical(1),
+            AnimatorBoneGroup::ArmL => theme::categorical(2),
+            AnimatorBoneGroup::ArmR => theme::categorical(5),
+            AnimatorBoneGroup::Hands => theme::categorical(6),
+            AnimatorBoneGroup::Legs => theme::categorical(4),
+            AnimatorBoneGroup::Props => theme::categorical(3),
         }
     }
 }

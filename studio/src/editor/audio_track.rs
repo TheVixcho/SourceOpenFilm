@@ -6,8 +6,9 @@
 use super::timeline_view::{TimeView, TrackLayout};
 use super::{EditorAction, EditorState};
 use crate::audio::{AudioClip, PEAKS_PER_S};
-use crate::theme;
-use eframe::egui::{self, Color32, Pos2, Rect, Rounding, Stroke};
+use crate::icons::{self, Icon};
+use crate::theme::{self, radius, size, space};
+use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 use std::path::{Path, PathBuf};
 
 /// What a sound browser drags onto the timeline: an extracted / imported file
@@ -35,8 +36,12 @@ pub struct AudioDrag {
     pub press_x: f32,
 }
 
-const CLIP_COL: Color32 = Color32::from_rgb(46, 120, 160);
 const EDGE: f32 = 6.0;
+
+/// Identity colour of the audio lanes (header icon, clips, waveform).
+pub fn audio_color() -> Color32 {
+    theme::categorical(5)
+}
 
 /// Number of audio lanes to show (one empty lane is always available).
 pub fn lane_count(ed: &EditorState) -> usize {
@@ -145,8 +150,8 @@ pub fn interact(
             let lane = layout.audio_lane_at(pos.y).unwrap_or(0);
             let y = layout.audio_lane_y(lane);
             let r = Rect::from_min_max(Pos2::new(track_left, y), Pos2::new(response.rect.right(), y + layout.base_h));
-            ui.painter().rect_stroke(r, Rounding::same(4.0), Stroke::new(1.5_f32, CLIP_COL));
-            ui.painter().line_segment([Pos2::new(pos.x, y), Pos2::new(pos.x, y + layout.base_h)], Stroke::new(2.0_f32, Color32::WHITE));
+            ui.painter().rect_stroke(r, radius::SM, Stroke::new(1.5_f32, audio_color()));
+            ui.painter().line_segment([Pos2::new(pos.x, y), Pos2::new(pos.x, y + layout.base_h)], Stroke::new(2.0_f32, theme::PLAYHEAD()));
         }
     }
 
@@ -237,12 +242,13 @@ pub fn interact(
 /// Paint the audio lanes and their clips (waveform, name, trim handles).
 pub fn paint(ui: &egui::Ui, ed: &EditorState, layout: &TrackLayout, tv: &TimeView, track_rect: Rect, visible: Rect, root: &Path, fps: f32) {
     let painter = ui.painter_at(track_rect.intersect(visible));
-    let lane_bg = Color32::from_rgb(20, 25, 31);
     for l in 0..layout.audio_lanes {
         let y = layout.audio_lane_y(l);
         let r = Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + layout.base_h));
-        painter.rect_filled(r, Rounding::same(4.0), lane_bg);
+        let bg = if l % 2 == 0 { theme::TRACK_BG_ALT() } else { theme::mix(theme::TRACK_BG_ALT(), theme::TRACK_BG(), 0.5) };
+        painter.rect_filled(r, radius::SM, bg);
     }
+    let base = audio_color();
     let fps = fps.max(1.0);
     let mut waiting = false;
     for c in &ed.audio_clips {
@@ -251,8 +257,8 @@ pub fn paint(ui: &egui::Ui, ed: &EditorState, layout: &TrackLayout, tv: &TimeVie
             continue;
         }
         let sel = ed.selected_audio == Some(c.id);
-        let col = if c.muted { Color32::from_rgb(70, 76, 84) } else { CLIP_COL };
-        painter.rect_filled(r, Rounding::same(4.0), col.linear_multiply(0.55));
+        let col = if c.muted { theme::TEXT_FAINT() } else { base };
+        painter.rect_filled(r, radius::SM, theme::mix(col, theme::TRACK_BG(), if c.muted { 0.7 } else { 0.5 }));
         // Waveform: one peak per pixel column.
         match crate::audio::info_async(&c.abs_path(root)) {
             Some(info) if !info.peaks.is_empty() => {
@@ -260,7 +266,7 @@ pub fn paint(ui: &egui::Ui, ed: &EditorState, layout: &TrackLayout, tv: &TimeVie
                 let x1 = r.right().min(visible.right());
                 let mid = r.center().y;
                 let half = r.height() * 0.42;
-                let wave = if c.muted { Color32::from_gray(120) } else { Color32::from_rgb(150, 215, 245) };
+                let wave = if c.muted { theme::TEXT_FAINT() } else { theme::mix(base, theme::TEXT_PRIMARY(), 0.4) };
                 let mut x = x0;
                 while x < x1 {
                     let t0 = c.offset_s + (tv.x_to_frame(x) - c.start_frame as f32) / fps;
@@ -277,19 +283,35 @@ pub fn paint(ui: &egui::Ui, ed: &EditorState, layout: &TrackLayout, tv: &TimeVie
             Some(_) => {}
             None => waiting = true,
         }
-        let stroke = if sel { Stroke::new(2.0_f32, Color32::WHITE) } else { Stroke::new(1.0_f32, col.linear_multiply(1.4)) };
-        painter.rect_stroke(r, Rounding::same(4.0), stroke);
+        if sel {
+            painter.rect_stroke(r.expand(1.0), radius::SM, Stroke::new(2.0_f32, theme::ACCENT()));
+        } else {
+            painter.rect_stroke(r, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(col, 150)));
+        }
         if sel && r.width() >= 18.0 {
             for x in [r.left() + 2.5, r.right() - 2.5] {
-                painter.line_segment([Pos2::new(x, r.top() + 4.0), Pos2::new(x, r.bottom() - 4.0)], Stroke::new(2.0_f32, Color32::WHITE));
+                painter.line_segment(
+                    [Pos2::new(x, r.top() + space::XS), Pos2::new(x, r.bottom() - space::XS)],
+                    Stroke::new(2.0_f32, theme::TEXT_PRIMARY()),
+                );
             }
         }
-        ui.painter_at(r.intersect(visible)).text(
-            Pos2::new(r.left().max(track_rect.left()) + 6.0, r.top() + 2.0),
+        // Name (with a "muted" icon in front when the clip is muted).
+        let clip_painter = ui.painter_at(r.intersect(visible));
+        let mut tx = r.left().max(track_rect.left()) + space::XS + 2.0;
+        let ty = r.top() + space::XXS;
+        if c.muted {
+            let tex = icons::texture(ui.ctx(), Icon::VolumeOff);
+            let ir = Rect::from_min_size(Pos2::new(tx, ty), Vec2::splat(size::ICON * 0.8));
+            clip_painter.image(tex.id(), ir, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), theme::TEXT_MUTED());
+            tx = ir.right() + space::XS;
+        }
+        clip_painter.text(
+            Pos2::new(tx, ty),
             egui::Align2::LEFT_TOP,
-            if c.muted { format!("🔇 {}", c.name) } else { c.name.clone() },
+            &c.name,
             theme::font_compact(),
-            Color32::WHITE,
+            if c.muted { theme::TEXT_MUTED() } else { theme::TEXT_PRIMARY() },
         );
     }
     if waiting {

@@ -1,6 +1,7 @@
 use crate::i18n::I18n;
 use crate::icons::{self, Icon};
-use crate::theme;
+use crate::theme::{self, radius, size, space};
+use crate::ui_kit::{self, Tab, Tone};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions};
 use image::{GenericImageView, Rgba};
 use serde::{Deserialize, Serialize};
@@ -76,7 +77,7 @@ impl TextureLibraryEntry {
                     let sz = egui::vec2(thumb_px, thumb_px);
                     let resp = ui.add(
                         egui::Image::new((handle.id(), sz))
-                            .rounding(4.0),
+                            .rounding(radius::SM),
                     );
                     resp.on_hover_text(format!("{tex_name} ({w}x{h})"));
                 }
@@ -700,474 +701,387 @@ pub enum CompositionAction {
     DeleteLibraryPreset(usize),
 }
 
+/// Composition → Textures toolbar: the Manage / 3D Paint switch, the number of
+/// re-skinned textures and the model folder. Leaving 3D paint without saving
+/// cancels the live session.
 pub fn draw_composition_page(
     ui: &mut egui::Ui,
     st: &mut CompositionState,
     i18n: &I18n,
 ) -> CompositionAction {
     let mut action = CompositionAction::None;
-
-    if st.model_dir.is_none() || st.slots.is_empty() {
-        theme::card_frame().show(ui, |ui| {
-            ui.label(
-                egui::RichText::new(i18n.t("comp_no_model"))
-                    .color(theme::TEXT_MUTED()),
-            );
-        });
-        return action;
-    }
-
-    // Mode switch: texture manager (Phase 1) vs 3D paint (Phase 2).
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let ctx = ui.ctx().clone();
-            for (mode, icon, key) in [
-                (CompositionMode::Manage, Icon::Image, "comp_mode_manage"),
-                (CompositionMode::Paint3D, Icon::Brush, "comp_mode_paint"),
-            ] {
-                let active = st.mode == mode;
-                let lbl = i18n.t(key);
-                let btn = icons::toggle_button(&ctx, active, icon, &lbl);
-                if ui.add(btn).clicked() && st.mode != mode {
-                    // Leaving paint mode without saving cancels the session.
-                    if st.painting {
-                        st.painting = false;
-                        st.last_paint_pos = None;
-                        action = CompositionAction::CancelPaint;
-                    }
-                    st.mode = mode;
-                }
+    ui_kit::toolbar(ui, |ui| {
+        let tabs = [
+            Tab::new(CompositionMode::Manage, Icon::Image, i18n.t("comp_mode_manage")),
+            Tab::new(CompositionMode::Paint3D, Icon::Brush, i18n.t("comp_mode_paint")),
+        ];
+        if let Some(mode) = ui_kit::segmented_inline(ui, st.mode, &tabs) {
+            if st.painting {
+                st.painting = false;
+                st.last_paint_pos = None;
+                action = CompositionAction::CancelPaint;
             }
-            ui.separator();
-            // Save current modified textures into this hero's texture library.
-            let mod_count = st.modified_slots_count();
-            let can_save_lib = !st.painting && mod_count > 0;
-            ui.label(i18n.t("comp_save_lib_name"));
-            ui.add(
-                egui::TextEdit::singleline(&mut st.preset_name_input)
-                    .desired_width(140.0),
-            );
-            if ui
-                .add_enabled(can_save_lib, icons::accent_button(&ctx, Icon::Save, &i18n.t("comp_save_lib_btn")))
-                .on_disabled_hover_text(i18n.t("comp_save_lib_empty"))
-                .clicked()
-            {
-                let name = st.preset_name_input.clone();
-                if matches!(action, CompositionAction::None) {
-                    action = CompositionAction::SaveToLibrary(name);
-                }
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(dir) = &st.model_dir {
-                    let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                    ui.label(
-                        egui::RichText::new(format!("· {name}"))
-                            .small()
-                            .color(theme::TEXT_MUTED()),
-                    );
-                }
-            });
-        });
-
-        // Per-hero saved texture compositions strip (with actual 2D texture thumbnails).
-        if !st.library_entries.is_empty() {
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.strong(
-                    egui::RichText::new(i18n.t("comp_hero_lib_heading"))
-                        .small()
-                        .color(theme::ACCENT_AMBER()),
-                );
-                ui.label(
-                    egui::RichText::new(format!("({})", st.library_entries.len()))
-                        .small()
-                        .color(theme::TEXT_MUTED()),
-                );
-            });
-            let ctx = ui.ctx().clone();
-            let mut load_idx: Option<usize> = None;
-            let mut del_idx: Option<usize> = None;
-            egui::ScrollArea::horizontal()
-                .id_salt("comp_hero_lib_scroll")
-                .max_height(88.0)
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for (idx, entry) in st.library_entries.iter_mut().enumerate() {
-                            theme::card_frame().show(ui, |ui| {
-                                ui.set_min_width(175.0);
-                                ui.horizontal(|ui| {
-                                    ui.strong(&entry.name);
-                                    ui.label(
-                                        egui::RichText::new(format!("({} tex)", entry.textures.len()))
-                                            .small()
-                                            .color(theme::TEXT_MUTED()),
-                                    );
-                                });
-                                entry.draw_thumbnails(ui, &ctx, 38.0);
-                                ui.horizontal(|ui| {
-                                    if ui
-                                        .add_enabled(!st.painting, egui::Button::new(i18n.t("comp_lib_load")).small())
-                                        .clicked()
-                                    {
-                                        load_idx = Some(idx);
-                                    }
-                                    if ui
-                                        .add_enabled(!st.painting, icons::icon_button(&ctx, Icon::Delete, 13.0, theme::TEXT_MUTED()))
-                                        .on_hover_text(i18n.t("comp_lib_delete"))
-                                        .clicked()
-                                    {
-                                        del_idx = Some(idx);
-                                    }
-                                });
-                            });
-                        }
-                    });
-                });
-            if let Some(i) = load_idx {
-                if matches!(action, CompositionAction::None) {
-                    action = CompositionAction::LoadLibraryPreset(i);
-                }
-            } else if let Some(i) = del_idx {
-                if matches!(action, CompositionAction::None) {
-                    action = CompositionAction::DeleteLibraryPreset(i);
-                }
-            }
+            st.mode = mode;
         }
+        let modified = st.modified_slots_count();
+        if modified > 0 {
+            ui_kit::toolbar_divider(ui);
+            ui_kit::badge(ui, &i18n.tf("comp_modified_count", "count", modified), Tone::Success);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some(dir) = &st.model_dir {
+                let name = dir.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                ui.label(theme::caption(name));
+                ui.add(icons::image(ui.ctx(), Icon::Folder, size::ICON, theme::TEXT_MUTED()));
+            }
+        });
     });
-
-    if st.mode == CompositionMode::Manage {
-        let a = draw_manage(ui, st, i18n);
-        if let CompositionAction::None = action {
-            action = a;
-        }
-    }
-
-    // Emit override changes in both Manage and Paint3D modes.
-    if st.overrides_dirty {
-        if let CompositionAction::None = action {
-            st.overrides_dirty = false;
-            action = CompositionAction::OverridesChanged(st.override_table());
-        }
-    }
-
     action
 }
 
-/// Brush controls for the 3D paint mode. Drawn in the left panel by the caller;
-/// the 3D viewport (with paint input capture) is drawn alongside it.
+/// Emits the live override table when it changed and nothing else is pending.
+pub fn flush_overrides(st: &mut CompositionState, action: &mut CompositionAction) {
+    if st.overrides_dirty && matches!(action, CompositionAction::None) {
+        st.overrides_dirty = false;
+        *action = CompositionAction::OverridesChanged(st.override_table());
+    }
+}
+
+/// Inspector section: save the modified textures into this hero's library and
+/// load / delete saved presets (thumbnails on hover).
+pub fn draw_library_section(
+    ui: &mut egui::Ui,
+    st: &mut CompositionState,
+    i18n: &I18n,
+) -> CompositionAction {
+    let mut action = CompositionAction::None;
+    let title = i18n.t("comp_hero_lib_heading");
+    let count = st.library_entries.len().to_string();
+    ui_kit::Section::new("comp_hero_lib", &title)
+        .icon(Icon::VideoLibrary)
+        .subtitle(count)
+        .show(ui, |ui| {
+            let can_save_lib = !st.painting && st.modified_slots_count() > 0;
+            ui_kit::property_row(ui, &i18n.t("comp_lbl_preset"), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut st.preset_name_input)
+                        .hint_text(i18n.t("comp_preset_hint"))
+                        .desired_width(ui.available_width()),
+                );
+            });
+            ui.add_space(space::XS);
+            let save = ui_kit::Btn::secondary(i18n.t("comp_save_lib_btn")).icon(Icon::Save).fill_width();
+            if ui
+                .add_enabled(can_save_lib, save)
+                .on_disabled_hover_text(i18n.t("comp_save_lib_empty"))
+                .clicked()
+            {
+                action = CompositionAction::SaveToLibrary(st.preset_name_input.clone());
+            }
+            ui.add_space(space::SM);
+            if st.library_entries.is_empty() {
+                ui_kit::hint(ui, i18n.t("comp_lib_none"));
+                return;
+            }
+            let ctx = ui.ctx().clone();
+            let painting = st.painting;
+            let mut load_idx: Option<usize> = None;
+            let mut del_idx: Option<usize> = None;
+            for (idx, entry) in st.library_entries.iter_mut().enumerate() {
+                let tex_count = i18n.tf("comp_lib_tex_count", "count", entry.textures.len());
+                let resp = ui_kit::list_row(ui, ("comp_lib", idx), false, |ui, hovered| {
+                    ui.add(icons::image(ui.ctx(), Icon::Texture, size::ICON, theme::TEXT_MUTED()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if hovered {
+                            ui.add_enabled_ui(!painting, |ui| {
+                                if ui_kit::icon_button_sm(ui, Icon::Delete, &i18n.t("comp_lib_delete")).clicked() {
+                                    del_idx = Some(idx);
+                                }
+                                if ui_kit::icon_button_sm(ui, Icon::FolderOpen, &i18n.t("comp_lib_load")).clicked() {
+                                    load_idx = Some(idx);
+                                }
+                            });
+                        } else {
+                            ui_kit::badge(ui, &tex_count, Tone::Neutral);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(theme::strong(&entry.name)).truncate());
+                        });
+                    });
+                });
+                resp.on_hover_ui(|ui| {
+                    ui.label(theme::strong(&entry.name));
+                    entry.draw_thumbnails(ui, &ctx, size::THUMB * 0.5);
+                });
+            }
+            if let Some(i) = load_idx {
+                action = CompositionAction::LoadLibraryPreset(i);
+            } else if let Some(i) = del_idx {
+                action = CompositionAction::DeleteLibraryPreset(i);
+            }
+        });
+    action
+}
+
+/// Brush controls for the 3D paint mode, drawn in the left inspector; the 3D
+/// viewport (with paint input capture) fills the centre.
 pub fn draw_paint_controls(
     ui: &mut egui::Ui,
     st: &mut CompositionState,
     i18n: &I18n,
 ) -> CompositionAction {
     let mut action = CompositionAction::None;
-
-    theme::card_frame().show(ui, |ui| {
-        ui.strong(egui::RichText::new(i18n.t("comp_mode_paint")).color(theme::ACCENT_AMBER()));
-        ui.separator();
-
+    let title = i18n.t("comp_brush");
+    ui_kit::Section::new("comp_paint_brush", &title).icon(Icon::Brush).show(ui, |ui| {
         // Texture target selector (Auto all albedo surfaces, or lock to one color texture).
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("comp_paint_target"));
-            let auto_label = i18n.t("comp_paint_auto");
-            let cur = st
-                .paint_target
-                .clone()
-                .unwrap_or_else(|| auto_label.clone());
-            egui::ComboBox::from_id_salt("comp_paint_target_combo")
-                .width(230.0)
-                .selected_text(cur)
-                .show_ui(ui, |ui| {
-                    ui.add_enabled_ui(!st.painting, |ui| {
-                        ui.selectable_value(&mut st.paint_target, None, auto_label.clone());
-                        for name in &st.paintable_textures {
-                            ui.selectable_value(
-                                &mut st.paint_target,
-                                Some(name.clone()),
-                                name.clone(),
-                            );
-                        }
-                    });
-                });
-        });
-
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(i18n.t("comp_brush")).color(theme::ACCENT_AMBER()));
-
-        // Tool mode: Brush vs Eraser (restores original texture).
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut st.brush_erase, false, i18n.t("comp_tool_brush"));
-            ui.selectable_value(&mut st.brush_erase, true, i18n.t("comp_tool_eraser"));
-        });
-
-        if !st.brush_erase {
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("comp_brush_color"));
-                ui.color_edit_button_rgb(&mut st.brush_color);
+        let auto_label = i18n.t("comp_paint_auto");
+        let cur = st.paint_target.clone().unwrap_or_else(|| auto_label.clone());
+        let painting = st.painting;
+        ui_kit::prop_combo(ui, "comp_paint_target_combo", &i18n.t("comp_lbl_target"), cur, |ui| {
+            ui.add_enabled_ui(!painting, |ui| {
+                ui.selectable_value(&mut st.paint_target, None, auto_label.clone());
+                for name in &st.paintable_textures {
+                    ui.selectable_value(&mut st.paint_target, Some(name.clone()), name.clone());
+                }
             });
+        });
+        // Tool: Brush vs Eraser (restores the original texture).
+        ui_kit::property_row(ui, &i18n.t("comp_lbl_tool"), |ui| {
+            let tabs = [
+                Tab::new(false, Icon::Brush, i18n.t("comp_tool_brush")),
+                Tab::new(true, Icon::RestartAlt, i18n.t("comp_tool_eraser")),
+            ];
+            if let Some(v) = ui_kit::segmented(ui, st.brush_erase, &tabs) {
+                st.brush_erase = v;
+            }
+        });
+        if !st.brush_erase {
+            ui_kit::prop_color(ui, &i18n.t("comp_lbl_color"), &mut st.brush_color);
         }
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("comp_brush_size"));
-            ui.add(egui::Slider::new(&mut st.brush_radius, 1.0..=128.0).suffix(" px"));
-        });
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("comp_brush_opacity"));
-            ui.add(egui::Slider::new(&mut st.brush_opacity, 0.05..=1.0).max_decimals(2));
-        });
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("comp_brush_hardness"));
-            ui.add(egui::Slider::new(&mut st.brush_hardness, 0.0..=1.0).max_decimals(2));
-        });
+        ui_kit::prop_slider_suffix(ui, &i18n.t("comp_lbl_size"), &mut st.brush_radius, 1.0..=128.0, " px");
+        ui_kit::prop_slider(ui, &i18n.t("comp_lbl_opacity"), &mut st.brush_opacity, 0.05..=1.0);
+        ui_kit::prop_slider(ui, &i18n.t("comp_lbl_hardness"), &mut st.brush_hardness, 0.0..=1.0);
+    });
 
-        ui.add_space(6.0);
+    let title = i18n.t("comp_paint_session");
+    ui_kit::Section::new("comp_paint_session", &title).icon(Icon::Edit).show(ui, |ui| {
         if !st.painting {
             let can_start = !st.paintable_textures.is_empty();
-            if ui
-                .add_enabled(can_start, theme::primary_button(&i18n.t("comp_paint_start")))
-                .clicked()
-            {
+            let start = ui_kit::Btn::primary(i18n.t("comp_paint_start")).icon(Icon::Brush).fill_width();
+            if ui.add_enabled(can_start, start).clicked() {
                 st.painting = true;
                 st.last_paint_pos = None;
                 action = CompositionAction::BeginPaint;
             }
-            ui.label(
-                egui::RichText::new(i18n.t("comp_paint_start_hint"))
-                    .small()
-                    .color(theme::TEXT_MUTED()),
-            );
+            ui.add_space(space::XS);
+            ui_kit::hint(ui, i18n.t("comp_paint_start_hint"));
         } else {
-            ui.horizontal_wrapped(|ui| {
-                if ui.add(theme::accent_button(&i18n.t("comp_paint_save"))).clicked() {
+            ui.horizontal(|ui| {
+                if ui.add(ui_kit::Btn::primary(i18n.t("comp_paint_save")).icon(Icon::Save)).clicked() {
                     st.painting = false;
                     st.last_paint_pos = None;
                     action = CompositionAction::CommitPaint;
                 }
                 if ui
-                    .add_enabled(st.can_undo_paint, egui::Button::new(i18n.t("comp_paint_undo")))
+                    .add_enabled(st.can_undo_paint, ui_kit::Btn::icon_only(ui_kit::Variant::Ghost, Icon::Undo).tooltip(i18n.t("comp_paint_undo")))
                     .clicked()
                 {
                     action = CompositionAction::UndoPaint;
                 }
-                if ui.button(i18n.t("comp_paint_cancel")).clicked() {
+                if ui.add(ui_kit::Btn::ghost(i18n.t("comp_paint_cancel"))).clicked() {
                     st.painting = false;
                     st.last_paint_pos = None;
                     action = CompositionAction::CancelPaint;
                 }
             });
-            ui.label(
-                egui::RichText::new(i18n.t("comp_paint_active_hint"))
-                    .small()
-                    .color(theme::ACCENT_GREEN()),
-            );
+            ui.add_space(space::XS);
+            ui_kit::callout(ui, Tone::Success, Icon::Brush, i18n.t("comp_paint_active_hint"));
         }
     });
 
     action
 }
 
-fn draw_manage(
+/// Manage inspector: the model's textures (re-skinned ones carry a badge).
+pub fn draw_texture_list(ui: &mut egui::Ui, st: &mut CompositionState, i18n: &I18n) {
+    let title = i18n.t("comp_textures");
+    let count = st.slots.len().to_string();
+    let reskinned = i18n.t("comp_reskinned");
+    ui_kit::Section::new("comp_tex_list", &title)
+        .icon(Icon::Texture)
+        .subtitle(count)
+        .show(ui, |ui| {
+            for idx in 0..st.slots.len() {
+                let (name, modified) = {
+                    let s = &st.slots[idx];
+                    (s.original_name.clone(), s.variant_path.is_some())
+                };
+                let is_sel = st.selected == Some(idx);
+                let resp = ui_kit::list_row(ui, ("comp_tex", idx), is_sel, |ui, _| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if modified {
+                            ui_kit::badge(ui, &reskinned, Tone::Success);
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(egui::Label::new(egui::RichText::new(&name).font(theme::font_body())).truncate());
+                        });
+                    });
+                });
+                if resp.on_hover_text(&name).clicked() {
+                    st.selected = Some(idx);
+                }
+            }
+        });
+}
+
+/// Manage centre: large preview of the selected texture.
+pub fn draw_texture_preview(ui: &mut egui::Ui, st: &mut CompositionState, i18n: &I18n) {
+    let Some(sel) = st.selected.filter(|&s| s < st.slots.len()) else {
+        ui_kit::empty_state(ui, Icon::Image, &i18n.t("comp_select_title"), &i18n.t("comp_select_hint"));
+        return;
+    };
+    let ctx = ui.ctx().clone();
+    {
+        let slot = &mut st.slots[sel];
+        if slot.preview_dirty || slot.preview.is_none() {
+            slot.preview = load_preview(&ctx, &slot.original_name, slot.active_path());
+            slot.preview_dirty = false;
+        }
+    }
+    let s = &st.slots[sel];
+    ui.horizontal(|ui| {
+        ui.label(theme::heading(&s.original_name));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui_kit::badge(ui, &format!("{} × {}", s.width, s.height), Tone::Neutral);
+            if s.variant_path.is_some() {
+                ui_kit::badge(ui, &i18n.t("comp_reskinned"), Tone::Success);
+            }
+        });
+    });
+    ui.add_space(space::SM);
+    let area = ui.available_rect_before_wrap();
+    ui.allocate_rect(area, egui::Sense::hover());
+    if let Some(tex) = s.preview.as_ref() {
+        let size = tex.size_vec2();
+        let scale = (area.width() / size.x).min(area.height() / size.y).max(0.0);
+        let rect = egui::Rect::from_center_size(area.center(), size * scale);
+        egui::Image::new((tex.id(), rect.size()))
+            .rounding(radius::MD)
+            .paint_at(ui, rect);
+    }
+}
+
+/// Manage right inspector: recolour the selected texture and the file actions
+/// (replace, external editor, revert, reload).
+pub fn draw_texture_adjust(
     ui: &mut egui::Ui,
     st: &mut CompositionState,
     i18n: &I18n,
 ) -> CompositionAction {
     let mut action = CompositionAction::None;
-    let ctx = ui.ctx().clone();
+    let Some(sel) = st.selected.filter(|&s| s < st.slots.len()) else {
+        ui_kit::hint(ui, i18n.t("comp_select_hint"));
+        return action;
+    };
+    let (name, has_variant) = {
+        let s = &st.slots[sel];
+        (s.original_name.clone(), s.variant_path.is_some())
+    };
 
-    ui.columns(2, |cols| {
-        // LEFT: texture list.
-        theme::card_frame().show(&mut cols[0], |ui| {
-            ui.strong(
-                egui::RichText::new(i18n.t("comp_textures")).color(theme::ACCENT_AMBER()),
-            );
-            ui.separator();
-            egui::ScrollArea::vertical()
-                .max_height(ui.available_height())
-                .show(ui, |ui| {
-                    for idx in 0..st.slots.len() {
-                        let (name, modified) = {
-                            let s = &st.slots[idx];
-                            (s.original_name.clone(), s.variant_path.is_some())
-                        };
-                        let lbl = if modified {
-                            format!("* {name}")
-                        } else {
-                            name.clone()
-                        };
-                        let is_sel = st.selected == Some(idx);
-                        let text = if modified {
-                            egui::RichText::new(lbl).color(theme::ACCENT_GREEN())
-                        } else {
-                            egui::RichText::new(lbl)
-                        };
-                        if ui.selectable_label(is_sel, text).clicked() {
-                            st.selected = Some(idx);
-                        }
-                    }
-                });
-        });
-
-        // RIGHT: selected texture detail + edit controls.
-        theme::card_frame().show(&mut cols[1], |ui| {
-            let Some(sel) = st.selected else {
-                ui.label(i18n.t("comp_select_hint"));
-                return;
-            };
-
-            // Build/refresh preview for the selected slot.
-            {
+    // --- Tint / recolor controls ---
+    let title = i18n.t("comp_tint");
+    ui_kit::Section::new("comp_tint", &title).icon(Icon::Palette).show(ui, |ui| {
+        ui_kit::prop_color(ui, &i18n.t("comp_lbl_color"), &mut st.tint_rgb);
+        ui_kit::prop_slider(ui, &i18n.t("comp_lbl_strength"), &mut st.tint_strength, 0.0..=1.0);
+        ui_kit::prop_slider(ui, &i18n.t("comp_lbl_brightness"), &mut st.brightness, 0.1..=2.0);
+        ui.add_space(space::XS);
+        if ui.add(ui_kit::Btn::primary(i18n.t("comp_apply_tint")).icon(Icon::Palette).fill_width()).clicked() {
+            if let Some(custom_dir) = st.custom_dir() {
                 let slot = &mut st.slots[sel];
-                if slot.preview_dirty || slot.preview.is_none() {
-                    slot.preview =
-                        load_preview(&ctx, &slot.original_name, slot.active_path());
-                    slot.preview_dirty = false;
+                let dst = custom_dir.join(&slot.original_name);
+                match write_tinted_png(&slot.original_path, &dst, st.tint_rgb, st.tint_strength, st.brightness) {
+                    Ok(()) => {
+                        slot.variant_path = Some(dst.clone());
+                        slot.preview_dirty = true;
+                        st.overrides_dirty = true;
+                        action = CompositionAction::Log(format!("Tinted texture saved: {}", dst.display()));
+                    }
+                    Err(e) => {
+                        action = CompositionAction::Log(format!("Tint failed: {e}"));
+                    }
                 }
             }
+        }
+    });
 
-            let (name, w, h, has_variant) = {
-                let s = &st.slots[sel];
-                (s.original_name.clone(), s.width, s.height, s.variant_path.is_some())
-            };
-
-            ui.horizontal(|ui| {
-                ui.strong(&name);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{w}×{h}"))
-                            .small()
-                            .color(theme::TEXT_MUTED()),
-                    );
-                    if has_variant {
-                        ui.colored_label(theme::ACCENT_GREEN(), i18n.t("comp_reskinned"));
-                    }
-                });
-            });
-            ui.separator();
-
-            if let Some(tex) = st.slots[sel].preview.as_ref() {
-                let max = egui::vec2(ui.available_width().min(320.0), 320.0);
-                let size = tex.size_vec2();
-                let scale = (max.x / size.x).min(max.y / size.y).min(1.0);
-                ui.vertical_centered(|ui| {
-                    ui.image((tex.id(), size * scale));
-                });
-            }
-
-            ui.add_space(6.0);
-
-            // --- Tint / recolor controls ---
-            ui.strong(egui::RichText::new(i18n.t("comp_tint")).color(theme::ACCENT_AMBER()));
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("comp_tint_color"));
-                ui.color_edit_button_rgb(&mut st.tint_rgb);
-            });
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("comp_tint_strength"));
-                ui.add(egui::Slider::new(&mut st.tint_strength, 0.0..=1.0).max_decimals(2));
-            });
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("comp_brightness"));
-                ui.add(egui::Slider::new(&mut st.brightness, 0.1..=2.0).max_decimals(2));
-            });
-
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.add(theme::primary_button(&i18n.t("comp_apply_tint"))).clicked() {
-                    if let Some(custom_dir) = st.custom_dir() {
-                        let slot = &mut st.slots[sel];
-                        let dst = custom_dir.join(&slot.original_name);
-                        match write_tinted_png(
-                            &slot.original_path,
-                            &dst,
-                            st.tint_rgb,
-                            st.tint_strength,
-                            st.brightness,
-                        ) {
-                            Ok(()) => {
-                                slot.variant_path = Some(dst.clone());
-                                slot.preview_dirty = true;
-                                st.overrides_dirty = true;
-                                action = CompositionAction::Log(format!(
-                                    "Tinted texture saved: {}",
-                                    dst.display()
-                                ));
-                            }
-                            Err(e) => {
-                                action = CompositionAction::Log(format!("Tint failed: {e}"));
-                            }
-                        }
-                    }
-                }
-
-                if ui.button(i18n.t("comp_replace")).clicked() {
-                    if let Some(file) = rfd::FileDialog::new()
-                        .add_filter("Images", &["png", "jpg", "jpeg", "tga", "webp"])
-                        .pick_file()
-                    {
-                        if let Some(custom_dir) = st.custom_dir() {
-                            let slot = &mut st.slots[sel];
-                            let dst = custom_dir.join(&slot.original_name);
-                            let res = std::fs::create_dir_all(&custom_dir)
-                                .map_err(|e| e.to_string())
-                                .and_then(|_| {
-                                    // Normalize to PNG at the original name so the
-                                    // URI override matches regardless of source ext.
-                                    image::open(&file)
-                                        .map_err(|e| e.to_string())
-                                        .and_then(|im| im.save(&dst).map_err(|e| e.to_string()))
-                                });
-                            match res {
-                                Ok(()) => {
-                                    slot.variant_path = Some(dst.clone());
-                                    slot.preview_dirty = true;
-                                    st.overrides_dirty = true;
-                                    action = CompositionAction::Log(format!(
-                                        "Replaced texture: {}",
-                                        dst.display()
-                                    ));
-                                }
-                                Err(e) => {
-                                    action =
-                                        CompositionAction::Log(format!("Replace failed: {e}"));
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if ui.button(i18n.t("comp_edit_external")).clicked() {
-                    // Ensure a variant exists so the user edits a copy, not the original.
-                    if let Some(custom_dir) = st.custom_dir() {
-                        let slot = &mut st.slots[sel];
-                        let dst = custom_dir.join(&slot.original_name);
-                        if slot.variant_path.is_none() {
-                            let _ = std::fs::create_dir_all(&custom_dir);
-                            if std::fs::copy(&slot.original_path, &dst).is_ok() {
-                                slot.variant_path = Some(dst.clone());
-                                slot.preview_dirty = true;
-                                st.overrides_dirty = true;
-                            }
-                        }
-                        let target = slot.variant_path.clone().unwrap_or(dst);
-                        action = CompositionAction::OpenExternal(target);
-                    }
-                }
-
-                if has_variant && ui.button(i18n.t("comp_revert")).clicked() {
+    // --- File actions ---
+    let title = i18n.t("comp_texture_file");
+    ui_kit::Section::new("comp_tex_file", &title).icon(Icon::Image).show(ui, |ui| {
+        if ui.add(ui_kit::Btn::secondary(i18n.t("comp_replace")).icon(Icon::UploadFile).fill_width()).clicked() {
+            if let Some(file) = rfd::FileDialog::new()
+                .add_filter("Images", &["png", "jpg", "jpeg", "tga", "webp"])
+                .pick_file()
+            {
+                if let Some(custom_dir) = st.custom_dir() {
                     let slot = &mut st.slots[sel];
-                    if let Some(v) = slot.variant_path.take() {
-                        let _ = std::fs::remove_file(&v);
+                    let dst = custom_dir.join(&slot.original_name);
+                    let res = std::fs::create_dir_all(&custom_dir)
+                        .map_err(|e| e.to_string())
+                        .and_then(|_| {
+                            // Normalize to PNG at the original name so the
+                            // URI override matches regardless of source ext.
+                            image::open(&file)
+                                .map_err(|e| e.to_string())
+                                .and_then(|im| im.save(&dst).map_err(|e| e.to_string()))
+                        });
+                    match res {
+                        Ok(()) => {
+                            slot.variant_path = Some(dst.clone());
+                            slot.preview_dirty = true;
+                            st.overrides_dirty = true;
+                            action = CompositionAction::Log(format!("Replaced texture: {}", dst.display()));
+                        }
+                        Err(e) => {
+                            action = CompositionAction::Log(format!("Replace failed: {e}"));
+                        }
                     }
-                    slot.preview_dirty = true;
-                    st.overrides_dirty = true;
-                    action = CompositionAction::Log(format!("Reverted {}", name));
                 }
+            }
+        }
 
-                if ui.button(i18n.t("comp_reload_preview")).clicked() {
-                    st.slots[sel].preview_dirty = true;
+        if ui.add(ui_kit::Btn::secondary(i18n.t("comp_edit_external")).icon(Icon::OpenInNew).fill_width()).clicked() {
+            // Ensure a variant exists so the user edits a copy, not the original.
+            if let Some(custom_dir) = st.custom_dir() {
+                let slot = &mut st.slots[sel];
+                let dst = custom_dir.join(&slot.original_name);
+                if slot.variant_path.is_none() {
+                    let _ = std::fs::create_dir_all(&custom_dir);
+                    if std::fs::copy(&slot.original_path, &dst).is_ok() {
+                        slot.variant_path = Some(dst.clone());
+                        slot.preview_dirty = true;
+                        st.overrides_dirty = true;
+                    }
                 }
-            });
-        });
+                let target = slot.variant_path.clone().unwrap_or(dst);
+                action = CompositionAction::OpenExternal(target);
+            }
+        }
+
+        if has_variant
+            && ui.add(ui_kit::Btn::secondary(i18n.t("comp_revert")).icon(Icon::RestartAlt).fill_width()).clicked()
+        {
+            let slot = &mut st.slots[sel];
+            if let Some(v) = slot.variant_path.take() {
+                let _ = std::fs::remove_file(&v);
+            }
+            slot.preview_dirty = true;
+            st.overrides_dirty = true;
+            action = CompositionAction::Log(format!("Reverted {}", name));
+        }
+
+        if ui.add(ui_kit::Btn::ghost(i18n.t("comp_reload_preview")).icon(Icon::Refresh).fill_width()).clicked() {
+            st.slots[sel].preview_dirty = true;
+        }
     });
 
     action

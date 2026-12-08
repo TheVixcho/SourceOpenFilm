@@ -51,16 +51,25 @@ impl Mode {
 
 const AXES: [Vec3; 3] = [Vec3::X, Vec3::Y, Vec3::Z];
 
-/// Blender's axis colours.
+/// Axis colours (X red, Y green, Z blue), shared with every viewport via the theme.
 pub(crate) fn axis_color(axis: usize) -> egui::Color32 {
-    match axis {
-        0 => egui::Color32::from_rgb(238, 66, 84),
-        1 => egui::Color32::from_rgb(130, 204, 40),
-        _ => egui::Color32::from_rgb(52, 132, 242),
-    }
+    crate::theme::axis_color(axis)
 }
 
-const HOVER: egui::Color32 = egui::Color32::from_rgb(255, 214, 92);
+/// Hovered / dragged handle highlight.
+fn hover_color() -> egui::Color32 {
+    crate::theme::KEYFRAME()
+}
+
+/// Light ink for the free-move centre (reads on any 3D render).
+fn light_ink() -> egui::Color32 {
+    crate::render_mode_ui::shade_light()
+}
+
+/// Dark outline behind handles so they read on bright renders.
+fn outline_ink(alpha: u8) -> egui::Color32 {
+    crate::theme::with_alpha(crate::render_mode_ui::shade_dark(), alpha)
+}
 
 pub(crate) struct Gizmo {
     vpm: Mat4,
@@ -180,7 +189,7 @@ impl Gizmo {
                 if dragging && active != Some(h) {
                     continue;
                 }
-                let col = if lit(h) { HOVER } else { axis_color(axis) };
+                let col = if lit(h) { hover_color() } else { axis_color(axis) };
                 let w: f32 = if lit(h) { 3.4 } else { 2.2 };
                 let pts = self.ring(axis);
                 for s in pts.windows(2) {
@@ -208,15 +217,15 @@ impl Gizmo {
             if len < 6.0 {
                 continue;
             }
-            let col = if lit(h) { HOVER } else { axis_color(axis) };
+            let col = if lit(h) { hover_color() } else { axis_color(axis) };
             let dir = (tip - self.center) / len;
             let side = egui::vec2(-dir.y, dir.x);
             let head = (len * 0.24).clamp(9.0, 16.0);
             let base = tip - dir * head;
             // Shaft starts outside the centre circle.
             let start = self.center + dir * (CENTER_PX + 2.0).min(len * 0.5);
-            let outline = egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(160));
-            painter.line_segment([start, base], egui::Stroke::new(if lit(h) { 4.5_f32 } else { 3.2 }, egui::Color32::from_black_alpha(120)));
+            let outline = egui::Stroke::new(1.0_f32, outline_ink(160));
+            painter.line_segment([start, base], egui::Stroke::new(if lit(h) { 4.5_f32 } else { 3.2 }, outline_ink(120)));
             painter.line_segment([start, base], egui::Stroke::new(if lit(h) { 3.2_f32 } else { 2.2 }, col));
             let half = head * 0.42;
             painter.add(egui::Shape::convex_polygon(
@@ -229,18 +238,18 @@ impl Gizmo {
                 tip + dir * 9.0,
                 egui::Align2::CENTER_CENTER,
                 ["X", "Y", "Z"][axis],
-                egui::FontId::proportional(11.0),
+                crate::theme::font_compact(),
                 col,
             );
         }
 
         if !self.mode.moves() {
-            painter.circle_filled(self.center, 3.0, egui::Color32::WHITE);
-            painter.circle_stroke(self.center, 3.0, egui::Stroke::new(1.0_f32, egui::Color32::from_black_alpha(160)));
+            painter.circle_filled(self.center, 3.0, light_ink());
+            painter.circle_stroke(self.center, 3.0, egui::Stroke::new(1.0_f32, outline_ink(160)));
             return;
         }
-        let free_col = if lit(Handle::Free) { HOVER } else { egui::Color32::WHITE };
-        painter.circle_filled(self.center, CENTER_PX, egui::Color32::from_white_alpha(if lit(Handle::Free) { 60 } else { 22 }));
+        let free_col = if lit(Handle::Free) { hover_color() } else { light_ink() };
+        painter.circle_filled(self.center, CENTER_PX, crate::theme::with_alpha(light_ink(), if lit(Handle::Free) { 60 } else { 22 }));
         painter.circle_stroke(self.center, CENTER_PX, egui::Stroke::new(1.8_f32, free_col));
         painter.circle_filled(self.center, 2.4, free_col);
     }

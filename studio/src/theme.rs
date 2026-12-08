@@ -309,7 +309,7 @@ pub fn ACCENT_BLUE() -> Color32 {
 pub fn ACCENT_AMBER() -> Color32 {
     active().accent_amber
 }
-#[allow(non_snake_case)]
+#[allow(non_snake_case, dead_code)]
 pub fn ACCENT_GREEN() -> Color32 {
     active().accent_green
 }
@@ -556,6 +556,7 @@ pub const FONT_COMPACT: f32 = 11.5;
 /// Height shared by every standard button, toggle, dropdown and text field.
 pub const BTN_H: f32 = size::CONTROL;
 /// Corner radius of buttons, inputs and menus.
+#[allow(dead_code)]
 pub const RADIUS: f32 = radius::MD;
 /// Corner radius of cards and windows.
 pub const RADIUS_CARD: f32 = radius::LG;
@@ -801,18 +802,3 @@ pub fn panel_frame() -> egui::Frame {
         .inner_margin(egui::Margin::same(space::MD))
 }
 
-/// Primary call-to-action button (text only). Prefer `ui_kit::button`.
-pub fn primary_button(label: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(label).font(font_strong()).color(ON_ACCENT()))
-        .fill(ACCENT_BLUE())
-        .rounding(Rounding::same(RADIUS))
-        .min_size(Vec2::new(0.0, BTN_H))
-}
-
-/// Amber call-to-action button (text only). Prefer `ui_kit::button`.
-pub fn accent_button(label: &str) -> egui::Button<'_> {
-    egui::Button::new(egui::RichText::new(label).font(font_strong()).color(accent_ink()))
-        .fill(ACCENT_AMBER())
-        .rounding(Rounding::same(RADIUS))
-        .min_size(Vec2::new(0.0, BTN_H))
-}

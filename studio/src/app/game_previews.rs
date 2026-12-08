@@ -6,7 +6,8 @@
 //! VFX → `parse_vpcf.py extract --preview` (its sprite PNGs under
 //! `assets/_raw/vpk_preview/particles/`). A full extraction is used as-is.
 
-use super::asset_library::{LibPayload, ThumbSource};
+use super::asset_library::{paint_thumb_card, thumb_card_size, LibPayload, ThumbCard, ThumbSource};
+use crate::ui_kit::Tone;
 use super::game_catalog::{extracted_file, GameAsset, GameIndex};
 use crate::*;
 use std::collections::HashSet;
@@ -150,10 +151,9 @@ impl StudioApp {
     ) -> Option<String> {
         let ctx = ui.ctx().clone();
         let root = self.root();
-        let card_w = 124.0;
-        let thumb_h = card_w * 9.0 / 16.0;
-        let card_h = thumb_h + 20.0;
-        let gap = 8.0;
+        let card = thumb_card_size(ui);
+        let (card_w, card_h) = (card.x, card.y);
+        let gap = theme::space::SM;
         let cols = ((ui.available_width() + gap) / (card_w + gap))
             .floor()
             .max(1.0) as usize;
@@ -161,11 +161,16 @@ impl StudioApp {
         let running = self.game_catalog.previews.running.lock().unwrap().clone();
         let failed = self.game_catalog.previews.failed.lock().unwrap().clone();
         let mut wanted: Vec<GameAsset> = Vec::new();
+        let (vfx_badge, game_badge) = (self.i18n.t("lib2_badge_vfx"), self.i18n.t("lib2_badge_game"));
+        let (row_tip, extracted_tip) = (self.i18n.t("gc_row_tip"), self.i18n.t("gc_extracted"));
         let mut add = None;
+        // Row pitch = card + gap: the content's item spacing is set to `gap`.
+        let row_h = card_h + gap - ui.spacing().item_spacing.y;
         egui::ScrollArea::vertical()
             .id_salt("gc_grid")
             .auto_shrink([false, false])
-            .show_rows(ui, card_h + gap, n_rows, |ui, range| {
+            .show_rows(ui, row_h, n_rows, |ui, range| {
+                ui.spacing_mut().item_spacing.y = gap;
                 for r in range {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = gap;
@@ -191,7 +196,11 @@ impl StudioApp {
                             let waiting = tex.is_none()
                                 && (running.contains(&e.vpk_path)
                                     || in_flight.contains(&e.vpk_path));
-                            let badge = if e.is_vfx() { "VFX" } else { "VPK" };
+                            let badge = if e.is_vfx() {
+                                (vfx_badge.clone(), Tone::Accent)
+                            } else {
+                                (game_badge.clone(), Tone::Neutral)
+                            };
                             let extracted = extracted_file(&root, e).is_some();
                             let payload = if e.is_vfx() {
                                 LibPayload::GameVfx(e.vpk_path.clone())
@@ -203,32 +212,33 @@ impl StudioApp {
                                     egui::Id::new(("gc_card", &e.vpk_path)),
                                     payload,
                                     |ui| {
-                                        paint_card(
+                                        paint_thumb_card(
                                             ui,
-                                            card_w,
-                                            thumb_h,
-                                            card_h,
-                                            tex.as_ref(),
-                                            &e.name,
-                                            badge,
-                                            extracted,
-                                            waiting,
-                                        );
+                                            &ThumbCard {
+                                                tex: tex.as_ref(),
+                                                label: &e.name,
+                                                badge: Some(badge),
+                                                status: extracted.then_some((Icon::CheckCircle, Tone::Success)),
+                                                placeholder: if e.is_vfx() { Icon::AutoAwesome } else { Icon::ViewInAr },
+                                                waiting,
+                                                selected: false,
+                                                fit: true,
+                                            },
+                                        )
                                     },
-                                )
-                                .response;
+                                );
+                            let resp = resp.response | resp.inner;
                             if resp.double_clicked() {
                                 add = Some(e.vpk_path.clone());
                             }
-                            resp.on_hover_text(format!(
-                                "{}\n{}\n{}",
-                                e.name,
-                                e.vpk_path,
-                                self.i18n.t("gc_row_tip")
-                            ));
+                            let mut tip = format!("{}\n{}\n{}", e.name, e.vpk_path, row_tip);
+                            if extracted {
+                                tip.push('\n');
+                                tip.push_str(&extracted_tip);
+                            }
+                            resp.on_hover_text(tip);
                         }
                     });
-                    ui.add_space(gap * 0.5);
                 }
             });
         // Newest visible cards first; drop requests for cards scrolled away.
@@ -241,83 +251,6 @@ impl StudioApp {
         }
         add
     }
-}
-
-/// One Library-style card: thumbnail, badge, extracted tick and name.
-#[allow(clippy::too_many_arguments)]
-fn paint_card(
-    ui: &mut egui::Ui,
-    w: f32,
-    thumb_h: f32,
-    h: f32,
-    tex: Option<&egui::TextureHandle>,
-    label: &str,
-    badge: &str,
-    extracted: bool,
-    waiting: bool,
-) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-    if !ui.is_rect_visible(rect) {
-        return;
-    }
-    let r = egui::Rect::from_min_size(rect.min, egui::vec2(w, thumb_h));
-    let p = ui.painter_at(rect);
-    p.rect_filled(r, 5.0, theme::BG_WIDGET());
-    match tex {
-        Some(t) => {
-            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
-            // Fit (sprites are square, renders 16:9).
-            let size = t.size_vec2();
-            let scale = (r.width() / size.x).min(r.height() / size.y);
-            let fit = egui::Rect::from_center_size(r.center(), size * scale);
-            p.image(t.id(), fit, uv, egui::Color32::WHITE);
-        }
-        None if waiting => {
-            p.text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                "…",
-                theme::font_heading(),
-                theme::ACCENT_BLUE(),
-            );
-        }
-        None => {
-            p.text(
-                r.center(),
-                egui::Align2::CENTER_CENTER,
-                badge,
-                theme::font_mono_compact(),
-                theme::TEXT_MUTED(),
-            );
-        }
-    }
-    let br = egui::Rect::from_min_size(r.left_top() + egui::vec2(4.0, 4.0), egui::vec2(30.0, 14.0));
-    p.rect_filled(br, 3.0, egui::Color32::from_black_alpha(170));
-    p.text(
-        br.center(),
-        egui::Align2::CENTER_CENTER,
-        badge,
-        theme::font_mono_compact(),
-        theme::ACCENT_AMBER(),
-    );
-    if extracted {
-        p.text(
-            r.right_top() + egui::vec2(-6.0, 4.0),
-            egui::Align2::RIGHT_TOP,
-            "✓",
-            theme::font_compact(),
-            theme::ACCENT_GREEN(),
-        );
-    }
-    p.rect_stroke(r, 5.0, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()));
-    let text_r = egui::Rect::from_min_max(egui::pos2(rect.left(), r.bottom() + 2.0), rect.max);
-    ui.painter_at(text_r).text(
-        egui::pos2(text_r.left() + 1.0, text_r.top()),
-        egui::Align2::LEFT_TOP,
-        label,
-        theme::font_compact(),
-        theme::TEXT_PRIMARY(),
-    );
 }
 
 #[cfg(test)]

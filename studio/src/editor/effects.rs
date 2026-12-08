@@ -70,17 +70,6 @@ impl FxKind {
         }
     }
 
-    /// Lane color for the timeline bar.
-    pub fn color(self) -> [u8; 3] {
-        match self {
-            FxKind::Exposure => [214, 178, 72],
-            FxKind::Contrast => [150, 150, 165],
-            FxKind::Saturation => [196, 92, 170],
-            FxKind::Temperature => [222, 120, 64],
-            FxKind::Hue => [96, 170, 220],
-            FxKind::Tint => [110, 190, 120],
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,6 +1,7 @@
-//! Animator page: workspace tab strip, the left panel + viewport columns, the
-//! dopesheet timeline, and the handling of `AnimatorAction`s.
+//! Animator page: workspace tab strip, the inspector side panel, the 3D
+//! viewport, the dopesheet bottom panel, and the handling of `AnimatorAction`s.
 
+use crate::theme::{radius, size, space};
 use crate::*;
 
 impl StudioApp {
@@ -143,11 +144,10 @@ impl StudioApp {
         }
     }
 
-    /// Row of Animator workspace tabs: one per open character/animation, each
-    /// selectable with a close (×) button, plus a "+" to open a new workspace.
-    /// Lets the user work on several characters at once.
+    /// Workspace tab strip: one tab per open character/animation (accent
+    /// underline on the active one, close button on hover), plus "+" to open a
+    /// new workspace. Lets the user work on several characters at once.
     pub(crate) fn draw_animator_tab_strip(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let active = self.active_animator_tab;
         // Build labels up front so we don't borrow self while drawing.
         let labels: Vec<String> = self
@@ -156,43 +156,31 @@ impl StudioApp {
             .map(|w| Self::animator_tab_label(w, &self.i18n))
             .collect();
         let can_close = self.animator_tabs.len() > 1;
+        let switch_tip = self.i18n.t("an_ws_switch_tip");
+        let close_tip = self.i18n.t("an_ws_close_tip");
+        let new_tip = self.i18n.t("an_ws_new_tip");
         let mut switch_to: Option<usize> = None;
         let mut close_tab: Option<usize> = None;
         let mut make_new = false;
 
-        egui::Frame::none()
-            .fill(theme::BG_PANEL())
-            .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
-            .rounding(egui::Rounding::same(6.0))
-            .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+        egui::ScrollArea::horizontal()
+            .id_salt("an_ws_tab_scroll")
+            .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.add(icons::image(&ctx, Icon::Animation, 15.0, theme::TEXT_MUTED()));
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::XXS;
+                    ui.add(icons::image(ui.ctx(), Icon::Animation, size::ICON, theme::TEXT_MUTED()));
+                    ui.add_space(space::XS);
                     for (i, label) in labels.iter().enumerate() {
-                        let is_active = i == active;
-                        if ui
-                            .selectable_label(is_active, label)
-                            .on_hover_text(self.i18n.t("an_ws_switch_tip"))
-                            .clicked()
-                        {
+                        let (resp, close) = workspace_tab(ui, i, label, i == active, can_close, &close_tip);
+                        if close {
+                            close_tab = Some(i);
+                        } else if resp.on_hover_text(&switch_tip).clicked() {
                             switch_to = Some(i);
                         }
-                        if can_close {
-                            let x = egui::Button::new(
-                                egui::RichText::new("×").color(theme::TEXT_MUTED()),
-                            )
-                            .frame(false);
-                            if ui.add(x).on_hover_text(self.i18n.t("an_ws_close_tip")).clicked() {
-                                close_tab = Some(i);
-                            }
-                        }
-                        ui.add_space(2.0);
                     }
-                    if ui
-                        .add(icons::button(&ctx, Icon::Add, &self.i18n.t("an_ws_new")))
-                        .on_hover_text(self.i18n.t("an_ws_new_tip"))
-                        .clicked()
-                    {
+                    ui.add_space(space::XS);
+                    if ui_kit::icon_button_sm(ui, Icon::Add, &new_tip).clicked() {
                         make_new = true;
                     }
                 });
@@ -209,7 +197,9 @@ impl StudioApp {
         }
     }
 
-    /// Draws the Animator page (tab strip, panels, viewport, timeline).
+    /// Draws the Animator page: workspace tabs on top, the inspector as a
+    /// resizable left panel, the dopesheet as a resizable bottom panel and the
+    /// 3D viewport in the remaining centre.
     pub(crate) fn draw_animator_workspace(
         &mut self,
         ui: &mut egui::Ui,
@@ -220,10 +210,6 @@ impl StudioApp {
     ) {
         let root = self.root();
         self.ensure_animator_tabs();
-        self.draw_animator_tab_strip(ui);
-        let avail_h = ui.available_height();
-        let timeline_h = 236.0_f32;
-        let top_h = (avail_h - timeline_h - 8.0).max(240.0);
 
         let (bone_basis, face_cal, alt_bodygroups) = self
             .viewport_renderer
@@ -232,28 +218,54 @@ impl StudioApp {
             .map(|r| (r.bone_rest_basis(), r.face_calibration(), r.alt_bodygroup_count()))
             .unwrap_or_else(|| (animator::BoneBasisMap::new(), None, 0));
 
+        // 1. Workspace tab strip.
+        egui::TopBottomPanel::top("an_ws_tabs")
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_PANEL())
+                    .inner_margin(egui::Margin::symmetric(space::SM, space::XXS)),
+            )
+            .show_inside(ui, |ui| self.draw_animator_tab_strip(ui));
+
+        // 2. Inspector (model, backdrop, Face / Pose / Library).
         let mut anim_action = AnimatorAction::None;
-        ui.allocate_ui(egui::vec2(ui.available_width(), top_h), |ui| {
-            ui.columns(2, |cols| {
-                crate::ui_kit::clip_columns(cols);
-                anim_action = draw_animator_left_panel(
-                    &mut cols[0],
-                    &mut self.animator,
-                    &self.i18n,
-                    local_glbs,
-                    vp_anims,
-                    bone_names,
-                    &bone_basis,
-                    face_cal,
-                    alt_bodygroups,
-                    &self.saved_custom_anims,
-                );
-                self.draw_animator_viewport(&mut cols[1], &bone_basis);
-            });
+        ui_kit::side_panel("an_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
+            anim_action = draw_animator_left_panel(
+                ui,
+                &mut self.animator,
+                &self.i18n,
+                local_glbs,
+                vp_anims,
+                bone_names,
+                &bone_basis,
+                face_cal,
+                alt_bodygroups,
+                &self.saved_custom_anims,
+            );
         });
 
-        ui.add_space(6.0);
-        let tl_action = draw_animator_timeline(ui, &mut self.animator, &self.i18n);
+        // 3. Dopesheet under the viewport; drag its top edge to resize.
+        let avail_h = ui.available_height();
+        let tl_min = size::TOOLBAR + size::ROW * 3.0;
+        let tl_max = (avail_h - size::SIDE_PANEL_MIN).max(tl_min);
+        let mut tl_action = AnimatorAction::None;
+        egui::TopBottomPanel::bottom("an_timeline")
+            .resizable(true)
+            .default_height((avail_h * 0.34).clamp(tl_min, size::ROW * 9.0).min(tl_max))
+            .height_range(tl_min..=tl_max)
+            .frame(egui::Frame::none().fill(theme::BG_PANEL()).inner_margin(egui::Margin::same(space::XS)))
+            .show_inside(ui, |ui| {
+                tl_action = draw_animator_timeline(ui, &mut self.animator, &self.i18n);
+            });
+
+        // 4. Viewport: everything that is left.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(theme::BG_DARK()))
+            .show_inside(ui, |ui| {
+                self.draw_animator_viewport(ui, &bone_basis);
+            });
+
         if matches!(anim_action, AnimatorAction::None) {
             anim_action = tl_action;
         }
@@ -272,13 +284,11 @@ impl StudioApp {
                 match save_custom_animation(&root, &custom) {
                     Ok(dst) => {
                         self.reload_custom_animations();
-                        let msg = format!(
-                            "Saved '{}' -> {}",
-                            custom.name,
-                            dst.file_name()
-                                .and_then(|s| s.to_str())
-                                .unwrap_or("")
-                        );
+                        let msg = self
+                            .i18n
+                            .t("an_msg_saved")
+                            .replace("{name}", &custom.name)
+                            .replace("{file}", dst.file_name().and_then(|s| s.to_str()).unwrap_or(""));
                         self.animator.set_banner(msg.clone(), false);
                         self.state.lock().unwrap().status = msg.clone();
                         Self::push_log(&self.state, format!("ANIM_SAVED: {}", dst.display()));
@@ -291,7 +301,7 @@ impl StudioApp {
             }
             AnimatorAction::ImportFile => {
                 if let Some(file) = rfd::FileDialog::new()
-                    .add_filter("SourceOpenFilm Animations", &["json"])
+                    .add_filter(self.i18n.t("an_filter_anims"), &["json"])
                     .pick_file()
                 {
                     match import_sofanim_file(&root, &file) {
@@ -299,7 +309,7 @@ impl StudioApp {
                             self.animator.load_custom_animation(&anim);
                             self.reload_custom_animations();
                             let msg = format!("Imported '{}' -> {}", anim.name, dst.display());
-                            self.animator.set_banner(format!("Imported '{}'", anim.name), false);
+                            self.animator.set_banner(self.i18n.tf("an_msg_imported", "name", &anim.name), false);
                             Self::push_log(&self.state, msg);
                         }
                         Err(e) => {
@@ -315,7 +325,7 @@ impl StudioApp {
                         self.animator.show_paste_json = false;
                         self.animator.paste_json_buf.clear();
                         self.reload_custom_animations();
-                        self.animator.set_banner(format!("Imported '{}'", anim.name), false);
+                        self.animator.set_banner(self.i18n.tf("an_msg_imported", "name", &anim.name), false);
                         Self::push_log(&self.state, format!("ANIM_IMPORTED: {}", dst.display()));
                     }
                     Err(e) => {
@@ -326,10 +336,7 @@ impl StudioApp {
             AnimatorAction::CopyShareJson(anim) => {
                 if let Ok(json) = serde_json::to_string_pretty(&anim) {
                     ctx.copy_text(json);
-                    self.animator.set_banner(
-                        format!("Copied '{}' JSON to clipboard — ready to share!", anim.name),
-                        false,
-                    );
+                    self.animator.set_banner(self.i18n.tf("an_msg_copied", "name", &anim.name), false);
                 }
             }
             AnimatorAction::OpenAnimsFolder => {
@@ -341,7 +348,7 @@ impl StudioApp {
                 match delete_custom_animation(&root, &path) {
                     Ok(()) => {
                         self.reload_custom_animations();
-                        self.animator.set_banner("Deleted saved animation.", false);
+                        self.animator.set_banner(self.i18n.t("an_msg_deleted"), false);
                     }
                     Err(e) => {
                         self.animator.set_banner(e, true);
@@ -375,8 +382,7 @@ impl StudioApp {
                     self.editor.add_clip(clip_name.clone(), dur, self.render_fps);
                     self.editor.bottom_tab = editor::EditorBottomTab::Timeline;
                     self.page = WorkspacePage::Editor;
-                    self.state.lock().unwrap().status =
-                        format!("Added '{}' to Editor Timeline!", clip_name);
+                    self.state.lock().unwrap().status = self.i18n.tf("an_msg_added_clip", "name", &clip_name);
                 }
             }
             AnimatorAction::LayerOntoEditor(anim) => {
@@ -406,8 +412,11 @@ impl StudioApp {
                     }
                 }
                 self.page = WorkspacePage::Editor;
-                self.state.lock().unwrap().status =
-                    format!("Layered '{}' onto Editor at frame {}", anim.name, offset + 1);
+                self.state.lock().unwrap().status = self
+                    .i18n
+                    .t("an_msg_layered")
+                    .replace("{name}", &anim.name)
+                    .replace("{frame}", &(offset + 1).to_string());
             }
             AnimatorAction::FocusFace => {
                 self.focus_camera_on_face();
@@ -417,7 +426,7 @@ impl StudioApp {
             }
             AnimatorAction::PickBackdropImage => {
                 if let Some(img) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                    .add_filter(self.i18n.t("an_filter_images"), &["png", "jpg", "jpeg", "webp"])
                     .pick_file()
                 {
                     self.animator.bg_image = Some(img.clone());
@@ -427,4 +436,50 @@ impl StudioApp {
             }
         }
     }
+}
+
+/// One workspace tab: label, accent underline when active, hover fill, and a
+/// close button that appears on hover (or on the active tab). Returns the tab's
+/// click response and whether the close button was clicked.
+fn workspace_tab(
+    ui: &mut egui::Ui,
+    index: usize,
+    label: &str,
+    selected: bool,
+    closable: bool,
+    close_tip: &str,
+) -> (egui::Response, bool) {
+    let font = if selected { theme::font_strong() } else { theme::font_body() };
+    let ink = if selected { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
+    let galley = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+    let close_w = if closable { size::CONTROL_SM } else { 0.0 };
+    let w = space::MD * 2.0 + galley.size().x + if closable { close_w - space::XS } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(w, size::CONTROL), egui::Sense::hover());
+    let resp = ui.interact(rect, ui.id().with(("an_ws_tab", index)), egui::Sense::click());
+    let hovered = ui.rect_contains_pointer(rect);
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        if hovered && !selected {
+            p.rect_filled(rect, radius::MD, theme::HOVER_FILL());
+        }
+        if selected {
+            let y = rect.bottom() - space::XXS * 0.5;
+            p.hline(
+                (rect.left() + space::XS)..=(rect.right() - space::XS),
+                y,
+                egui::Stroke::new(space::XXS, theme::ACCENT()),
+            );
+        }
+        p.galley(egui::pos2(rect.left() + space::MD, rect.center().y - galley.size().y * 0.5), galley, ink);
+    }
+    let mut close = false;
+    if closable && (hovered || selected) {
+        let cr = egui::Rect::from_center_size(
+            egui::pos2(rect.right() - space::XS - close_w * 0.5, rect.center().y),
+            egui::Vec2::splat(close_w),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(cr));
+        close = ui_kit::icon_button_sm(&mut child, Icon::Close, close_tip).clicked();
+    }
+    (resp, close)
 }

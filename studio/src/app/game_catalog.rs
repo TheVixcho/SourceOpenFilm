@@ -7,7 +7,9 @@
 //! Explorer) and then placed where it was dropped. The VPK is only read.
 
 use super::asset_library::{LibCat, LibPayload};
+use crate::ui_kit::{self, Tone};
 use crate::*;
+use theme::{size, space};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -451,16 +453,16 @@ impl StudioApp {
                 IndexState::Failed(e) => Some(e.clone()),
                 _ => None,
             };
-            ui.horizontal(|ui| match msg {
-                Some(e) => {
-                    ui.label(egui::RichText::new(e).color(egui::Color32::from_rgb(230, 90, 80)));
-                }
+            match msg {
+                Some(e) => ui_kit::callout(ui, Tone::Danger, Icon::Error, e),
                 None => {
-                    ui.spinner();
-                    ui.label(egui::RichText::new(self.i18n.t("gc_loading")).small());
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui_kit::hint(ui, self.i18n.t("gc_loading"));
+                    });
                     ctx.request_repaint_after(std::time::Duration::from_millis(200));
                 }
-            });
+            }
             return;
         };
         let groups = tab_groups(self.library.cat);
@@ -469,42 +471,56 @@ impl StudioApp {
             self.game_catalog.owner = None;
         }
 
-        // Category + sub-folder pickers.
+        // Category + sub-folder pickers (each half of the row when both show).
         let mut group = self.game_catalog.group;
         let mut owner = self.game_catalog.owner.clone();
-        ui.horizontal_wrapped(|ui| {
+        let owner_group = if groups.len() == 1 { Some(groups[0]) } else { group };
+        let owners = owner_group.and_then(|g| index.owners.get(&g));
+        let n_pickers = (groups.len() > 1) as usize + owners.is_some() as usize;
+        let popup_h = ctx.screen_rect().height() * 0.5;
+        ui.horizontal(|ui| {
+            let gap = ui.spacing().item_spacing.x;
+            let w = ((ui.available_width() - gap * (n_pickers.max(1) as f32 - 1.0)) / n_pickers.max(1) as f32
+                - ui.spacing().icon_width)
+                .max(size::CONTROL);
             if groups.len() > 1 {
                 let label = |g: Option<GameGroup>| g.map(|g| self.i18n.t(g.i18n_key())).unwrap_or_else(|| self.i18n.t("gc_all"));
-                egui::ComboBox::from_id_salt("gc_group").selected_text(label(group)).show_ui(ui, |ui| {
-                    if ui.selectable_label(group.is_none(), label(None)).clicked() {
-                        group = None;
-                        owner = None;
-                    }
-                    for &g in groups {
-                        if let Some(n) = index.counts.get(&g) {
-                            if ui.selectable_label(group == Some(g), format!("{}  ({n})", label(Some(g)))).clicked() {
-                                group = Some(g);
-                                owner = None;
+                egui::ComboBox::from_id_salt("gc_group")
+                    .width(w)
+                    .selected_text(label(group))
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(group.is_none(), label(None)).clicked() {
+                            group = None;
+                            owner = None;
+                        }
+                        for &g in groups {
+                            if let Some(n) = index.counts.get(&g) {
+                                if ui.selectable_label(group == Some(g), format!("{}  ({n})", label(Some(g)))).clicked() {
+                                    group = Some(g);
+                                    owner = None;
+                                }
                             }
                         }
-                    }
-                });
+                    });
             }
-            let owner_group = if groups.len() == 1 { Some(groups[0]) } else { group };
-            if let Some(owners) = owner_group.and_then(|g| index.owners.get(&g)) {
+            if let Some(owners) = owners {
                 let mut list: Vec<(String, &String, usize)> = owners.iter().map(|(o, n)| (self.owner_label(o), o, *n)).collect();
                 list.sort();
                 let cur = owner.as_deref().map(|o| self.owner_label(o)).unwrap_or_else(|| self.i18n.t("gc_all"));
-                egui::ComboBox::from_id_salt("gc_owner").selected_text(cur).height(420.0).show_ui(ui, |ui| {
-                    if ui.selectable_label(owner.is_none(), self.i18n.t("gc_all")).clicked() {
-                        owner = None;
-                    }
-                    for (label, o, n) in list {
-                        if ui.selectable_label(owner.as_deref() == Some(o.as_str()), format!("{label}  ({n})")).clicked() {
-                            owner = Some(o.clone());
+                egui::ComboBox::from_id_salt("gc_owner")
+                    .width(w)
+                    .selected_text(cur)
+                    .height(popup_h)
+                    .show_ui(ui, |ui| {
+                        if ui.selectable_label(owner.is_none(), self.i18n.t("gc_all")).clicked() {
+                            owner = None;
                         }
-                    }
-                });
+                        for (label, o, n) in list {
+                            if ui.selectable_label(owner.as_deref() == Some(o.as_str()), format!("{label}  ({n})")).clicked() {
+                                owner = Some(o.clone());
+                            }
+                        }
+                    });
             }
         });
         self.game_catalog.group = group;
@@ -512,66 +528,81 @@ impl StudioApp {
 
         let q = self.library.search.trim().to_string();
         self.refilter_game(&index, &q);
+        ui.add_space(space::XS);
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(self.i18n.tf("gc_count", "count", self.game_catalog.filtered.len())).small().color(theme::TEXT_MUTED()));
+            ui.set_min_height(size::CONTROL);
+            ui.label(theme::caption(self.i18n.tf("gc_count", "count", self.game_catalog.filtered.len())));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.checkbox(&mut self.game_catalog.previews.enabled, self.i18n.t("gc_previews"))
-                    .on_hover_text(self.i18n.t("gc_previews_tip"));
+                let tip = format!("{}\n{}", self.i18n.t("gc_previews"), self.i18n.t("gc_previews_tip"));
+                ui_kit::icon_toggle_value(ui, &mut self.game_catalog.previews.enabled, Icon::GridOn, &tip);
             });
         });
         if let Some(m) = &self.game_catalog.message {
-            ui.label(egui::RichText::new(m).small().color(theme::ACCENT_AMBER()));
+            ui_kit::callout(ui, Tone::Accent, Icon::Info, m.clone());
+            ui.add_space(space::XS);
         }
 
+        let rows = self.game_catalog.filtered.clone();
+        if rows.is_empty() {
+            ui_kit::empty_state(ui, Icon::Search, &self.i18n.t("lib_no_matches"), &self.i18n.t("lib_no_matches_body"));
+            return;
+        }
         let root = self.root();
         let in_flight = self.game_catalog.in_flight.lock().unwrap().clone();
-        let rows = self.game_catalog.filtered.clone();
         let mut add: Option<String> = None;
-        let row_h = 22.0;
         if self.game_catalog.previews.enabled {
             add = self.draw_game_grid(ui, &index, &rows, &in_flight);
         } else {
+            let add_tip = self.i18n.t("gc_add_tip");
+            let extracted_tip = self.i18n.t("gc_extracted");
+            let row_tip = self.i18n.t("gc_row_tip");
             egui::ScrollArea::vertical()
                 .id_salt("gc_list")
                 .auto_shrink([false, false])
-                .show_rows(ui, row_h, rows.len(), |ui, range| {
+                .show_rows(ui, size::ROW, rows.len(), |ui, range| {
                     for &i in &rows[range] {
                         let e = &index.entries[i];
-                        ui.horizontal(|ui| {
-                            ui.set_height(row_h);
-                            let busy = in_flight.contains(&e.vpk_path);
+                        let busy = in_flight.contains(&e.vpk_path);
+                        let extracted = extracted_file(&root, e).is_some();
+                        let owner = (!e.owner.is_empty() && self.game_catalog.owner.is_none()).then(|| self.owner_label(&e.owner));
+                        let payload = if e.group.is_vfx() {
+                            LibPayload::GameVfx(e.vpk_path.clone())
+                        } else {
+                            LibPayload::GameModel(e.vpk_path.clone())
+                        };
+                        let mut add_clicked = false;
+                        let row = ui_kit::list_row(ui, ("gc_row", &e.vpk_path), false, |ui, hovered| {
                             if busy {
-                                ui.add_sized([22.0, 18.0], egui::Spinner::new().size(12.0));
-                            } else if ui
-                                .add(icons::icon_button(&ctx, Icon::Add, 14.0, theme::ACCENT_BLUE()))
-                                .on_hover_text(self.i18n.t("gc_add_tip"))
-                                .clicked()
-                            {
-                                add = Some(e.vpk_path.clone());
-                            }
-                            let id = egui::Id::new(("gc_row", &e.vpk_path));
-                            let payload = if e.group.is_vfx() {
-                                LibPayload::GameVfx(e.vpk_path.clone())
+                                ui.add_sized([size::CONTROL_SM, size::CONTROL_SM], egui::Spinner::new().size(size::ICON));
                             } else {
-                                LibPayload::GameModel(e.vpk_path.clone())
-                            };
-                            let resp = ui
-                                .dnd_drag_source(id, payload, |ui| {
-                                    ui.add(egui::Label::new(egui::RichText::new(&e.name)).selectable(false).truncate());
-                                })
-                                .response;
-                            if !e.owner.is_empty() && self.game_catalog.owner.is_none() {
-                                ui.label(egui::RichText::new(self.owner_label(&e.owner)).small().color(theme::TEXT_MUTED()));
+                                let icon = if e.group.is_vfx() { Icon::AutoAwesome } else { Icon::ViewInAr };
+                                ui.add(icons::image(ui.ctx(), icon, size::ICON, theme::TEXT_MUTED()));
                             }
-                            if extracted_file(&root, e).is_some() {
-                                ui.label(egui::RichText::new("✓").small().color(theme::ACCENT_GREEN()))
-                                    .on_hover_text(self.i18n.t("gc_extracted"));
-                            }
-                            if resp.double_clicked() {
-                                add = Some(e.vpk_path.clone());
-                            }
-                            resp.on_hover_text(format!("{}\n{}", e.vpk_path, self.i18n.t("gc_row_tip")));
+                            super::viewer_ui::row_split(
+                                ui,
+                                |ui| {
+                                    ui.dnd_drag_source(egui::Id::new(("gc_drag", &e.vpk_path)), payload, |ui| {
+                                        super::viewer_ui::trunc(ui, e.name.as_str());
+                                    });
+                                    if let Some(o) = owner {
+                                        super::viewer_ui::trunc(ui, theme::caption(o));
+                                    }
+                                },
+                                |ui| {
+                                    if hovered && !busy && ui_kit::icon_button_sm(ui, Icon::Add, &add_tip).clicked() {
+                                        add_clicked = true;
+                                    }
+                                    if extracted {
+                                        ui.add(icons::image(ui.ctx(), Icon::CheckCircle, size::ICON, theme::SUCCESS()))
+                                            .on_hover_text(&extracted_tip);
+                                    }
+                                },
+                            );
                         });
+                        if add_clicked || row.double_clicked() {
+                            add = Some(e.vpk_path.clone());
+                        }
+                        row.on_hover_text(format!("{}\n{}", e.vpk_path, row_tip));
                     }
                 });
         }

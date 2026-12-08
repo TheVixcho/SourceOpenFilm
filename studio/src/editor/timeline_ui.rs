@@ -6,15 +6,16 @@
 
 use super::effects::{FxClip, FxDrag, FxDragMode, FxKind, FxSel, FxTarget};
 use super::timeline_header::{draw_header_corner, draw_track_headers, HEADER_W};
-use super::timeline_toolbar::{
-    draw_bottom_tab_switcher, draw_clip_strip, draw_timeline_settings, draw_timeline_toolbar,
-    handle_timeline_navigation, handle_timeline_shortcuts,
-};
+use super::timeline_toolbar::{draw_clip_strip, draw_timeline_toolbar, handle_timeline_navigation, handle_timeline_shortcuts};
 use super::timeline_view::{follow_frame, layout_tracks, tick_step, track_height, TimeView, TrackLayout};
 use super::*;
+use crate::theme::{radius, size, space};
+
+mod anim_browser;
+use anim_browser::draw_editor_anim_browser;
 
 /// Height of the sticky frame ruler.
-const RULER_H: f32 = 24.0;
+const RULER_H: f32 = size::CONTROL_SM;
 
 pub fn draw_editor_bottom_panel(
     ui: &mut egui::Ui,
@@ -30,265 +31,6 @@ pub fn draw_editor_bottom_panel(
     }
 }
 
-pub(super) fn draw_editor_anim_browser(
-    ui: &mut egui::Ui,
-    ed: &mut EditorState,
-    vp_anims: &[(String, f32)],
-    i18n: &I18n,
-    fps: u32,
-) -> EditorAction {
-    theme::card_frame().show(ui, |ui| {
-        // Top header bar: Bottom tabs + search + category chips.
-        ui.horizontal_wrapped(|ui| {
-            draw_bottom_tab_switcher(ui, ed, vp_anims.len(), i18n);
-            ui.separator();
-
-            ui.add(
-                egui::TextEdit::singleline(&mut ed.anim_browser_search)
-                    .hint_text(i18n.t("ed_anim_search"))
-                    .desired_width(190.0),
-            );
-            if !ed.anim_browser_search.is_empty() && ui.button("x").clicked() {
-                ed.anim_browser_search.clear();
-            }
-            ui.separator();
-
-            for (cat, key) in [
-                (AnimCategoryFilter::All, "ed_anim_cat_all"),
-                (AnimCategoryFilter::Custom, "ed_anim_cat_custom"),
-                (AnimCategoryFilter::IdleUi, "ed_anim_cat_idle"),
-                (AnimCategoryFilter::Move, "ed_anim_cat_move"),
-                (AnimCategoryFilter::Combat, "ed_anim_cat_combat"),
-                (AnimCategoryFilter::Ability, "ed_anim_cat_ability"),
-                (AnimCategoryFilter::Other, "ed_anim_cat_other"),
-            ] {
-                let active = ed.anim_browser_cat == cat;
-                let lbl = i18n.t(key);
-                let btn = if active {
-                    theme::primary_button(&lbl)
-                } else {
-                    egui::Button::new(lbl)
-                };
-                if ui.add(btn).clicked() {
-                    ed.anim_browser_cat = cat;
-                }
-            }
-        });
-
-        ui.add_space(4.0);
-
-        if vp_anims.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    egui::RichText::new(i18n.t("ed_anim_empty"))
-                        .color(theme::TEXT_MUTED()),
-                );
-            });
-            return;
-        }
-
-        let needle = ed.anim_browser_search.trim().to_lowercase();
-        let filtered: Vec<&(String, f32)> = vp_anims
-            .iter()
-            .filter(|(name, _)| {
-                matches_anim_category(name, ed.anim_browser_cat)
-                    && (needle.is_empty() || name.to_lowercase().contains(&needle))
-            })
-            .collect();
-
-        let body_h = (ui.available_height() - 12.0).max(140.0);
-        let total_w = ui.available_width().max(480.0);
-        let preview_w = (total_w * 0.28).clamp(240.0, 340.0);
-        let list_w = (total_w - preview_w - 12.0).max(220.0);
-
-        ui.horizontal_top(|ui| {
-            // LEFT: Non-dropdown scrollable animation grid (click = live 3D preview, double-click = add clip).
-            ui.allocate_ui(Vec2::new(list_w, body_h), |ui| {
-                egui::Frame::none()
-                    .fill(theme::BG_DARK())
-                    .rounding(Rounding::same(6.0))
-                    .inner_margin(egui::Margin::same(6.0))
-                    .show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("ed_anim_browser_scroll")
-                            .max_height(body_h - 12.0)
-                            .show(ui, |ui| {
-                                let cols = if list_w >= 680.0 {
-                                    3
-                                } else if list_w >= 420.0 {
-                                    2
-                                } else {
-                                    1
-                                };
-                                let tile_w = ((list_w - 28.0) / cols as f32 - 6.0).max(140.0);
-                                let mut clicked_anim: Option<(String, f32, bool)> = None;
-
-                                egui::Grid::new("ed_anim_browser_grid")
-                                    .num_columns(cols)
-                                    .spacing(Vec2::new(6.0, 5.0))
-                                    .show(ui, |ui| {
-                                        for (idx, (name, dur)) in filtered.iter().enumerate() {
-                                            let short = name.rsplit('/').next().unwrap_or(name);
-                                            let frames = ((*dur * fps as f32).round() as i32).max(1);
-                                            let is_previewing = ed
-                                                .preview_anim
-                                                .as_ref()
-                                                .map(|p| p.anim == *name)
-                                                .unwrap_or(false);
-                                            let is_picked = ed.clip_picker_anim.as_deref() == Some(name.as_str());
-                                            let is_custom = name.starts_with("custom/");
-                                            let fill = if is_previewing {
-                                                theme::ACCENT_BLUE()
-                                            } else if is_picked {
-                                                Color32::from_rgb(47, 89, 158)
-                                            } else if is_custom {
-                                                Color32::from_rgb(44, 52, 42)
-                                            } else {
-                                                theme::BG_WIDGET()
-                                            };
-                                            let stroke = if is_previewing {
-                                                Stroke::new(1.5_f32, Color32::WHITE.linear_multiply(0.85))
-                                            } else if is_custom {
-                                                Stroke::new(1.0_f32, theme::ACCENT_AMBER().linear_multiply(0.7))
-                                            } else {
-                                                Stroke::new(1.0_f32, theme::BORDER_SUBTLE())
-                                            };
-                                            let tile_lbl = format!(
-                                                "{}{}{}  ·  {:.1}s ({}f)",
-                                                if is_previewing { "> " } else { "" },
-                                                if is_custom { "* " } else { "" },
-                                                short,
-                                                dur,
-                                                frames
-                                            );
-                                            let btn = egui::Button::new(
-                                                egui::RichText::new(tile_lbl)
-                                                    .small()
-                                                    .color(if is_previewing {
-                                                        Color32::WHITE
-                                                    } else {
-                                                        theme::TEXT_PRIMARY()
-                                                    }),
-                                            )
-                                            .fill(fill)
-                                            .stroke(stroke)
-                                            .truncate()
-                                            .min_size(Vec2::new(tile_w, 24.0));
-                                            let resp = ui.add_sized(Vec2::new(tile_w, 24.0), btn);
-                                            if resp.double_clicked() {
-                                                clicked_anim = Some((name.clone(), *dur, true));
-                                            } else if resp.clicked() {
-                                                clicked_anim = Some((name.clone(), *dur, false));
-                                            }
-                                            resp.on_hover_text(format!("{} ({:.2}s · {}f)", name, dur, frames));
-
-                                            if (idx + 1) % cols == 0 {
-                                                ui.end_row();
-                                            }
-                                        }
-                                    });
-
-                                if let Some((name, dur, add_now)) = clicked_anim {
-                                    ed.clip_picker_anim = Some(name.clone());
-                                    ed.playing = false;
-                                    ed.preview_anim = Some(AnimPreview {
-                                        anim: name.clone(),
-                                        duration: dur.max(0.05),
-                                        time: 0.0,
-                                        playing: true,
-                                    });
-                                    if add_now {
-                                        ed.add_clip(name, dur, fps);
-                                    }
-                                }
-                            });
-                    });
-            });
-
-            // RIGHT: Live 3D Preview Inspector & Add to Timeline controls.
-            ui.allocate_ui(Vec2::new(preview_w, body_h), |ui| {
-                egui::Frame::none()
-                    .fill(theme::BG_WIDGET())
-                    .stroke(Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
-                    .rounding(Rounding::same(6.0))
-                    .inner_margin(egui::Margin::same(8.0))
-                    .show(ui, |ui| {
-                        ui.set_min_height(body_h - 16.0);
-                        ui.strong(
-                            egui::RichText::new(i18n.t("ed_anim_preview_heading"))
-                                .color(theme::ACCENT_AMBER()),
-                        );
-                        ui.separator();
-
-                        if let Some(ref mut prev) = ed.preview_anim {
-                            let short = prev.anim.rsplit('/').next().unwrap_or(&prev.anim).to_string();
-                            let dur = prev.duration.max(0.05);
-                            let total_f = ((dur * fps as f32).round() as i32).max(1);
-                            let cur_f = ((prev.time * fps as f32).round() as i32).clamp(0, total_f);
-
-                            ui.label(
-                                egui::RichText::new(&short)
-                                    .strong()
-                                    .color(theme::ACCENT_BLUE()),
-                            );
-                            ui.monospace(format!(
-                                "{:.2}s / {:.2}s  ({}/{}f)",
-                                prev.time, dur, cur_f, total_f
-                            ));
-
-                            // Scrub slider to inspect any frame of the previewed animation live in 3D.
-                            let sl = ui.add(
-                                egui::Slider::new(&mut prev.time, 0.0..=dur)
-                                    .show_value(false),
-                            );
-                            if sl.dragged() {
-                                prev.playing = false;
-                            }
-
-                            ui.add_space(4.0);
-                            let mut add_requested = false;
-                            let mut close_preview = false;
-                            ui.horizontal_wrapped(|ui| {
-                                let play_lbl = if prev.playing {
-                                    i18n.t("vp_pause")
-                                } else {
-                                    i18n.t("vp_play")
-                                };
-                                if ui.button(play_lbl).clicked() {
-                                    prev.playing = !prev.playing;
-                                }
-                                if ui.add(theme::accent_button(&i18n.t("ed_btn_add_clip"))).clicked() {
-                                    add_requested = true;
-                                }
-                                if ui.button(i18n.t("ed_anim_stop_preview")).clicked() {
-                                    close_preview = true;
-                                }
-                            });
-
-                            let anim_name = prev.anim.clone();
-                            let anim_dur = prev.duration;
-                            if add_requested {
-                                ed.add_clip(anim_name, anim_dur, fps);
-                            }
-                            if close_preview {
-                                ed.preview_anim = None;
-                                ed.bottom_tab = EditorBottomTab::Timeline;
-                            }
-                        } else {
-                            ui.label(
-                                egui::RichText::new(i18n.t("ed_anim_preview_hint"))
-                                    .small()
-                                    .color(theme::TEXT_MUTED()),
-                            );
-                        }
-                    });
-            });
-        });
-    });
-
-    EditorAction::None
-}
-
 pub fn draw_editor_timeline(
     ui: &mut egui::Ui,
     ed: &mut EditorState,
@@ -299,13 +41,11 @@ pub fn draw_editor_timeline(
 ) -> EditorAction {
     handle_timeline_shortcuts(ui, ed);
     draw_timeline_toolbar(ui, ed, anim_count, i18n, fps);
-    ui.add_space(2.0);
-    draw_clip_strip(ui, ed, i18n);
-    if ed.show_timeline_settings {
-        ui.add_space(4.0);
-        draw_timeline_settings(ui, ed, i18n);
+    if ed.selected_clip_idx.is_some_and(|i| i < ed.clips.len()) {
+        ui.add_space(space::XXS);
+        draw_clip_strip(ui, ed, i18n);
     }
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
 
     let total_f = ed.total_frames.max(30) as f32;
     if ed.playing {
@@ -325,9 +65,9 @@ pub fn draw_editor_timeline(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let avail_w = ui.available_width().max(320.0);
-            let content_h = (RULER_H + 4.0 + rows_h + 8.0).max(ui.available_height());
+            let content_h = (RULER_H + space::XS + rows_h + space::SM).max(ui.available_height());
             let (rect, response) = ui.allocate_exact_size(Vec2::new(avail_w, content_h), Sense::click_and_drag());
-            let layout = layout_tracks(rect.top() + RULER_H + 4.0, base_h, &specs, audio_lanes);
+            let layout = layout_tracks(rect.top() + RULER_H + space::XS, base_h, &specs, audio_lanes);
             action = draw_tracks_canvas(ui, ed, particles, i18n, rect, &response, &layout, fps);
         });
     action
@@ -935,27 +675,26 @@ fn draw_tracks_canvas(
 
     // ── Painting ──
     let painter = ui.painter_at(visible);
-    painter.rect_filled(rect, Rounding::ZERO, theme::BG_DARK());
+    painter.rect_filled(rect, Rounding::ZERO, theme::TRACK_BG());
 
     // Vertical grid lines at the ruler ticks.
     let step = tick_step(px_per_frame, 64.0);
     let first_tick = ((tv.start / step as f32).floor() as i32).max(0) * step;
-    let grid_col = theme::BORDER_SUBTLE().linear_multiply(0.7);
     let mut tick = first_tick;
     while (tick as f32) <= tv.end() + step as f32 {
         let x = frame_to_x(tick.max(1) as f32);
         if x >= track_rect.left() && x <= track_rect.right() {
             painter.line_segment(
                 [Pos2::new(x, visible.top()), Pos2::new(x, visible.bottom())],
-                Stroke::new(1.0_f32, grid_col),
+                Stroke::new(1.0_f32, theme::GRID_LINE()),
             );
         }
         tick += step;
     }
 
-    let row_bg = theme::BG_CARD();
-    let row_bg_active = theme::BG_WIDGET();
     let lane_rect = |y: f32, h: f32| Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + h));
+    let row_bg = |i: usize| if i % 2 == 0 { theme::TRACK_BG_ALT() } else { theme::mix(theme::TRACK_BG_ALT(), theme::TRACK_BG(), 0.5) };
+    let n_rows = layout.channels.len();
 
     // ── Per-channel clip rows ──
     for (ci, row) in layout.channels.iter().copied().enumerate() {
@@ -967,10 +706,12 @@ fn draw_tracks_canvas(
         let color = EditorState::channel_color(ci);
         let is_active = ci == ed.active_channel;
         let ch_visible = ed.channels.get(ci).map(|c| c.visible).unwrap_or(true);
-        let fade = if ch_visible { 1.0 } else { 0.45 };
-        painter.rect_filled(lane_rect(y, rh), Rounding::same(4.0), if is_active { row_bg_active } else { row_bg });
+        let lane = lane_rect(y, rh);
         if is_active {
-            painter.rect_stroke(lane_rect(y, rh), Rounding::same(4.0), Stroke::new(1.0_f32, color.linear_multiply(0.7)));
+            painter.rect_filled(lane, radius::SM, theme::mix(row_bg(ci), theme::ACCENT(), 0.10));
+            painter.rect_stroke(lane, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(theme::ACCENT(), 150)));
+        } else {
+            painter.rect_filled(lane, radius::SM, row_bg(ci));
         }
 
         // Clips for this channel. The active channel draws its editable clip
@@ -980,34 +721,23 @@ fn draw_tracks_canvas(
                 let clip = &ed.clips[idx];
                 let is_sel = ed.selected_clip_idx == Some(idx);
                 let is_hov = hovered_clip == Some(idx);
-                let fill = if is_sel {
-                    theme::ACCENT_BLUE()
-                } else if is_hov {
-                    color.linear_multiply(0.95 * fade)
+                let fill = clip_fill(color, ch_visible, is_hov || is_sel, false);
+                painter.rect_filled(c_rect, radius::SM, fill);
+                if is_sel {
+                    painter.rect_stroke(c_rect.expand(1.0), radius::SM, Stroke::new(2.0_f32, theme::ACCENT()));
                 } else {
-                    color.linear_multiply(0.8 * fade)
-                };
-                painter.rect_filled(c_rect, Rounding::same(4.0), fill);
-                let border_col = if is_sel {
-                    Color32::WHITE.linear_multiply(0.85)
-                } else {
-                    Color32::WHITE.linear_multiply(0.35)
-                };
-                painter.rect_stroke(c_rect, Rounding::same(4.0), Stroke::new(1.0_f32, border_col));
+                    painter.rect_stroke(c_rect, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(theme::TRACK_BG(), 140)));
+                }
+                let ink = ink_on(fill);
 
                 // Trim handle grips on selected or hovered clips.
                 if (is_sel || is_hov) && c_rect.width() >= 18.0 {
-                    let grip_col = Color32::WHITE.linear_multiply(0.75);
-                    let gy0 = c_rect.top() + 4.0;
-                    let gy1 = c_rect.bottom() - 4.0;
-                    painter.line_segment(
-                        [Pos2::new(c_rect.left() + 3.5, gy0), Pos2::new(c_rect.left() + 3.5, gy1)],
-                        Stroke::new(2.0_f32, grip_col),
-                    );
-                    painter.line_segment(
-                        [Pos2::new(c_rect.right() - 3.5, gy0), Pos2::new(c_rect.right() - 3.5, gy1)],
-                        Stroke::new(2.0_f32, grip_col),
-                    );
+                    let grip = Stroke::new(2.0_f32, theme::with_alpha(ink, 190));
+                    let gy0 = c_rect.top() + space::XS;
+                    let gy1 = c_rect.bottom() - space::XS;
+                    for gx in [c_rect.left() + 3.5, c_rect.right() - 3.5] {
+                        painter.line_segment([Pos2::new(gx, gy0), Pos2::new(gx, gy1)], grip);
+                    }
                 }
 
                 let short = clip.anim.rsplit('/').next().unwrap_or(&clip.anim);
@@ -1016,13 +746,13 @@ fn draw_tracks_canvas(
                 } else {
                     short.to_string()
                 };
-                let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(4.0, 0.0)).intersect(visible));
+                let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(space::XS, 0.0)).intersect(visible));
                 clip_painter.text(
-                    Pos2::new(c_rect.left().max(track_rect.left()) + 7.0, c_rect.center().y),
+                    Pos2::new(c_rect.left().max(track_rect.left()) + space::SM, c_rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     label,
-                    crate::theme::font_compact(),
-                    Color32::WHITE,
+                    theme::font_compact(),
+                    ink,
                 );
             }
         } else {
@@ -1031,16 +761,17 @@ fn draw_tracks_canvas(
                 let x0 = frame_to_x(clip.start_frame as f32);
                 let x1 = frame_to_x(clip.end_frame as f32).max(x0 + 8.0);
                 let c_rect = Rect::from_min_max(Pos2::new(x0, y + 2.0), Pos2::new(x1, y + rh - 2.0));
-                painter.rect_filled(c_rect, Rounding::same(4.0), color.linear_multiply(0.42 * fade));
-                painter.rect_stroke(c_rect, Rounding::same(4.0), Stroke::new(1.0_f32, color.linear_multiply(0.6 * fade)));
+                let fill = clip_fill(color, ch_visible, false, true);
+                painter.rect_filled(c_rect, radius::SM, fill);
+                painter.rect_stroke(c_rect, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(color, 120)));
                 let short = clip.anim.rsplit('/').next().unwrap_or(&clip.anim);
-                let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(4.0, 0.0)).intersect(visible));
+                let clip_painter = ui.painter_at(c_rect.shrink2(Vec2::new(space::XS, 0.0)).intersect(visible));
                 clip_painter.text(
-                    Pos2::new(c_rect.left().max(track_rect.left()) + 7.0, c_rect.center().y),
+                    Pos2::new(c_rect.left().max(track_rect.left()) + space::SM, c_rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     short,
-                    crate::theme::font_compact(),
-                    Color32::WHITE.linear_multiply(0.85),
+                    theme::font_compact(),
+                    ink_on(fill),
                 );
             }
         }
@@ -1051,24 +782,25 @@ fn draw_tracks_canvas(
             let x = frame_to_x(f as f32);
             if is_active {
                 let is_sel_k = ed.selected_key == Some(SelectedEditorKey::Bone(f));
-                draw_diamond(&painter, x, key_y, if is_sel_k { Color32::WHITE } else { color });
+                draw_diamond(&painter, x, key_y, if is_sel_k { theme::ACCENT() } else { theme::KEYFRAME() });
                 if is_sel_k {
-                    painter.circle_stroke(Pos2::new(x, key_y), 7.5, Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
+                    selection_ring(&painter, Pos2::new(x, key_y));
                 }
             } else {
-                painter.circle_filled(Pos2::new(x, key_y), 2.5, color.linear_multiply(0.75));
+                painter.circle_filled(Pos2::new(x, key_y), 2.5, theme::with_alpha(color, 190));
             }
         }
 
         // Transform (movement) keys for THIS channel along the row's bottom edge.
         let xkey_y = y + rh - 5.0;
+        let xform_col = theme::INFO();
         let xform_frames = ed.channel_transform_frames(ci);
         if xform_frames.len() >= 2 {
             let x0 = frame_to_x(*xform_frames.first().unwrap_or(&1) as f32);
             let x1 = frame_to_x(*xform_frames.last().unwrap_or(&1) as f32);
             painter.line_segment(
                 [Pos2::new(x0, xkey_y), Pos2::new(x1, xkey_y)],
-                Stroke::new(1.0_f32, Color32::from_rgb(90, 200, 230).linear_multiply(if is_active { 0.7 } else { 0.35 })),
+                Stroke::new(1.0_f32, theme::with_alpha(xform_col, if is_active { 180 } else { 90 })),
             );
         }
         for f in xform_frames {
@@ -1076,18 +808,18 @@ fn draw_tracks_canvas(
             let sq = Rect::from_center_size(Pos2::new(x, xkey_y), Vec2::splat(if is_active { 7.0 } else { 5.0 }));
             let is_sel_k = is_active && ed.selected_key == Some(SelectedEditorKey::Transform(f));
             let fill = if is_sel_k {
-                Color32::WHITE
+                theme::ACCENT()
             } else if is_active {
-                Color32::from_rgb(90, 200, 230)
+                xform_col
             } else {
-                Color32::from_rgb(90, 200, 230).linear_multiply(0.6)
+                theme::with_alpha(xform_col, 150)
             };
-            painter.rect_filled(sq, Rounding::same(1.0), fill);
+            painter.rect_filled(sq, Rounding::ZERO, fill);
             if is_active {
-                painter.rect_stroke(sq, Rounding::same(1.0), Stroke::new(1.0_f32, Color32::BLACK));
+                painter.rect_stroke(sq, Rounding::ZERO, Stroke::new(1.0_f32, theme::TRACK_BG()));
             }
             if is_sel_k {
-                painter.circle_stroke(Pos2::new(x, xkey_y), 7.5, Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
+                selection_ring(&painter, Pos2::new(x, xkey_y));
             }
         }
 
@@ -1115,9 +847,9 @@ fn draw_tracks_canvas(
 
     // ── Environment lane: the 3D map / image background + its FX lane ──
     {
-        let env_col = Color32::from_rgb(64, 150, 160);
+        let env_col = env_color();
         let row = lane_rect(env.y, env.h);
-        painter.rect_filled(row, Rounding::same(4.0), row_bg);
+        painter.rect_filled(row, radius::SM, row_bg(n_rows));
         let bg_name = ed
             .bg_path
             .as_ref()
@@ -1132,25 +864,26 @@ fn draw_tracks_canvas(
         match label {
             Some(text) => {
                 let bar = row.shrink2(Vec2::new(0.0, 2.0));
-                painter.rect_filled(bar, Rounding::same(4.0), env_col.linear_multiply(if ed.fx_target_env { 0.85 } else { 0.6 }));
+                let fill = clip_fill(env_col, true, ed.fx_target_env, !ed.fx_target_env);
+                painter.rect_filled(bar, radius::SM, fill);
                 if ed.fx_target_env {
-                    painter.rect_stroke(bar, Rounding::same(4.0), Stroke::new(1.0_f32, Color32::WHITE.linear_multiply(0.8)));
+                    painter.rect_stroke(bar.expand(1.0), radius::SM, Stroke::new(2.0_f32, theme::ACCENT()));
                 }
-                painter.text(
-                    Pos2::new(bar.left() + 7.0, bar.center().y),
+                ui.painter_at(bar.intersect(visible)).text(
+                    Pos2::new(bar.left() + space::SM, bar.center().y),
                     egui::Align2::LEFT_CENTER,
                     text,
-                    crate::theme::font_compact(),
-                    Color32::WHITE,
+                    theme::font_compact(),
+                    ink_on(fill),
                 );
             }
             None => {
                 painter.text(
-                    Pos2::new(row.left() + 7.0, row.center().y),
+                    Pos2::new(row.left() + space::SM, row.center().y),
                     egui::Align2::LEFT_CENTER,
                     i18n.t("ed_env_none"),
-                    crate::theme::font_compact(),
-                    theme::TEXT_MUTED(),
+                    theme::font_compact(),
+                    theme::TEXT_FAINT(),
                 );
             }
         }
@@ -1172,34 +905,34 @@ fn draw_tracks_canvas(
     }
 
     // ── Shared Camera + Particle tracks below the channel rows ──
-    for y in [camera_y, particle_y] {
-        painter.rect_filled(lane_rect(y, base_h), Rounding::same(4.0), row_bg);
+    for (i, y) in [camera_y, particle_y].into_iter().enumerate() {
+        painter.rect_filled(lane_rect(y, base_h), radius::SM, row_bg(n_rows + 1 + i));
     }
 
-    // Camera Keyframe Diamonds (shared, green)
+    // Camera keyframe diamonds (shared, camera colour).
     for &f in ed.camera_keyframes.keys() {
         let cx = frame_to_x(f as f32);
         let is_sel_k = ed.selected_key == Some(SelectedEditorKey::Camera(f));
-        draw_diamond(&painter, cx, cam_key_y, if is_sel_k { Color32::WHITE } else { theme::ACCENT_GREEN() });
+        draw_diamond(&painter, cx, cam_key_y, if is_sel_k { theme::ACCENT() } else { camera_color() });
         if is_sel_k {
-            painter.circle_stroke(Pos2::new(cx, cam_key_y), 7.5, Stroke::new(1.5_f32, theme::ACCENT_GREEN()));
+            selection_ring(&painter, Pos2::new(cx, cam_key_y));
         }
     }
-    // Light keyframes share the camera track, drawn as amber dots below the camera keys.
+    // Light keyframes share the camera track, drawn as keyframe dots below the camera keys.
     for &f in ed.light_keyframes.keys() {
         let cx = frame_to_x(f as f32);
         let is_sel_k = ed.selected_key == Some(SelectedEditorKey::Light(f));
         painter.circle_filled(
             Pos2::new(cx, light_key_y),
             if is_sel_k { 4.2 } else { 3.0 },
-            if is_sel_k { Color32::WHITE } else { theme::ACCENT_AMBER() },
+            if is_sel_k { theme::ACCENT() } else { theme::KEYFRAME() },
         );
         if is_sel_k {
-            painter.circle_stroke(Pos2::new(cx, light_key_y), 6.5, Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
+            selection_ring(&painter, Pos2::new(cx, light_key_y));
         }
     }
 
-    // Particle Emitters (shared)
+    // Particle emitters (shared): VPK systems and local sprites in two colours.
     for pt in particles {
         if !pt.enabled {
             continue;
@@ -1207,26 +940,23 @@ fn draw_tracks_canvas(
         let x0 = frame_to_x(pt.start_frame as f32);
         let x1 = frame_to_x(pt.end_frame as f32).max(x0 + 8.0);
         let p_rect = Rect::from_min_max(Pos2::new(x0, particle_y + 3.0), Pos2::new(x1, particle_y + base_h - 3.0));
-        let col = if pt.vpk_path.is_some() {
-            Color32::from_rgb(138, 72, 194)
-        } else {
-            Color32::from_rgb(56, 148, 128)
-        };
-        painter.rect_filled(p_rect, Rounding::same(4.0), col);
-        painter.rect_stroke(p_rect, Rounding::same(4.0), Stroke::new(1.0_f32, Color32::WHITE.linear_multiply(0.3)));
+        let col = if pt.vpk_path.is_some() { particle_color() } else { theme::categorical(7) };
+        let fill = clip_fill(col, true, false, false);
+        painter.rect_filled(p_rect, radius::SM, fill);
+        painter.rect_stroke(p_rect, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(theme::TRACK_BG(), 140)));
         ui.painter_at(p_rect.intersect(visible)).text(
-            Pos2::new(p_rect.left().max(track_rect.left()) + 6.0, p_rect.center().y),
+            Pos2::new(p_rect.left().max(track_rect.left()) + space::SM, p_rect.center().y),
             egui::Align2::LEFT_CENTER,
             &pt.name,
-            crate::theme::font_compact(),
-            Color32::WHITE,
+            theme::font_compact(),
+            ink_on(fill),
         );
     }
 
     super::audio_track::paint(ui, ed, layout, &tv, track_rect, visible, &crate::audio::project_root(), fps as f32);
 
     // Playhead line through the rows.
-    let playhead_col = Color32::from_rgb(245, 95, 75);
+    let playhead_col = theme::PLAYHEAD();
     let px = frame_to_x(ed.current_frame);
     if px >= track_rect.left() && px <= track_rect.right() {
         painter.line_segment(
@@ -1255,17 +985,17 @@ fn draw_tracks_canvas(
     while (f as f32) <= tv.end() + minor as f32 {
         let x = frame_to_x(f.max(1) as f32);
         let major = f % step == 0;
-        let h = if major { 9.0 } else { 4.0 };
+        let h = if major { space::SM + 1.0 } else { space::XS };
         tick_painter.line_segment(
             [Pos2::new(x, ruler_rect.bottom() - h), Pos2::new(x, ruler_rect.bottom())],
-            Stroke::new(1.0_f32, if major { theme::TEXT_MUTED() } else { theme::BORDER_SUBTLE() }),
+            Stroke::new(1.0_f32, if major { theme::TEXT_MUTED() } else { theme::GRID_LINE() }),
         );
         if major {
             tick_painter.text(
                 Pos2::new(x + 3.0, ruler_rect.top() + 2.0),
                 egui::Align2::LEFT_TOP,
                 format!("{}", f.max(1)),
-                crate::theme::font_mono_compact(),
+                theme::font_mono_compact(),
                 theme::TEXT_MUTED(),
             );
         }
@@ -1274,11 +1004,12 @@ fn draw_tracks_canvas(
     // Playhead marker with the current frame number.
     if px >= track_rect.left() - 1.0 && px <= track_rect.right() + 1.0 {
         let label = format!("{}", ed.current_frame.round() as i32);
-        let galley = ui.painter().layout_no_wrap(label, crate::theme::font_mono_compact(), Color32::WHITE);
-        let w = galley.size().x + 10.0;
+        let ink = theme::ON_ACCENT();
+        let galley = ui.painter().layout_no_wrap(label, theme::font_mono_compact(), ink);
+        let w = galley.size().x + space::SM + 2.0;
         let tag = Rect::from_center_size(Pos2::new(px, ruler_rect.center().y), Vec2::new(w, RULER_H - 6.0));
-        tick_painter.rect_filled(tag, Rounding::same(4.0), playhead_col);
-        tick_painter.galley(tag.center() - galley.size() * 0.5, galley, Color32::WHITE);
+        tick_painter.rect_filled(tag, radius::SM, playhead_col);
+        tick_painter.galley(tag.center() - galley.size() * 0.5, galley, ink);
     }
     // Corner above the header column: add channel + fold all.
     let corner = Rect::from_min_max(ruler_rect.min, Pos2::new(track_rect.left() - 2.0, ruler_rect.bottom()));
@@ -1290,6 +1021,50 @@ fn draw_tracks_canvas(
     action
 }
 
+/// Identity colour of the Environment row (header chip, lane, FX outline).
+pub(super) fn env_color() -> Color32 {
+    theme::categorical(2)
+}
+
+/// Identity colour of the Camera row (header icon, camera keys).
+pub(super) fn camera_color() -> Color32 {
+    theme::SUCCESS()
+}
+
+/// Identity colour of the Particles row (header icon, VPK emitters).
+pub(super) fn particle_color() -> Color32 {
+    theme::categorical(4)
+}
+
+/// Clip fill from an identity colour: hidden channels and read-only clips are
+/// blended into the track background, hovered / selected clips lifted.
+pub(super) fn clip_fill(color: Color32, visible: bool, lifted: bool, read_only: bool) -> Color32 {
+    let mut c = if lifted { theme::mix(color, theme::TEXT_PRIMARY(), 0.12) } else { color };
+    if read_only {
+        c = theme::mix(c, theme::TRACK_BG(), 0.5);
+    }
+    if !visible {
+        c = theme::mix(c, theme::TRACK_BG(), 0.6);
+    }
+    c
+}
+
+/// Readable ink on `fill`: the dark accent ink on light fills, the on-accent
+/// ink (white) on dark ones.
+pub(super) fn ink_on(fill: Color32) -> Color32 {
+    let l = 0.2126 * fill.r() as f32 + 0.7152 * fill.g() as f32 + 0.0722 * fill.b() as f32;
+    if l > 150.0 {
+        theme::accent_ink()
+    } else {
+        theme::ON_ACCENT()
+    }
+}
+
+/// Accent ring around a selected key.
+fn selection_ring(painter: &egui::Painter, c: Pos2) {
+    painter.circle_stroke(c, 7.5, Stroke::new(1.5_f32, theme::ACCENT()));
+}
+
 pub(super) fn draw_diamond(painter: &egui::Painter, x: f32, cy: f32, color: Color32) {
     let r = 5.5_f32;
     let pts = vec![
@@ -1298,11 +1073,7 @@ pub(super) fn draw_diamond(painter: &egui::Painter, x: f32, cy: f32, color: Colo
         Pos2::new(x, cy + r),
         Pos2::new(x - r, cy),
     ];
-    painter.add(egui::Shape::convex_polygon(
-        pts,
-        color,
-        Stroke::new(1.0_f32, Color32::WHITE),
-    ));
+    painter.add(egui::Shape::convex_polygon(pts, color, Stroke::new(1.0_f32, theme::TRACK_BG())));
 }
 
 /// Draw one FX lane (label + background + effect clips with their keys).
@@ -1324,48 +1095,42 @@ fn draw_fx_lane(
 ) {
     let _ = rect;
     let lane = Rect::from_min_max(Pos2::new(track_rect.left(), y), Pos2::new(track_rect.right(), y + h));
-    painter.rect_filled(lane, Rounding::same(3.0), Color32::from_rgb(19, 21, 28));
+    painter.rect_filled(lane, radius::SM, theme::BG_INPUT());
     if lane_active {
-        painter.rect_stroke(lane, Rounding::same(3.0), Stroke::new(1.0_f32, owner_col.linear_multiply(0.45)));
+        painter.rect_stroke(lane, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(owner_col, 110)));
     }
     for c in clips {
         let x0 = frame_to_x(c.start_frame as f32);
         let x1 = frame_to_x(c.end_frame as f32).max(x0 + 8.0);
         let r = Rect::from_min_max(Pos2::new(x0, y + 1.0), Pos2::new(x1, y + h - 1.0));
-        let [cr, cg, cb] = c.kind.color();
-        let mut fill = Color32::from_rgb(cr, cg, cb);
-        if !c.enabled {
-            fill = fill.linear_multiply(0.3);
-        }
+        let kind_idx = FxKind::ALL.iter().position(|k| *k == c.kind).unwrap_or(0);
+        let fill = clip_fill(theme::categorical(kind_idx), c.enabled, false, !c.enabled);
         let is_sel = selected == Some(FxSel { target, clip_id: c.id });
-        painter.rect_filled(r, Rounding::same(3.0), fill.linear_multiply(0.85));
-        painter.rect_stroke(
-            r,
-            Rounding::same(3.0),
-            Stroke::new(
-                if is_sel { 1.5_f32 } else { 1.0 },
-                if is_sel { theme::ACCENT_AMBER() } else { Color32::WHITE.linear_multiply(0.3) },
-            ),
-        );
+        painter.rect_filled(r, radius::SM, fill);
+        if is_sel {
+            painter.rect_stroke(r.expand(1.0), radius::SM, Stroke::new(2.0_f32, theme::ACCENT()));
+        } else {
+            painter.rect_stroke(r, radius::SM, Stroke::new(1.0_f32, theme::with_alpha(theme::TRACK_BG(), 140)));
+        }
         let label = if c.keys.is_empty() {
             format!("{} {:+.2}", i18n.t(c.kind.i18n_key()), c.value)
         } else {
             format!("{} · {}k", i18n.t(c.kind.i18n_key()), c.keys.len())
         };
+        let ink = ink_on(fill);
         ui.painter_at(r.shrink2(Vec2::new(3.0, 0.0))).text(
-            Pos2::new(r.left() + 5.0, r.center().y),
+            Pos2::new(r.left() + space::XS + 1.0, r.center().y),
             egui::Align2::LEFT_CENTER,
             label,
-            crate::theme::font_compact(),
-            Color32::BLACK,
+            theme::font_compact(),
+            ink,
         );
         for &kf in c.keys.keys() {
             let kx = frame_to_x(kf as f32);
             if kx >= r.left() - 1.0 && kx <= r.right() + 1.0 {
-                painter.circle_filled(Pos2::new(kx, r.center().y), 2.6, Color32::WHITE);
-                painter.circle_stroke(Pos2::new(kx, r.center().y), 2.6, Stroke::new(1.0_f32, Color32::BLACK));
+                painter.circle_filled(Pos2::new(kx, r.center().y), 2.6, theme::KEYFRAME());
+                painter.circle_stroke(Pos2::new(kx, r.center().y), 2.6, Stroke::new(1.0_f32, ink));
             }
         }
     }
 }
-

@@ -17,9 +17,9 @@ pub(crate) struct EditorPageInputs<'a> {
     pub(crate) busy: bool,
 }
 
-fn panel_frame(margin: egui::Margin) -> egui::Frame {
-    egui::Frame::none()
-        .fill(theme::BG_PANEL())
+/// Flush panel surface with a hairline border (rail and timeline).
+fn bordered_panel(margin: egui::Margin) -> egui::Frame {
+    theme::panel_frame()
         .inner_margin(margin)
         .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
 }
@@ -39,7 +39,7 @@ impl StudioApp {
         egui::SidePanel::left("ed_tool_rail")
             .exact_width(editor::RAIL_W)
             .resizable(false)
-            .frame(panel_frame(egui::Margin::symmetric(0.0, 4.0)))
+            .frame(bordered_panel(egui::Margin::symmetric(0.0, theme::space::XS)))
             .show_inside(ui, |ui| {
                 actions.push(editor::draw_tool_rail(
                     ui,
@@ -52,11 +52,7 @@ impl StudioApp {
 
         // 2. Tool panel — full height, resizable, foldable.
         if self.editor.tool_panel_open {
-            egui::SidePanel::left("ed_tool_panel")
-                .resizable(true)
-                .default_width(372.0)
-                .width_range(280.0..=720.0)
-                .frame(panel_frame(egui::Margin::symmetric(10.0, 8.0)))
+            ui_kit::side_panel("ed_tool_panel", egui::panel::Side::Left)
                 .show_inside(ui, |ui| {
                     editor::draw_tool_panel_header(ui, &mut self.editor, &self.i18n);
                     if self.editor.sub_tab == editor::EditorSubTab::Library {
@@ -94,13 +90,17 @@ impl StudioApp {
 
         // 3. Timeline — under the viewport, drag its top edge to resize.
         if self.editor.show_timeline {
+            use theme::size::{ROW, THUMB, TOOLBAR};
             let avail_h = ui.available_height();
             let vp_particles = self.viewport_settings.lock().unwrap().particles.clone();
+            // Default: toolbar + ~6 track rows, at most ~a third of the page.
+            let min_h = TOOLBAR + ROW * 3.0;
+            let default_h = (avail_h * 0.36).clamp(TOOLBAR + ROW * 6.0, TOOLBAR + ROW * 12.0);
             egui::TopBottomPanel::bottom("ed_timeline_panel")
                 .resizable(true)
-                .default_height((avail_h * 0.38).clamp(220.0, 460.0))
-                .height_range(150.0..=(avail_h - 200.0).max(160.0))
-                .frame(panel_frame(egui::Margin::symmetric(8.0, 6.0)))
+                .default_height(default_h)
+                .height_range(min_h..=(avail_h - THUMB * 1.5).max(min_h + ROW))
+                .frame(bordered_panel(egui::Margin::symmetric(theme::space::SM, theme::space::XS)))
                 .show_inside(ui, |ui| {
                     actions.push(draw_editor_bottom_panel(
                         ui,
@@ -115,7 +115,7 @@ impl StudioApp {
 
         // 4. Viewport — everything that is left.
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(theme::BG_DARK()).inner_margin(egui::Margin::same(6.0)))
+            .frame(ui_kit::central_frame(theme::space::XS))
             .show_inside(ui, |ui| {
                 self.draw_viewport_panel(ui, inp.busy, true);
             });

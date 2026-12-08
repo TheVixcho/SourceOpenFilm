@@ -57,9 +57,12 @@ const ALL_STATES: &[&str] = &[
     "color",
     "export",
     "settings_general",
+    "settings_appearance",
     "settings_paths",
     "settings_updates",
     "settings_patch_notes",
+    "settings_shortcuts",
+    "settings_about",
 ];
 
 impl StudioApp {
@@ -100,9 +103,12 @@ impl StudioApp {
             s if s.starts_with("settings") => {
                 self.show_settings = true;
                 self.settings_cat = match s {
+                    "settings_appearance" => SettingsCategory::Appearance,
                     "settings_paths" => SettingsCategory::PathsAndTools,
                     "settings_updates" => SettingsCategory::Updates,
                     "settings_patch_notes" => SettingsCategory::PatchNotes,
+                    "settings_shortcuts" => SettingsCategory::Shortcuts,
+                    "settings_about" => SettingsCategory::About,
                     _ => SettingsCategory::General,
                 };
             }

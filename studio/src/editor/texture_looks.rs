@@ -109,21 +109,16 @@ pub fn draw_look_picker(
     }
     let variants = hero_variants(&glb, local_glbs);
     if variants.len() > 1 {
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("ed_skin"));
-            let label = |g: &Path| match skin_of(g) {
-                Some((_, skin)) => skin.replace('_', " "),
-                None => i18n.t("ed_skin_default"),
-            };
-            egui::ComboBox::from_id_salt("ed_skin_combo")
-                .selected_text(label(&glb))
-                .show_ui(ui, |ui| {
-                    for g in &variants {
-                        if ui.selectable_label(*g == glb, label(g)).on_hover_text(model_card_label(g)).clicked() && *g != glb {
-                            *action = super::EditorAction::SwapModel(g.clone());
-                        }
-                    }
-                });
+        let label = |g: &Path| match skin_of(g) {
+            Some((_, skin)) => skin.replace('_', " "),
+            None => i18n.t("ed_skin_default"),
+        };
+        crate::ui_kit::prop_combo(ui, "ed_skin_combo", &i18n.t("ed_skin"), label(&glb), |ui| {
+            for g in &variants {
+                if ui.selectable_label(*g == glb, label(g)).on_hover_text(model_card_label(g)).clicked() && *g != glb {
+                    *action = super::EditorAction::SwapModel(g.clone());
+                }
+            }
         });
     }
     let options = look_options(&glb, &i18n.t("ed_look_original"), &i18n.t("ed_look_draft"));
@@ -131,9 +126,10 @@ pub fn draw_look_picker(
         let idx = ed.active_channel;
         let current = ed.channels.get(idx).and_then(|c| c.texture_look.clone());
         let mut picked: Option<Option<String>> = None;
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("ed_look"));
+        crate::ui_kit::property_row(ui, &i18n.t("ed_look"), |ui| {
+            let w = ui.available_width() - crate::theme::space::SM;
             egui::ComboBox::from_id_salt("ed_look_combo")
+                .width(w)
                 .selected_text(look_label(&options, current.as_deref()))
                 .show_ui(ui, |ui| {
                     for o in &options {
@@ -141,10 +137,10 @@ pub fn draw_look_picker(
                             picked = Some(o.key.clone());
                         }
                     }
-                });
-        })
-        .response
-        .on_hover_text(i18n.t("ed_look_hint"));
+                })
+                .response
+                .on_hover_text(i18n.t("ed_look_hint"));
+        });
         if let Some(look) = picked {
             ed.set_channel_texture_look(idx, look);
         }

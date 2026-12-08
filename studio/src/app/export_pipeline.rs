@@ -2,38 +2,59 @@
 //! and `.sofedit.json` Editor project save, load, and crash-safe autosave.
 
 use crate::*;
+use crate::theme::{radius, size, space};
+use crate::ui_kit::{self, Section, Tab, Tone};
 
 impl StudioApp {
-    /// Export page: choose format (PNG/JPG frame, or video) and which layers to
-    /// include, then export the current project.
+    /// Export page: a centred form (source, format, resolution & frame rate,
+    /// range, layers, output) in a scroll area, above a sticky action bar with
+    /// a summary and the Export button (+ progress while a job runs).
     pub(crate) fn draw_export_page(&mut self, ui: &mut egui::Ui, busy: bool) {
-        theme::card_frame().show(ui, |ui| {
-            ui.heading(self.i18n.t("export_heading"));
-            ui.label(
-                egui::RichText::new(self.i18n.t("export_hint"))
-                    .small()
-                    .color(theme::TEXT_MUTED()),
-            );
-            ui.separator();
-
-            // --- Export source: current Editor state, or a saved project ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_source")).color(theme::ACCENT_AMBER()));
-            ui.horizontal(|ui| {
-                ui.selectable_value(
-                    &mut self.export.source,
-                    ExportSource::CurrentEditor,
-                    self.i18n.t("export_source_editor"),
-                );
-                ui.selectable_value(
-                    &mut self.export.source,
-                    ExportSource::SavedProject,
-                    self.i18n.t("export_source_saved"),
-                );
+        egui::TopBottomPanel::bottom("export_action_bar")
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_PANEL())
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()))
+                    .inner_margin(egui::Margin::symmetric(space::LG, space::SM)),
+            )
+            .show_inside(ui, |ui| {
+                ui_kit::centered_column(ui, size::CONTENT_MAX, |ui| self.draw_export_action_bar(ui, busy));
             });
 
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(theme::BG_DARK()))
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("export_form_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(space::LG);
+                        ui_kit::centered_column(ui, size::CONTENT_MAX, |ui| self.draw_export_form(ui));
+                        ui.add_space(space::XL);
+                    });
+            });
+    }
+
+    fn draw_export_form(&mut self, ui: &mut egui::Ui) {
+        let root = self.root();
+        let i18n = &self.i18n;
+        ui_kit::page_header(ui, Icon::IosShare, &i18n.t("export_heading"), Some(&i18n.t("export_hint")), |_| {});
+        ui_kit::divider(ui);
+
+        // --- Source: current Editor state, or a saved project ---
+        Section::new("export_sec_source", &i18n.t("export_source")).icon(Icon::FolderOpen).show(ui, |ui| {
+            let tabs = [
+                Tab::new(ExportSource::CurrentEditor, Icon::Edit, i18n.t("export_source_editor")),
+                Tab::new(ExportSource::SavedProject, Icon::Folder, i18n.t("export_source_saved")),
+            ];
+            if let Some(s) = ui_kit::tab_bar(ui, "export_source_tabs", self.export.source, &tabs) {
+                self.export.source = s;
+            }
             if self.export.source == ExportSource::SavedProject {
+                ui.add_space(space::SM);
                 // List saved .sofedit.json projects.
-                let proj_dir = self.root().join("scenes/editor_projects");
+                let proj_dir = root.join("scenes/editor_projects");
                 let mut projects: Vec<PathBuf> = Vec::new();
                 if let Ok(entries) = fs::read_dir(&proj_dir) {
                     for e in entries.flatten() {
@@ -46,178 +67,273 @@ impl StudioApp {
                 projects.sort();
                 projects.reverse();
 
-                ui.horizontal(|ui| {
-                    ui.label(self.i18n.t("export_project_file"));
-                    let cur = self
-                        .export
-                        .project_path
-                        .as_ref()
-                        .and_then(|p| p.file_name())
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("...")
-                        .to_string();
-                    egui::ComboBox::from_id_salt("export_project_combo")
-                        .width(320.0)
-                        .selected_text(cur)
-                        .show_ui(ui, |ui| {
-                            for p in &projects {
-                                let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                                ui.selectable_value(&mut self.export.project_path, Some(p.clone()), n);
-                            }
-                        });
-                    if ui.button(self.i18n.t("export_project_browse")).clicked() {
-                        if let Some(f) = rfd::FileDialog::new()
-                            .set_directory(if proj_dir.is_dir() { proj_dir.clone() } else { self.root() })
-                            .add_filter("SourceOpenFilm Project", &["json"])
-                            .pick_file()
-                        {
-                            self.export.project_path = Some(f);
-                        }
-                    }
+                let mut browse = false;
+                ui_kit::property_row(ui, &i18n.t("export_project"), |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        browse = ui_kit::icon_button_sm(ui, Icon::FolderOpen, &i18n.t("export_project_browse")).clicked();
+                        let cur = self
+                            .export
+                            .project_path
+                            .as_ref()
+                            .and_then(|p| p.file_name())
+                            .and_then(|s| s.to_str())
+                            .map(str::to_string)
+                            .unwrap_or_else(|| i18n.t("export_project_none"));
+                        let w = ui.available_width() - space::XS;
+                        egui::ComboBox::from_id_salt("export_project_combo")
+                            .width(w)
+                            .selected_text(cur)
+                            .show_ui(ui, |ui| {
+                                for p in &projects {
+                                    let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                                    ui.selectable_value(&mut self.export.project_path, Some(p.clone()), n);
+                                }
+                            });
+                    });
                 });
+                if browse {
+                    if let Some(f) = rfd::FileDialog::new()
+                        .set_directory(if proj_dir.is_dir() { proj_dir.clone() } else { root.clone() })
+                        .add_filter(i18n.t("export_project_filter"), &["json"])
+                        .pick_file()
+                    {
+                        self.export.project_path = Some(f);
+                    }
+                }
                 if projects.is_empty() && self.export.project_path.is_none() {
-                    ui.label(
-                        egui::RichText::new(self.i18n.t("export_no_projects"))
-                            .small()
-                            .color(theme::TEXT_MUTED()),
-                    );
+                    ui_kit::hint(ui, i18n.t("export_no_projects"));
                 }
             }
+        });
 
-            ui.add_space(6.0);
-
-            // --- Format ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_format")).color(theme::ACCENT_AMBER()));
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.export.format, ExportFormat::Png, self.i18n.t("export_fmt_png"));
-                ui.selectable_value(&mut self.export.format, ExportFormat::Jpg, self.i18n.t("export_fmt_jpg"));
-                ui.selectable_value(&mut self.export.format, ExportFormat::Video, self.i18n.t("export_fmt_video"));
-            });
-
+        // --- Format ---
+        Section::new("export_sec_format", &i18n.t("export_format")).icon(Icon::Image).show(ui, |ui| {
+            let tabs = [
+                Tab::new(ExportFormat::Png, Icon::Image, i18n.t("export_fmt_png")),
+                Tab::new(ExportFormat::Jpg, Icon::PhotoCamera, i18n.t("export_fmt_jpg")),
+                Tab::new(ExportFormat::Video, Icon::Movie, i18n.t("export_fmt_video")),
+            ];
+            if let Some(f) = ui_kit::tab_bar(ui, "export_format_tabs", self.export.format, &tabs) {
+                self.export.format = f;
+            }
+            ui.add_space(space::SM);
             match self.export.format {
                 ExportFormat::Png => {
-                    ui.label(
-                        egui::RichText::new(self.i18n.t("export_png_note"))
-                            .small()
-                            .color(theme::TEXT_MUTED()),
-                    );
+                    ui_kit::hint(ui, i18n.t("export_png_note"));
                 }
                 ExportFormat::Jpg => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.t("export_jpg_quality"));
-                        ui.add(egui::Slider::new(&mut self.export.jpg_quality, 60..=100).suffix("%"));
-                    });
+                    ui_kit::prop_slider_suffix(ui, &i18n.t("export_quality"), &mut self.export.jpg_quality, 60..=100, "%");
                 }
                 ExportFormat::Video => {
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.t("export_video_container"));
-                        ui.selectable_value(&mut self.export.video_kind, ExportVideoKind::Mp4, "MP4");
-                        ui.selectable_value(&mut self.export.video_kind, ExportVideoKind::Mov, "MOV");
-                        ui.selectable_value(&mut self.export.video_kind, ExportVideoKind::Webm, "WebM");
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.t("render_fps"));
-                        for fps in [24u32, 30, 60] {
-                            ui.selectable_value(&mut self.render_fps, fps, format!("{}", fps));
+                    ui_kit::property_row(ui, &i18n.t("export_container"), |ui| {
+                        let tabs = [
+                            Tab::new(ExportVideoKind::Mp4, Icon::Movie, i18n.t("export_kind_mp4")),
+                            Tab::new(ExportVideoKind::Mov, Icon::Movie, i18n.t("export_kind_mov")),
+                            Tab::new(ExportVideoKind::Webm, Icon::Movie, i18n.t("export_kind_webm")),
+                        ];
+                        if let Some(k) = ui_kit::segmented_inline(ui, self.export.video_kind, &tabs) {
+                            self.export.video_kind = k;
                         }
-                    });
-                }
-            }
-
-            // For single-frame exports, show which frame will be captured.
-            if matches!(self.export.format, ExportFormat::Png | ExportFormat::Jpg) {
-                let f = self.editor.current_frame.round() as i32;
-                ui.label(
-                    egui::RichText::new(self.i18n.tf("export_frame_note", "frame", f))
-                        .small()
-                        .color(theme::TEXT_MUTED()),
-                );
-            }
-
-            ui.add_space(8.0);
-
-            // --- Layers ---
-            ui.strong(egui::RichText::new(self.i18n.t("export_layers")).color(theme::ACCENT_AMBER()));
-            ui.label(
-                egui::RichText::new(self.i18n.t("export_layers_hint"))
-                    .small()
-                    .color(theme::TEXT_MUTED()),
-            );
-            let l = &mut self.export.layers;
-            ui.horizontal_wrapped(|ui| {
-                ui.checkbox(&mut l.background, self.i18n.t("export_layer_background"));
-                ui.checkbox(&mut l.custom_lights, self.i18n.t("export_layer_lights"));
-                ui.checkbox(&mut l.particles, self.i18n.t("export_layer_particles"));
-                ui.checkbox(&mut l.camera_keyframes, self.i18n.t("export_layer_camera"));
-                ui.checkbox(&mut l.post_fx, self.i18n.t("export_layer_postfx"));
-                ui.checkbox(&mut l.color_grade, self.i18n.t("export_layer_color"));
-            });
-            // The character itself is always part of the export.
-            ui.label(
-                egui::RichText::new(self.i18n.t("export_layer_character_note"))
-                    .small()
-                    .color(theme::TEXT_MUTED()),
-            );
-
-            ui.add_space(10.0);
-            // A model must be loaded in the Editor to capture frames.
-            let has_model = self.preview_glb.is_some();
-            let project_ready = self.export.source == ExportSource::SavedProject
-                && self.export.project_path.is_some();
-            let can_export = has_model || project_ready;
-
-            if !can_export {
-                let msg = if self.export.source == ExportSource::SavedProject {
-                    self.i18n.t("export_pick_project")
-                } else {
-                    self.i18n.t("export_no_model")
-                };
-                ui.colored_label(theme::ACCENT_AMBER(), msg);
-            } else if ui
-                .add_enabled(!busy, theme::accent_button(&self.i18n.t("export_btn")))
-                .clicked()
-            {
-                // When exporting a saved project, load it into memory first so
-                // the capture reflects exactly the saved work.
-                let mut ok = true;
-                if self.export.source == ExportSource::SavedProject {
-                    if let Some(proj) = self.export.project_path.clone() {
-                        ok = self.load_editor_project_from_path(&proj);
-                    } else {
-                        ok = false;
-                    }
-                }
-                if ok {
-                    self.run_export();
-                }
-            }
-
-            // While an export job is active: show progress and run a hidden GL
-            // paint callback that drains one captured frame per repaint.
-            if let Some(job) = self.export_job.as_ref() {
-                let total = job.frames.len().max(1);
-                let done = job.next;
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(self.i18n.tf("export_progress", "frame", format!("{done}/{total}")));
-                });
-                if let Some(ref renderer_arc) = self.viewport_renderer {
-                    let renderer = Arc::clone(renderer_arc);
-                    // A 1x1 offscreen paint callback: only drains a capture.
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 1.0), egui::Sense::hover());
-                    let cb = eframe::egui_glow::CallbackFn::new(move |_info, painter| {
-                        if let Ok(mut guard) = renderer.lock() {
-                            guard.drain_one_capture(painter.gl());
-                        }
-                    });
-                    ui.painter().add(egui::PaintCallback {
-                        rect,
-                        callback: Arc::new(cb),
                     });
                 }
             }
         });
+
+        // --- Resolution & frame rate ---
+        Section::new("export_sec_resolution", &i18n.t("export_sec_resolution"))
+            .icon(Icon::AspectRatio)
+            .show(ui, |ui| {
+                ui_kit::property_row(ui, &i18n.t("export_resolution"), |ui| {
+                    ui.label(theme::mono(format!("{} × {}", self.editor.res_w.max(16), self.editor.res_h.max(16))));
+                });
+                if self.export.format == ExportFormat::Video {
+                    ui_kit::property_row(ui, &i18n.t("export_frame_rate"), |ui| {
+                        let tabs: Vec<Tab<u32>> = [24u32, 30, 60]
+                            .into_iter()
+                            .map(|fps| Tab::new(fps, Icon::Videocam, i18n.tf("export_fps_value", "fps", fps)))
+                            .collect();
+                        let cur = self.render_fps;
+                        // A frame rate outside the presets shows no selection until one is picked.
+                        if let Some(v) = ui_kit::segmented_ex(
+                            ui,
+                            Some(cur),
+                            &tabs,
+                            ui_kit::SegWidth::Natural,
+                            false,
+                            false,
+                            size::CONTROL_SM + space::XXS,
+                        ) {
+                            self.render_fps = v;
+                        }
+                    });
+                }
+                ui_kit::hint(ui, i18n.t("export_resolution_hint"));
+            });
+
+        // --- Range ---
+        Section::new("export_sec_range", &i18n.t("export_sec_range")).icon(Icon::ViewTimeline).show(ui, |ui| {
+            if matches!(self.export.format, ExportFormat::Png | ExportFormat::Jpg) {
+                // Single-frame exports capture the current timeline frame.
+                let f = self.editor.current_frame.round() as i32;
+                ui_kit::property_row(ui, &i18n.t("export_range_frame"), |ui| {
+                    ui.label(theme::mono(f.to_string()));
+                });
+                ui_kit::hint(ui, i18n.tf("export_frame_note", "frame", f));
+            } else {
+                let total = self.editor.total_frames.max(1);
+                ui_kit::property_row(ui, &i18n.t("export_range_frames"), |ui| {
+                    ui.label(theme::mono(format!("1 – {total}")));
+                    ui.label(theme::caption(i18n.tf("export_range_count", "n", total)));
+                });
+                ui_kit::hint(ui, i18n.t("export_range_video_hint"));
+            }
+        });
+
+        // --- Layers ---
+        Section::new("export_sec_layers", &i18n.t("export_layers")).icon(Icon::Layers).show(ui, |ui| {
+            ui_kit::hint(ui, i18n.t("export_layers_hint"));
+            ui.add_space(space::XS);
+            let l = &mut self.export.layers;
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_background"), &mut l.background);
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_lights"), &mut l.custom_lights);
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_particles"), &mut l.particles);
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_camera"), &mut l.camera_keyframes);
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_postfx"), &mut l.post_fx);
+            ui_kit::prop_toggle(ui, &i18n.t("export_layer_color"), &mut l.color_grade);
+            ui.add_space(space::XS);
+            // The character itself is always part of the export.
+            ui_kit::callout(ui, Tone::Neutral, Icon::Info, i18n.t("export_layer_character_note"));
+        });
+
+        // --- Output ---
+        Section::new("export_sec_output", &i18n.t("export_sec_output")).icon(Icon::Folder).show(ui, |ui| {
+            let rel = match self.export.format {
+                ExportFormat::Png | ExportFormat::Jpg => "renders/images",
+                ExportFormat::Video => "renders/video",
+            };
+            let dir = root.join(rel);
+            ui_kit::property_row(ui, &i18n.t("export_output_folder"), |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let open = ui
+                        .add_enabled_ui(dir.is_dir(), |ui| {
+                            ui_kit::icon_button_sm(ui, Icon::OpenInNew, &i18n.t("export_output_open"))
+                        })
+                        .inner;
+                    if open.clicked() {
+                        spawn_open_with_os(&dir);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(theme::mono(format!("{rel}/"))).truncate())
+                            .on_hover_text(dir.display().to_string());
+                    });
+                });
+            });
+            ui_kit::hint(ui, i18n.t("export_output_hint"));
+        });
+    }
+
+    /// Sticky bar under the form: summary (or what is missing) on the left,
+    /// progress and the primary Export button on the right.
+    fn draw_export_action_bar(&mut self, ui: &mut egui::Ui, busy: bool) {
+        // A model must be loaded in the Editor to capture frames.
+        let has_model = self.preview_glb.is_some();
+        let project_ready = self.export.source == ExportSource::SavedProject && self.export.project_path.is_some();
+        let can_export = has_model || project_ready;
+
+        let mut clicked = false;
+        ui.horizontal(|ui| {
+            ui.set_min_height(size::CONTROL);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                clicked = ui
+                    .add_enabled(
+                        can_export && !busy,
+                        ui_kit::Btn::primary(self.i18n.t("export_btn")).icon(Icon::IosShare),
+                    )
+                    .clicked();
+                // While an export job is active: show progress and run a hidden GL
+                // paint callback that drains one captured frame per repaint.
+                if let Some(job) = self.export_job.as_ref() {
+                    let total = job.frames.len().max(1);
+                    let done = job.next;
+                    ui.add_space(space::SM);
+                    ui.add(
+                        egui::ProgressBar::new(done as f32 / total as f32)
+                            .desired_width(size::INPUT_W * 0.75)
+                            .desired_height(space::SM)
+                            .rounding(radius::PILL),
+                    );
+                    ui.label(theme::caption(self.i18n.tf("export_progress", "frame", format!("{done}/{total}"))));
+                    ui.spinner();
+                    if let Some(ref renderer_arc) = self.viewport_renderer {
+                        let renderer = Arc::clone(renderer_arc);
+                        // A 1x1 offscreen paint callback: only drains a capture.
+                        let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 1.0), egui::Sense::hover());
+                        let cb = eframe::egui_glow::CallbackFn::new(move |_info, painter| {
+                            if let Ok(mut guard) = renderer.lock() {
+                                guard.drain_one_capture(painter.gl());
+                            }
+                        });
+                        ui.painter().add(egui::PaintCallback {
+                            rect,
+                            callback: Arc::new(cb),
+                        });
+                    }
+                }
+                // Left side: what will be exported, or what is missing.
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if !can_export {
+                        let msg = if self.export.source == ExportSource::SavedProject {
+                            self.i18n.t("export_pick_project")
+                        } else {
+                            self.i18n.t("export_no_model")
+                        };
+                        ui.add(icons::image(ui.ctx(), Icon::Warning, size::ICON, theme::WARNING()));
+                        ui.add(egui::Label::new(egui::RichText::new(msg).color(theme::WARNING())).truncate());
+                    } else {
+                        ui.add(egui::Label::new(theme::muted(self.export_summary())).truncate());
+                    }
+                });
+            });
+        });
+
+        if clicked {
+            // When exporting a saved project, load it into memory first so
+            // the capture reflects exactly the saved work.
+            let mut ok = true;
+            if self.export.source == ExportSource::SavedProject {
+                if let Some(proj) = self.export.project_path.clone() {
+                    ok = self.load_editor_project_from_path(&proj);
+                } else {
+                    ok = false;
+                }
+            }
+            if ok {
+                self.run_export();
+            }
+        }
+    }
+
+    /// One-line description of what Export will produce.
+    fn export_summary(&self) -> String {
+        let fmt = match (self.export.format, self.export.video_kind) {
+            (ExportFormat::Png, _) => self.i18n.t("export_fmt_png"),
+            (ExportFormat::Jpg, _) => self.i18n.t("export_fmt_jpg"),
+            (ExportFormat::Video, ExportVideoKind::Mp4) => self.i18n.t("export_kind_mp4"),
+            (ExportFormat::Video, ExportVideoKind::Mov) => self.i18n.t("export_kind_mov"),
+            (ExportFormat::Video, ExportVideoKind::Webm) => self.i18n.t("export_kind_webm"),
+        };
+        let res = format!("{} × {}", self.editor.res_w.max(16), self.editor.res_h.max(16));
+        let range = match self.export.format {
+            ExportFormat::Png | ExportFormat::Jpg => {
+                self.i18n.tf("export_summary_frame", "frame", self.editor.current_frame.round() as i32)
+            }
+            ExportFormat::Video => format!(
+                "{}  ·  {}",
+                self.i18n.tf("export_fps_value", "fps", self.render_fps.max(1)),
+                self.i18n.tf("export_range_count", "n", self.editor.total_frames.max(1))
+            ),
+        };
+        format!("{fmt}  ·  {res}  ·  {range}")
     }
 
     /// Prepare a frame-capture export of exactly what the Editor viewport shows.

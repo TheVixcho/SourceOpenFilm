@@ -6,6 +6,8 @@
 //! Right: placed-prop outliner, transform inspector and "Save .glb".
 
 use crate::backgrounds::{self, SavedBackgroundRef};
+use crate::theme::{radius, size, space};
+use crate::ui_kit::{self, Tone};
 use crate::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -141,22 +143,16 @@ impl StudioApp {
         let ctx = ui.ctx().clone();
         let root = self.root();
 
-        egui::SidePanel::left("bgb_left")
-            .resizable(true)
-            .default_width(270.0)
-            .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(0.0, 4.0)))
-            .show_inside(ui, |ui| {
-                self.draw_bgb_library(ui, &ctx, local_glbs, local_maps, &root);
-            });
-        egui::SidePanel::right("bgb_right")
-            .resizable(true)
-            .default_width(290.0)
-            .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(0.0, 4.0)))
-            .show_inside(ui, |ui| {
+        ui_kit::side_panel("bgb_left", egui::panel::Side::Left).show_inside(ui, |ui| {
+            self.draw_bgb_library(ui, &ctx, local_glbs, local_maps, &root);
+        });
+        ui_kit::side_panel("bgb_right", egui::panel::Side::Right).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("bgb_right_scroll").auto_shrink([false, false]).show(ui, |ui| {
                 self.draw_bgb_inspector(ui, &ctx, &root);
             });
+        });
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().inner_margin(egui::Margin::symmetric(6.0, 4.0)))
+            .frame(ui_kit::central_frame(0.0))
             .show_inside(ui, |ui| {
                 self.draw_bgb_viewport(ui);
             });
@@ -165,7 +161,7 @@ impl StudioApp {
     fn draw_bgb_library(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
+        _ctx: &egui::Context,
         local_glbs: &[PathBuf],
         local_maps: &[PathBuf],
         root: &Path,
@@ -173,110 +169,120 @@ impl StudioApp {
         let mut pick_map: Option<Option<PathBuf>> = None;
         let mut load_saved: Option<PathBuf> = None;
         let mut add_at_center: Option<PathBuf> = None;
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(ctx, Icon::Public, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(egui::RichText::new(self.i18n.t("bgb_map")).color(theme::ACCENT_AMBER()));
+
+        // Saved backgrounds at the bottom; the prop library fills the rest.
+        egui::TopBottomPanel::bottom("bgb_saved_panel")
+            .frame(egui::Frame::none())
+            .resizable(false)
+            .show_inside(ui, |ui| {
+                let title = self.i18n.t("bgb_saved");
+                let mut refresh = false;
+                let refresh_tip = self.i18n.t("btn_refresh");
+                ui_kit::Section::new("bgb_saved", &title)
+                    .icon(Icon::FolderOpen)
+                    .subtitle(self.bg_builder.saved.len().to_string())
+                    .show_with_actions(
+                        ui,
+                        |ui| {
+                            if ui_kit::icon_button_sm(ui, Icon::Refresh, &refresh_tip).clicked() {
+                                refresh = true;
+                            }
+                        },
+                        |ui| {
+                            if self.bg_builder.saved.is_empty() {
+                                ui_kit::hint(ui, self.i18n.t("bgb_saved_none"));
+                                return;
+                            }
+                            egui::ScrollArea::vertical()
+                                .id_salt("bgb_saved_list")
+                                .max_height(size::THUMB)
+                                .show(ui, |ui| {
+                                    for s in &self.bg_builder.saved {
+                                        let cur = self.bg_builder.current_file.as_ref() == Some(&s.sofbg);
+                                        let row = ui_kit::list_row(ui, ("bgb_saved", &s.sofbg), cur, |ui, _| {
+                                            ui.add(icons::image(ui.ctx(), Icon::Landscape, size::ICON, theme::TEXT_MUTED()));
+                                            ui.add(egui::Label::new(&s.name).truncate());
+                                        });
+                                        if row.on_hover_text(self.i18n.t("bgb_saved_load_tip")).clicked() {
+                                            load_saved = Some(s.sofbg.clone());
+                                        }
+                                    }
+                                });
+                        },
+                    );
+                if refresh {
+                    self.bg_builder.saved = backgrounds::list_saved_backgrounds(root);
+                }
             });
+
+        let title = self.i18n.t("bgb_map");
+        ui_kit::Section::new("bgb_map", &title).icon(Icon::Public).show(ui, |ui| {
             let cur = self
                 .bg_builder
                 .map
                 .as_ref()
                 .and_then(|p| p.file_name())
                 .and_then(|s| s.to_str())
-                .unwrap_or("—")
-                .to_string();
-            egui::ComboBox::from_id_salt("bgb_map_combo")
-                .width(ui.available_width() - 8.0)
-                .selected_text(cur)
-                .show_ui(ui, |ui| {
-                    if ui.selectable_label(self.bg_builder.map.is_none(), self.i18n.t("bgb_map_none")).clicked() {
-                        pick_map = Some(None);
-                    }
-                    for m in local_maps {
-                        let n = m.file_name().and_then(|s| s.to_str()).unwrap_or("");
-                        if ui.selectable_label(self.bg_builder.map.as_ref() == Some(m), n).clicked() {
-                            pick_map = Some(Some(m.clone()));
-                        }
-                    }
-                });
-            if self.bg_builder.map.is_some() {
-                let mut vp = self.bg_settings.lock().unwrap();
-                ui.checkbox(&mut vp.use_map_lights, self.i18n.t("ed_bg_map_fx"));
-            }
-        });
-
-        ui.add_space(6.0);
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(ctx, Icon::ViewInAr, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(egui::RichText::new(self.i18n.t("bgb_props")).color(theme::ACCENT_AMBER()));
-            });
-            ui.label(egui::RichText::new(self.i18n.t("bgb_props_hint")).small().color(theme::TEXT_MUTED()));
-            ui.add(
-                egui::TextEdit::singleline(&mut self.bg_builder.prop_search)
-                    .hint_text(self.i18n.t("bgb_search"))
-                    .desired_width(f32::INFINITY),
-            );
-            let q = self.bg_builder.prop_search.to_lowercase();
-            let props: Vec<&PathBuf> = local_glbs
-                .iter()
-                .filter(|p| Self::glb_matches_category(p, LibCategory::Props))
-                .filter(|p| q.is_empty() || p.to_string_lossy().to_lowercase().contains(&q))
-                .collect();
-            if props.is_empty() {
-                ui.label(egui::RichText::new(self.i18n.t("bgb_no_props")).small().color(theme::TEXT_MUTED()));
-            }
-            egui::ScrollArea::vertical()
-                .id_salt("bgb_prop_list")
-                .max_height((ui.available_height() - 170.0).max(160.0))
-                .show(ui, |ui| {
-                    for p in props {
-                        let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
-                        let id = egui::Id::new(("bgb_prop_src", p));
-                        let resp = ui
-                            .dnd_drag_source(id, PropPayload(p.clone()), |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.add(icons::image(ui.ctx(), Icon::OpenWith, 12.0, theme::TEXT_MUTED()));
-                                    ui.label(&name);
-                                });
-                            })
-                            .response;
-                        if resp.double_clicked() {
-                            add_at_center = Some(p.clone());
-                        }
-                        resp.on_hover_text(format!("{}\n{}", p.display(), self.i18n.t("bgb_drag_tip")));
-                    }
-                });
-        });
-
-        ui.add_space(6.0);
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(ctx, Icon::FolderOpen, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(egui::RichText::new(self.i18n.t("bgb_saved")).color(theme::ACCENT_AMBER()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(icons::icon_button(ctx, Icon::Refresh, 13.0, theme::TEXT_MUTED())).clicked() {
-                        self.bg_builder.saved = backgrounds::list_saved_backgrounds(root);
-                    }
-                });
-            });
-            if self.bg_builder.saved.is_empty() {
-                ui.label(egui::RichText::new(self.i18n.t("bgb_saved_none")).small().color(theme::TEXT_MUTED()));
-            }
-            egui::ScrollArea::vertical().id_salt("bgb_saved_list").max_height(120.0).show(ui, |ui| {
-                for s in &self.bg_builder.saved {
-                    let cur = self.bg_builder.current_file.as_ref() == Some(&s.sofbg);
-                    if ui
-                        .selectable_label(cur, &s.name)
-                        .on_hover_text(self.i18n.t("bgb_saved_load_tip"))
-                        .clicked()
-                    {
-                        load_saved = Some(s.sofbg.clone());
+                .map(str::to_string)
+                .unwrap_or_else(|| self.i18n.t("bgb_map_none"));
+            ui_kit::prop_combo(ui, "bgb_map_combo", &self.i18n.t("bgb_map"), cur, |ui| {
+                if ui.selectable_label(self.bg_builder.map.is_none(), self.i18n.t("bgb_map_none")).clicked() {
+                    pick_map = Some(None);
+                }
+                for m in local_maps {
+                    let n = m.file_name().and_then(|s| s.to_str()).unwrap_or("");
+                    if ui.selectable_label(self.bg_builder.map.as_ref() == Some(m), n).clicked() {
+                        pick_map = Some(Some(m.clone()));
                     }
                 }
             });
+            if self.bg_builder.map.is_some() {
+                let mut vp = self.bg_settings.lock().unwrap();
+                ui_kit::prop_toggle(ui, &self.i18n.t("ed_bg_map_fx"), &mut vp.use_map_lights);
+            }
         });
+
+        let q = self.bg_builder.prop_search.to_lowercase();
+        let props: Vec<&PathBuf> = local_glbs
+            .iter()
+            .filter(|p| Self::glb_matches_category(p, LibCategory::Props))
+            .filter(|p| q.is_empty() || p.to_string_lossy().to_lowercase().contains(&q))
+            .collect();
+        let title = self.i18n.t("bgb_props");
+        ui_kit::Section::new("bgb_props", &title)
+            .icon(Icon::ViewInAr)
+            .subtitle(props.len().to_string())
+            .show(ui, |ui| {
+                ui_kit::hint(ui, self.i18n.t("bgb_props_hint"));
+                ui.add_space(space::XS);
+                ui_kit::search_field(ui, &mut self.bg_builder.prop_search, &self.i18n.t("bgb_search"));
+                ui.add_space(space::XS);
+                if props.is_empty() {
+                    ui_kit::empty_state(ui, Icon::ViewInAr, &self.i18n.t("bgb_props"), &self.i18n.t("bgb_no_props"));
+                    return;
+                }
+                let drag_tip = self.i18n.t("bgb_drag_tip");
+                egui::ScrollArea::vertical()
+                    .id_salt("bgb_prop_list")
+                    .auto_shrink([false, false])
+                    .max_height((ui.available_height() - space::SM).max(size::THUMB))
+                    .show(ui, |ui| {
+                        for p in props {
+                            let name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("?").to_string();
+                            let id = egui::Id::new(("bgb_prop_src", p));
+                            let inner = ui.dnd_drag_source(id, PropPayload(p.clone()), |ui| {
+                                ui_kit::list_row(ui, ("bgb_prop", p), false, |ui, _| {
+                                    ui.add(icons::image(ui.ctx(), Icon::DragIndicator, size::ICON, theme::TEXT_FAINT()));
+                                    ui.add(egui::Label::new(&name).truncate());
+                                })
+                            });
+                            if inner.inner.double_clicked() || inner.response.double_clicked() {
+                                add_at_center = Some(p.clone());
+                            }
+                            inner.response.on_hover_text(format!("{}\n{}", p.display(), drag_tip));
+                        }
+                    });
+            });
 
         if let Some(m) = pick_map {
             self.set_builder_map(m);
@@ -303,80 +309,98 @@ impl StudioApp {
         }
     }
 
-    fn draw_bgb_inspector(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, root: &Path) {
+    fn draw_bgb_inspector(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context, root: &Path) {
         let i18n = &self.i18n;
         let b = &mut self.bg_builder;
         let mut save_clicked = false;
         let mut send_to_editor = false;
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(ctx, Icon::Layers, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(
-                    egui::RichText::new(format!("{} ({})", i18n.t("bgb_outliner"), b.props.len()))
-                        .color(theme::ACCENT_AMBER()),
-                );
-            });
-            egui::ScrollArea::vertical().id_salt("bgb_outliner").max_height(200.0).show(ui, |ui| {
-                let mut toggle_vis: Option<u64> = None;
-                for p in &b.props {
-                    ui.horizontal(|ui| {
-                        let vis_icon = if p.visible { Icon::Visibility } else { Icon::VisibilityOff };
-                        if ui.add(icons::icon_button(ctx, vis_icon, 13.0, theme::TEXT_MUTED())).clicked() {
-                            toggle_vis = Some(p.id);
-                        }
-                        if ui.selectable_label(b.selected == Some(p.id), &p.name).clicked() {
-                            b.selected = Some(p.id);
-                        }
-                    });
-                }
-                if let Some(id) = toggle_vis {
-                    if let Some(p) = b.props.iter_mut().find(|p| p.id == id) {
-                        p.visible = !p.visible;
-                        b.dirty = true;
-                    }
-                }
-            });
-        });
 
-        ui.add_space(6.0);
-        theme::card_frame().show(ui, |ui| {
-            ui.strong(egui::RichText::new(i18n.t("bgb_transform")).color(theme::ACCENT_BLUE()));
+        // ---- placed props
+        let title = i18n.t("bgb_outliner");
+        ui_kit::Section::new("bgb_outliner", &title)
+            .icon(Icon::Layers)
+            .subtitle(b.props.len().to_string())
+            .show(ui, |ui| {
+                if b.props.is_empty() {
+                    ui_kit::hint(ui, i18n.t("bgb_empty_hint"));
+                    return;
+                }
+                egui::ScrollArea::vertical().id_salt("bgb_outliner").max_height(size::SIDE_PANEL_MIN).show(ui, |ui| {
+                    let mut toggle_vis: Option<u64> = None;
+                    let mut select: Option<u64> = None;
+                    let hide_tip = i18n.t("bgb_toggle_visible");
+                    for p in &b.props {
+                        let sel = b.selected == Some(p.id);
+                        let row = ui_kit::list_row(ui, ("bgb_prop_row", p.id), sel, |ui, hovered| {
+                            ui.add(icons::image(ui.ctx(), Icon::ViewInAr, size::ICON, theme::TEXT_MUTED()));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if hovered || !p.visible {
+                                    let vis_icon = if p.visible { Icon::Visibility } else { Icon::VisibilityOff };
+                                    if ui_kit::icon_toggle_sm(ui, vis_icon, !p.visible, &hide_tip).clicked() {
+                                        toggle_vis = Some(p.id);
+                                    }
+                                }
+                                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                    let text = if p.visible { egui::RichText::new(&p.name).font(theme::font_body()) } else { theme::muted(&p.name) };
+                                    ui.add(egui::Label::new(text).truncate());
+                                });
+                            });
+                        });
+                        if row.clicked() {
+                            select = Some(p.id);
+                        }
+                    }
+                    if let Some(id) = select {
+                        b.selected = Some(id);
+                    }
+                    if let Some(id) = toggle_vis {
+                        if let Some(p) = b.props.iter_mut().find(|p| p.id == id) {
+                            p.visible = !p.visible;
+                            b.dirty = true;
+                        }
+                    }
+                });
+            });
+
+        // ---- transform of the selected prop
+        let title = i18n.t("bgb_transform");
+        ui_kit::Section::new("bgb_transform", &title).icon(Icon::OpenWith).show(ui, |ui| {
             let mut dup = false;
             let mut del = false;
             let snap = b.snap;
             if let Some(p) = b.selected_prop_mut() {
                 let before = (p.pos, p.rot_deg, p.scale);
+                ui_kit::property_row(ui, &i18n.t("bgb_name"), |ui| {
+                    ui.add(egui::TextEdit::singleline(&mut p.name).desired_width(ui.available_width()));
+                });
+                ui_kit::prop_vec3(ui, &i18n.t("bgb_pos"), &mut p.pos, 0.02);
+                ui_kit::prop_vec3_suffix(ui, &i18n.t("bgb_rot"), &mut p.rot_deg, 0.5, "°");
+                ui_kit::property_row(ui, &i18n.t("bgb_scale"), |ui| {
+                    let w = ui.available_width();
+                    ui.add_sized([w, size::CONTROL_SM], egui::DragValue::new(&mut p.scale).speed(0.01).range(0.01..=100.0));
+                });
+                ui.add_space(space::XS);
                 ui.horizontal(|ui| {
-                    ui.label(i18n.t("bgb_name"));
-                    ui.text_edit_singleline(&mut p.name);
-                });
-                egui::Grid::new("bgb_xform").num_columns(4).spacing([6.0, 4.0]).show(ui, |ui| {
-                    ui.label(i18n.t("bgb_pos"));
-                    ui.add(egui::DragValue::new(&mut p.pos[0]).prefix("X ").speed(0.02));
-                    ui.add(egui::DragValue::new(&mut p.pos[1]).prefix("Y ").speed(0.02));
-                    ui.add(egui::DragValue::new(&mut p.pos[2]).prefix("Z ").speed(0.02));
-                    ui.end_row();
-                    ui.label(i18n.t("bgb_rot"));
-                    ui.add(egui::DragValue::new(&mut p.rot_deg[0]).prefix("X ").speed(0.5).suffix("°"));
-                    ui.add(egui::DragValue::new(&mut p.rot_deg[1]).prefix("Y ").speed(0.5).suffix("°"));
-                    ui.add(egui::DragValue::new(&mut p.rot_deg[2]).prefix("Z ").speed(0.5).suffix("°"));
-                    ui.end_row();
-                    ui.label(i18n.t("bgb_scale"));
-                    ui.add(egui::DragValue::new(&mut p.scale).speed(0.01).range(0.01..=100.0));
-                    ui.end_row();
-                });
-                ui.horizontal_wrapped(|ui| {
-                    if ui.add(icons::small_button(ctx, Icon::ContentCopy, &i18n.t("bgb_duplicate"))).clicked() {
+                    let dup_btn = ui_kit::Btn::icon_only(ui_kit::Variant::Ghost, Icon::ContentCopy)
+                        .size(ui_kit::BtnSize::Sm)
+                        .tooltip(i18n.t("bgb_duplicate"))
+                        .shortcut("Ctrl+D");
+                    if ui.add(dup_btn).clicked() {
                         dup = true;
                     }
-                    if ui.add(icons::small_button(ctx, Icon::Delete, &i18n.t("bgb_delete"))).clicked() {
+                    let del_btn = ui_kit::Btn::icon_only(ui_kit::Variant::Ghost, Icon::Delete)
+                        .size(ui_kit::BtnSize::Sm)
+                        .tooltip(i18n.t("bgb_delete"))
+                        .shortcut("Delete");
+                    if ui.add(del_btn).clicked() {
                         del = true;
                     }
-                    if ui.button(i18n.t("bgb_reset_rot")).clicked() {
+                    ui_kit::toolbar_divider(ui);
+                    if ui.add(ui_kit::Btn::ghost(i18n.t("bgb_reset_rot")).icon(Icon::RestartAlt).size(ui_kit::BtnSize::Sm)).clicked() {
                         p.rot_deg = [0.0; 3];
                         p.scale = 1.0;
                     }
-                    if snap > 0.0 && ui.button(i18n.t("bgb_snap_now")).clicked() {
+                    if snap > 0.0 && ui.add(ui_kit::Btn::ghost(i18n.t("bgb_snap_now")).icon(Icon::GridOn).size(ui_kit::BtnSize::Sm)).clicked() {
                         p.pos = [snap_v(p.pos[0], snap), snap_v(p.pos[1], snap), snap_v(p.pos[2], snap)];
                     }
                 });
@@ -384,7 +408,7 @@ impl StudioApp {
                     b.dirty = true;
                 }
             } else {
-                ui.label(egui::RichText::new(i18n.t("bgb_no_selection")).small().color(theme::TEXT_MUTED()));
+                ui_kit::hint(ui, i18n.t("bgb_no_selection"));
             }
             if dup {
                 b.duplicate_selected();
@@ -392,54 +416,60 @@ impl StudioApp {
             if del {
                 b.remove_selected();
             }
-            ui.separator();
-            egui::Grid::new("bgb_opts").num_columns(2).spacing([6.0, 4.0]).show(ui, |ui| {
-                ui.label(i18n.t("bgb_floor"));
-                ui.add(egui::DragValue::new(&mut b.floor_y).speed(0.05).suffix(" m"))
+        });
+
+        // ---- placement options
+        let title = i18n.t("bgb_placement");
+        ui_kit::Section::new("bgb_placement", &title).icon(Icon::Tune).show(ui, |ui| {
+            ui_kit::property_row(ui, &i18n.t("bgb_floor"), |ui| {
+                let w = ui.available_width();
+                ui.add_sized([w, size::CONTROL_SM], egui::DragValue::new(&mut b.floor_y).speed(0.05).suffix(" m"))
                     .on_hover_text(i18n.t("bgb_floor_tip"));
-                ui.end_row();
-                ui.label(i18n.t("bgb_snap"));
-                ui.add(egui::DragValue::new(&mut b.snap).speed(0.05).range(0.0..=10.0).suffix(" m"))
+            });
+            ui_kit::property_row(ui, &i18n.t("bgb_snap"), |ui| {
+                let w = ui.available_width();
+                ui.add_sized([w, size::CONTROL_SM], egui::DragValue::new(&mut b.snap).speed(0.05).range(0.0..=10.0).suffix(" m"))
                     .on_hover_text(i18n.t("bgb_snap_tip"));
-                ui.end_row();
             });
         });
 
-        ui.add_space(6.0);
-        theme::card_frame().show(ui, |ui| {
-            ui.strong(egui::RichText::new(i18n.t("bgb_save_heading")).color(theme::ACCENT_GREEN()));
-            ui.horizontal(|ui| {
-                ui.label(i18n.t("bgb_save_name"));
-                ui.add(egui::TextEdit::singleline(&mut b.name_input).hint_text("hideout_bar").desired_width(150.0));
-            });
-            let can_save = b.props.iter().any(|p| p.visible);
-            ui.horizontal_wrapped(|ui| {
-                if ui
-                    .add_enabled(can_save, icons::accent_button(ctx, Icon::Save, &i18n.t("bgb_save_btn")))
-                    .on_disabled_hover_text(i18n.t("bgb_save_empty"))
-                    .clicked()
-                {
-                    save_clicked = true;
-                }
-                if ui
-                    .add_enabled(can_save, icons::button(ctx, Icon::Movie, &i18n.t("bgb_send_editor")))
-                    .on_hover_text(i18n.t("bgb_send_editor_tip"))
-                    .clicked()
-                {
-                    save_clicked = true;
-                    send_to_editor = true;
-                }
-                if ui.button(i18n.t("bgb_new")).clicked() {
-                    b.clear();
-                }
+        // ---- save
+        let title = i18n.t("bgb_save_heading");
+        ui_kit::Section::new("bgb_save", &title).icon(Icon::Save).show(ui, |ui| {
+            ui_kit::property_row(ui, &i18n.t("bgb_save_name"), |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut b.name_input)
+                        .hint_text(i18n.t("bgb_save_name_hint"))
+                        .desired_width(ui.available_width()),
+                );
             });
             if b.dirty {
-                ui.label(egui::RichText::new(i18n.t("bgb_unsaved")).small().color(theme::ACCENT_AMBER()));
+                ui.horizontal(|ui| {
+                    ui_kit::badge(ui, &i18n.t("bgb_unsaved"), Tone::Warning);
+                });
             }
             if let Some(ref f) = b.current_file {
-                ui.label(egui::RichText::new(f.strip_prefix(root).unwrap_or(f).display().to_string()).small().color(theme::TEXT_MUTED()));
+                ui.add(egui::Label::new(theme::caption(f.strip_prefix(root).unwrap_or(f).display().to_string())).truncate());
             }
-            ui.label(egui::RichText::new(i18n.t("bgb_save_hint")).small().color(theme::TEXT_MUTED()));
+            ui.add_space(space::XS);
+            let can_save = b.props.iter().any(|p| p.visible);
+            let save = ui_kit::Btn::primary(i18n.t("bgb_save_btn")).icon(Icon::Save).fill_width();
+            if ui.add_enabled(can_save, save).on_disabled_hover_text(i18n.t("bgb_save_empty")).clicked() {
+                save_clicked = true;
+            }
+            let send = ui_kit::Btn::secondary(i18n.t("bgb_send_editor"))
+                .icon(Icon::Movie)
+                .fill_width()
+                .tooltip(i18n.t("bgb_send_editor_tip"));
+            if ui.add_enabled(can_save, send).clicked() {
+                save_clicked = true;
+                send_to_editor = true;
+            }
+            if ui.add(ui_kit::Btn::ghost(i18n.t("bgb_new")).icon(Icon::NoteAdd).fill_width()).clicked() {
+                b.clear();
+            }
+            ui.add_space(space::XS);
+            ui_kit::hint(ui, i18n.t("bgb_save_hint"));
         });
 
         if save_clicked {
@@ -479,20 +509,26 @@ impl StudioApp {
             .map(|r| r.loading_channel_names())
             .unwrap_or_default();
 
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.strong(egui::RichText::new(self.i18n.t("bgb_viewport")).color(theme::ACCENT_AMBER()));
-                ui.label(egui::RichText::new(self.i18n.t("bgb_vp_hint")).small().color(theme::TEXT_MUTED()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut vp = self.bg_settings.lock().unwrap();
-                    ui.toggle_value(&mut vp.show_grid, self.i18n.t("vp_grid"));
-                    render_mode_menu(ui, "bgb_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
-                });
+        ui_kit::toolbar(ui, |ui| {
+            ui.add(icons::image(ui.ctx(), Icon::Landscape, size::ICON, theme::TEXT_MUTED()));
+            ui.label(theme::strong(self.i18n.t("bgb_viewport")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let mut vp = self.bg_settings.lock().unwrap();
+                ui_kit::icon_button_sm(ui, Icon::Keyboard, &self.i18n.t("bgb_vp_hint"));
+                ui_kit::toolbar_divider(ui);
+                render_mode_menu(ui, "bgb_vp", &mut vp.render_mode, RenderMode::ALL, &self.i18n);
+                let grid = ui_kit::Btn::icon_only(ui_kit::Variant::Ghost, Icon::GridOn)
+                    .size(ui_kit::BtnSize::Sm)
+                    .selected(vp.show_grid)
+                    .tooltip(self.i18n.t("vp_grid"));
+                if ui.add(grid).clicked() {
+                    vp.show_grid = !vp.show_grid;
+                }
             });
-
-            let avail = ui.available_size();
-            let size = egui::vec2(avail.x.max(240.0), (avail.y - 4.0).max(220.0));
-            let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        });
+        {
+            let rect = ui.available_rect_before_wrap();
+            let response = ui.allocate_rect(rect, egui::Sense::click_and_drag());
 
             let hit_prop = |pos: egui::Pos2| -> Option<u64> {
                 let nx = (pos.x - rect.left()) / rect.width().max(1.0);
@@ -684,9 +720,9 @@ impl StudioApp {
                         egui::pos2(rect.left() + g.min_x * rect.width(), rect.top() + g.min_y * rect.height()),
                         egui::pos2(rect.left() + g.max_x * rect.width(), rect.top() + g.max_y * rect.height()),
                     );
-                    painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
+                    painter.rect_stroke(r, radius::SM, egui::Stroke::new(1.5_f32, theme::ACCENT_AMBER()));
                     painter.text(
-                        r.left_top() + egui::vec2(0.0, -2.0),
+                        r.left_top() + egui::vec2(0.0, -space::XXS),
                         egui::Align2::LEFT_BOTTOM,
                         &g.name,
                         crate::theme::font_body(),
@@ -699,27 +735,25 @@ impl StudioApp {
             }
             // Drop hint while dragging a prop over the viewport.
             if response.dnd_hover_payload::<PropPayload>().is_some() {
-                painter.rect_stroke(rect.shrink(2.0), 4.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
+                painter.rect_stroke(rect.shrink(space::XXS), radius::MD, egui::Stroke::new(2.0_f32, theme::SUCCESS()));
                 if let Some(p) = response.hover_pos() {
-                    painter.circle_stroke(p, 9.0, egui::Stroke::new(2.0_f32, theme::ACCENT_GREEN()));
+                    painter.circle_stroke(p, space::SM, egui::Stroke::new(2.0_f32, theme::SUCCESS()));
                 }
             }
             let env_loading = self.bg_settings.lock().unwrap().loading_env.clone();
             let status = if let Some(m) = env_loading {
-                Some(format!("{} {}…", self.i18n.t("vp_loading"), m.file_name().and_then(|s| s.to_str()).unwrap_or("")))
+                Some((Icon::Sync, format!("{} {}…", self.i18n.t("vp_loading"), m.file_name().and_then(|s| s.to_str()).unwrap_or("")), Tone::Warning))
             } else if !loading.is_empty() {
-                Some(format!("{} {}…", self.i18n.t("vp_loading"), loading.join(", ")))
+                Some((Icon::Sync, format!("{} {}…", self.i18n.t("vp_loading"), loading.join(", ")), Tone::Warning))
             } else if self.bg_builder.map.is_none() && self.bg_builder.props.is_empty() {
-                Some(self.i18n.t("bgb_empty_hint"))
+                Some((Icon::Info, self.i18n.t("bgb_empty_hint"), Tone::Neutral))
             } else {
                 None
             };
-            if let Some(text) = status {
-                let badge = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width().min(420.0), 34.0));
-                painter.rect_filled(badge, 6.0, egui::Color32::from_black_alpha(190));
-                painter.text(badge.center(), egui::Align2::CENTER_CENTER, text, crate::theme::font_body(), theme::ACCENT_AMBER());
+            if let Some((icon, text, tone)) = status {
+                ui_kit::overlay_pill(ui, rect.center(), egui::Align2::CENTER_CENTER, Some(icon), &text, tone);
             }
-        });
+        }
     }
 
     /// Apply a saved background in the Editor: its map as the 3D environment

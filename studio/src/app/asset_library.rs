@@ -9,7 +9,9 @@
 //! first time they finish loading (their skybox is shown until then).
 
 use crate::backgrounds::SavedBackgroundRef;
+use crate::ui_kit::{self, Tone};
 use crate::*;
+use theme::{radius, size, space};
 use std::collections::{HashMap, VecDeque};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -290,39 +292,7 @@ impl StudioApp {
             ui.painter().add(egui::PaintCallback { rect, callback: Arc::new(cb) });
         }
 
-        theme::card_frame().show(ui, |ui| {
-            let tabs: Vec<crate::ui_kit::Tab<LibCat>> = [
-                (LibCat::Backgrounds, Icon::Public, "lib2_backgrounds"),
-                (LibCat::Characters, Icon::Person, "lib2_characters"),
-                (LibCat::Props, Icon::ViewInAr, "lib2_props"),
-                (LibCat::Vfx, Icon::AutoAwesome, "lib2_vfx"),
-            ]
-            .into_iter()
-            .map(|(c, ic, k)| crate::ui_kit::Tab::new(c, ic, self.i18n.t(k)))
-            .collect();
-            if let Some(c) = crate::ui_kit::tab_bar(ui, "library_cats", self.library.cat, &tabs) {
-                self.library.cat = c;
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.library.search)
-                    .hint_text(self.i18n.t("lib2_search"))
-                    .desired_width(f32::INFINITY),
-            );
-            ui.label(egui::RichText::new(self.i18n.t("lib2_hint")).small().color(theme::TEXT_MUTED()));
-            if self.library.cat != LibCat::Backgrounds {
-                ui.horizontal(|ui| {
-                    use super::game_catalog::LibSource;
-                    let src = &mut self.game_catalog.source;
-                    ui.selectable_value(src, LibSource::Mine, self.i18n.t("gc_src_mine"));
-                    ui.selectable_value(src, LibSource::Game, self.i18n.t("gc_src_game"))
-                        .on_hover_text(self.i18n.t("gc_src_game_tip"));
-                });
-            }
-            if self.library.cat == LibCat::Characters {
-                self.draw_skin_import_button(ui);
-                self.draw_blend_skin_button(ui);
-            }
-        });
+        self.draw_library_header(ui);
         if self.library.cat != LibCat::Backgrounds && self.game_catalog.source == super::game_catalog::LibSource::Game {
             self.draw_game_catalog(ui);
             return;
@@ -332,7 +302,7 @@ impl StudioApp {
         struct Card {
             key: PathBuf,
             label: String,
-            badge: Option<&'static str>,
+            badge: Option<(&'static str, Tone)>,
             source: ThumbSource,
             payload: LibPayload,
             /// Characters: `(hero, [(outfit key, label)], picked key)`.
@@ -352,7 +322,7 @@ impl StudioApp {
                     cards.push(Card {
                         key: s.sofbg.clone(),
                         label: s.name.clone(),
-                        badge: Some("BG"),
+                        badge: Some(("lib2_badge_layout", Tone::Accent)),
                         source: ThumbSource::Captured { file: thumb, fallback },
                         payload: LibPayload::SavedBackground(s),
                         wardrobe: None,
@@ -367,7 +337,7 @@ impl StudioApp {
                     cards.push(Card {
                         key: m.clone(),
                         label: name,
-                        badge: Some("MAP"),
+                        badge: Some(("lib2_badge_map", Tone::Neutral)),
                         source: ThumbSource::Captured { file: thumb_file(&root, &m), fallback: sky },
                         payload: LibPayload::Map(m),
                         wardrobe: None,
@@ -401,7 +371,13 @@ impl StudioApp {
                         ThumbSource::Model
                     };
                     let choices = outfits.iter().map(|o| (o.key.clone(), o.label.clone().unwrap_or_else(|| original.clone()))).collect();
-                    let badge = if picked.is_look { Some("TEX") } else if picked.is_skin { Some("SKIN") } else { None };
+                    let badge = if picked.is_look {
+                        Some(("lib2_badge_look", Tone::Accent))
+                    } else if picked.is_skin {
+                        Some(("lib2_badge_skin", Tone::Warning))
+                    } else {
+                        None
+                    };
                     let label = match &picked.label {
                         Some(l) => format!("{hero} · {l}"),
                         None => hero.clone(),
@@ -444,7 +420,7 @@ impl StudioApp {
                     cards.push(Card {
                         key,
                         label: a.name.clone(),
-                        badge: Some("VFX"),
+                        badge: Some(("lib2_badge_vfx", Tone::Accent)),
                         source: match a.sprite_png.clone() {
                             Some(p) => ThumbSource::Image(p),
                             None => ThumbSource::Captured { file: PathBuf::new(), fallback: None },
@@ -457,75 +433,84 @@ impl StudioApp {
         }
 
         if cards.is_empty() {
-            ui.label(egui::RichText::new(self.i18n.t("lib2_empty")).color(theme::TEXT_MUTED()));
+            if q.is_empty() {
+                ui_kit::empty_state(ui, Icon::Category, &self.i18n.t("lib2_empty_title"), &self.i18n.t("lib2_empty"));
+            } else {
+                ui_kit::empty_state(ui, Icon::Search, &self.i18n.t("lib_no_matches"), &self.i18n.t("lib_no_matches_body"));
+            }
             return;
         }
         let pending = self.library.queue.len() + self.library.job.is_some() as usize;
         if pending > 0 {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(egui::RichText::new(self.i18n.tf("lib2_generating", "count", pending)).small().color(theme::TEXT_MUTED()));
+                ui.label(theme::caption(self.i18n.tf("lib2_generating", "count", pending)));
             });
+            ui.add_space(space::XS);
         }
 
-        let card_w = 124.0;
-        let thumb_h = card_w * 9.0 / 16.0;
-        let cols = ((ui.available_width() + 6.0) / (card_w + 8.0)).floor().max(1.0) as usize;
+        let card_w = size::THUMB;
+        let gap = space::SM;
+        let cols = ((ui.available_width() + gap) / (card_w + gap)).floor().max(1.0) as usize;
+        let placeholder = match self.library.cat {
+            LibCat::Backgrounds => Icon::Landscape,
+            LibCat::Characters => Icon::Person,
+            LibCat::Props => Icon::ViewInAr,
+            LibCat::Vfx => Icon::AutoAwesome,
+        };
+        let wardrobe_lbl = self.i18n.t("wardrobe");
+        let wardrobe_tip = self.i18n.t("wardrobe_tip");
+        let card_tip = self.i18n.t("lib2_card_tip");
         let mut double_clicked: Option<LibPayload> = None;
-        egui::ScrollArea::vertical().id_salt("editor_library_grid").show(ui, |ui| {
-            egui::Grid::new("editor_library_cards").spacing([8.0, 8.0]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("editor_library_grid").auto_shrink([false, false]).show(ui, |ui| {
+            egui::Grid::new("editor_library_cards").spacing([gap, gap]).show(ui, |ui| {
                 for (i, card) in cards.into_iter().enumerate() {
                     let tex = self.lib_thumb(&ctx, &card.key, card.source);
+                    let waiting = tex.is_none() && self.thumb_pending(&card.key);
+                    let selected = self.editor.bg_path.as_ref() == Some(&card.key)
+                        || self.editor.active_model_glb.as_ref() == Some(&card.key);
+                    let badge = card.badge.map(|(k, tone)| (self.i18n.t(k), tone));
                     let id = egui::Id::new(("lib_card", &card.key));
                     let label = card.label.clone();
-                    let badge = card.badge;
                     let mut picked_outfit: Option<(String, PathBuf)> = None;
                     let mut double = false;
                     ui.vertical(|ui| {
-                    let resp = ui
-                        .dnd_drag_source(id, card.payload.clone(), |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(card_w);
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(card_w, thumb_h), egui::Sense::hover());
-                                let p = ui.painter_at(r);
-                                p.rect_filled(r, 5.0, theme::BG_WIDGET());
-                                match &tex {
-                                    Some(t) => {
-                                        p.image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-                                    }
-                                    None => {
-                                        p.text(r.center(), egui::Align2::CENTER_CENTER, "…", crate::theme::font_heading(), theme::TEXT_MUTED());
-                                    }
-                                }
-                                if let Some(b) = badge {
-                                    let br = egui::Rect::from_min_size(r.left_top() + egui::vec2(4.0, 4.0), egui::vec2(30.0, 14.0));
-                                    p.rect_filled(br, 3.0, egui::Color32::from_black_alpha(170));
-                                    p.text(br.center(), egui::Align2::CENTER_CENTER, b, crate::theme::font_mono_compact(), theme::ACCENT_AMBER());
-                                }
-                                p.rect_stroke(r, 5.0, egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE()));
-                                ui.add(egui::Label::new(egui::RichText::new(&label).small()).truncate());
+                        let resp = ui
+                            .dnd_drag_source(id, card.payload.clone(), |ui| {
+                                paint_thumb_card(
+                                    ui,
+                                    &ThumbCard {
+                                        tex: tex.as_ref(),
+                                        label: &label,
+                                        badge: badge.clone(),
+                                        status: None,
+                                        placeholder,
+                                        waiting,
+                                        selected,
+                                        fit: false,
+                                    },
+                                )
                             });
-                        })
-                        .response;
-                    double = resp.double_clicked();
-                    resp.on_hover_text(format!("{label}\n{}", self.i18n.t("lib2_card_tip")));
-                    if let Some((hero, choices, current)) = &card.wardrobe {
-                        if choices.len() > 1 {
-                            let shown = choices.iter().find(|c| &c.0 == current).map(|c| c.1.clone()).unwrap_or_default();
-                            egui::ComboBox::from_id_salt(("wardrobe", hero))
-                                .width(card_w - 8.0)
-                                .selected_text(egui::RichText::new(format!("{} {shown}", self.i18n.t("wardrobe"))).small())
-                                .show_ui(ui, |ui| {
-                                    for (k, l) in choices {
-                                        if ui.selectable_label(k == current, l).clicked() && k != current {
-                                            picked_outfit = Some((hero.clone(), k.clone()));
+                        let resp = resp.response | resp.inner;
+                        double = resp.double_clicked();
+                        resp.on_hover_text(format!("{label}\n{card_tip}"));
+                        if let Some((hero, choices, current)) = &card.wardrobe {
+                            if choices.len() > 1 {
+                                let shown = choices.iter().find(|c| &c.0 == current).map(|c| c.1.clone()).unwrap_or_default();
+                                egui::ComboBox::from_id_salt(("wardrobe", hero))
+                                    .width(card_w)
+                                    .selected_text(theme::caption(format!("{wardrobe_lbl} {shown}")))
+                                    .show_ui(ui, |ui| {
+                                        for (k, l) in choices {
+                                            if ui.selectable_label(k == current, l).clicked() && k != current {
+                                                picked_outfit = Some((hero.clone(), k.clone()));
+                                            }
                                         }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(self.i18n.t("wardrobe_tip"));
+                                    })
+                                    .response
+                                    .on_hover_text(&wardrobe_tip);
+                            }
                         }
-                    }
                     });
                     if double {
                         double_clicked = Some(card.payload.clone());
@@ -542,6 +527,52 @@ impl StudioApp {
         if let Some(p) = double_clicked {
             self.library.pending_drop = Some((p, None));
         }
+    }
+
+    /// Library header: category tabs, search, source switch and import actions.
+    fn draw_library_header(&mut self, ui: &mut egui::Ui) {
+        use super::game_catalog::LibSource;
+        let tabs: Vec<ui_kit::Tab<LibCat>> = [
+            (LibCat::Backgrounds, Icon::Public, "lib2_backgrounds"),
+            (LibCat::Characters, Icon::Person, "lib2_characters"),
+            (LibCat::Props, Icon::ViewInAr, "lib2_props"),
+            (LibCat::Vfx, Icon::AutoAwesome, "lib2_vfx"),
+        ]
+        .into_iter()
+        .map(|(c, ic, k)| ui_kit::Tab::new(c, ic, self.i18n.t(k)))
+        .collect();
+        if let Some(c) = ui_kit::tab_bar(ui, "library_cats", self.library.cat, &tabs) {
+            self.library.cat = c;
+        }
+        ui.add_space(space::SM);
+        ui_kit::search_field(ui, &mut self.library.search, &self.i18n.t("lib2_search"));
+        ui.add_space(space::SM);
+        let game = self.library.cat != LibCat::Backgrounds && self.game_catalog.source == LibSource::Game;
+        if self.library.cat != LibCat::Backgrounds {
+            let src_tabs = [
+                ui_kit::Tab::new(LibSource::Mine, Icon::Folder, self.i18n.t("gc_src_mine")),
+                ui_kit::Tab::new(LibSource::Game, Icon::DeployedCode, self.i18n.t("gc_src_game")),
+            ];
+            if let Some(s) = ui_kit::segmented(ui, self.game_catalog.source, &src_tabs) {
+                self.game_catalog.source = s;
+            }
+            ui.add_space(space::XS);
+        }
+        ui_kit::hint(ui, self.i18n.t(if game { "gc_src_game_tip" } else { "lib2_hint" }));
+        if self.library.cat == LibCat::Characters {
+            ui.add_space(space::XS);
+            ui.horizontal_wrapped(|ui| {
+                self.draw_skin_import_button(ui);
+                self.draw_blend_skin_button(ui);
+            });
+        }
+        ui.add_space(space::SM);
+    }
+
+    /// True while a card's thumbnail is queued or being rendered.
+    fn thumb_pending(&self, key: &Path) -> bool {
+        self.library.queue.iter().any(|(g, _)| g == key)
+            || matches!(&self.library.job, Some(ThumbJob::Loading { glb, .. } | ThumbJob::Capturing { glb, .. }) if glb == key)
     }
 
     /// Apply a library drop / double-click.
@@ -605,6 +636,113 @@ impl StudioApp {
         }
         self.library.thumbs.remove(map);
     }
+}
+
+/// One thumbnail card of the Library grids (user assets and game catalog).
+pub(crate) struct ThumbCard<'a> {
+    pub(crate) tex: Option<&'a egui::TextureHandle>,
+    pub(crate) label: &'a str,
+    /// Badge over the thumbnail's top-left corner (kind / origin).
+    pub(crate) badge: Option<(String, Tone)>,
+    /// Status icon over the top-right corner (e.g. already extracted).
+    pub(crate) status: Option<(Icon, Tone)>,
+    /// Icon shown while there is no thumbnail.
+    pub(crate) placeholder: Icon,
+    /// A thumbnail is being made (spinner instead of the placeholder).
+    pub(crate) waiting: bool,
+    pub(crate) selected: bool,
+    /// Letterbox the image (square sprites) instead of filling the 16:9 frame.
+    pub(crate) fit: bool,
+}
+
+/// Size of a [`ThumbCard`]: `size::THUMB` wide, 16:9 thumbnail + one text line.
+pub(crate) fn thumb_card_size(ui: &egui::Ui) -> egui::Vec2 {
+    let text_h = ui.fonts(|f| f.row_height(&theme::font_compact()));
+    egui::vec2(size::THUMB, size::THUMB * 9.0 / 16.0 + space::XS * 3.0 + text_h)
+}
+
+/// Small pill painted over an image (card badges). Returns its rectangle.
+pub(crate) fn paint_overlay_badge(painter: &egui::Painter, min: egui::Pos2, text: &str, tone: Tone) -> egui::Rect {
+    let ink = if tone == Tone::Neutral { theme::OVERLAY_TEXT() } else { tone.color() };
+    let g = painter.layout_no_wrap(text.to_string(), theme::font_strong_compact(), ink);
+    let r = egui::Rect::from_min_size(min, egui::vec2(g.size().x + space::SM * 1.5, g.size().y + space::XXS * 2.0));
+    painter.rect_filled(r, radius::PILL, theme::OVERLAY_BG());
+    painter.galley(r.center() - g.size() * 0.5, g, ink);
+    r
+}
+
+/// Paints a [`ThumbCard`]: hover lifts the card and fills it with
+/// `HOVER_FILL`; selection draws an accent border; the name is truncated.
+/// Returns the card's click response (double-click to use).
+pub(crate) fn paint_thumb_card(ui: &mut egui::Ui, card: &ThumbCard) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(thumb_card_size(ui), egui::Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return resp;
+    }
+    let hovered = ui.rect_contains_pointer(rect);
+    let lift = if hovered { space::XXS } else { 0.0 };
+    let body = rect.translate(egui::vec2(0.0, -lift));
+    let p = ui.painter();
+    if hovered {
+        p.rect_filled(body.translate(egui::vec2(0.0, lift + space::XXS)), radius::LG, theme::with_alpha(theme::SCRIM(), 60));
+    }
+    p.rect_filled(body, radius::LG, if hovered { theme::HOVER_FILL() } else { theme::BG_CARD() });
+    let stroke = if card.selected {
+        egui::Stroke::new(1.5_f32, theme::ACCENT_BLUE())
+    } else if hovered {
+        egui::Stroke::new(1.0_f32, theme::with_alpha(theme::ACCENT_BLUE(), 120))
+    } else {
+        egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())
+    };
+
+    let pad = space::XS;
+    let thumb = egui::Rect::from_min_size(
+        body.min + egui::vec2(pad, pad),
+        egui::vec2(body.width() - pad * 2.0, (body.width() - pad * 2.0) * 9.0 / 16.0),
+    );
+    let tp = ui.painter_at(thumb);
+    tp.rect_filled(thumb, radius::MD, theme::BG_DARK());
+    match card.tex {
+        Some(t) => {
+            let dst = if card.fit {
+                let sz = t.size_vec2();
+                let scale = (thumb.width() / sz.x).min(thumb.height() / sz.y);
+                egui::Rect::from_center_size(thumb.center(), sz * scale)
+            } else {
+                thumb
+            };
+            egui::Image::from_texture(egui::load::SizedTexture::from_handle(t))
+                .rounding(radius::MD)
+                .paint_at(ui, dst);
+        }
+        None if card.waiting => {
+            let sr = egui::Rect::from_center_size(thumb.center(), egui::Vec2::splat(size::ICON_LG));
+            ui.put(sr, egui::Spinner::new().size(size::ICON_LG).color(theme::ACCENT_BLUE()));
+        }
+        None => {
+            let ir = egui::Rect::from_center_size(thumb.center(), egui::Vec2::splat(size::ICON_LG));
+            icons::image(ui.ctx(), card.placeholder, size::ICON_LG, theme::TEXT_FAINT()).paint_at(ui, ir);
+        }
+    }
+    if let Some((text, tone)) = &card.badge {
+        paint_overlay_badge(&tp, thumb.min + egui::vec2(space::XS, space::XS), text, *tone);
+    }
+    if let Some((icon, tone)) = card.status {
+        let c = egui::pos2(thumb.right() - space::XS - size::ICON * 0.5, thumb.top() + space::XS + size::ICON * 0.5);
+        tp.circle_filled(c, size::ICON * 0.5 + space::XXS, theme::OVERLAY_BG());
+        let ir = egui::Rect::from_center_size(c, egui::Vec2::splat(size::ICON));
+        icons::image(ui.ctx(), icon, size::ICON, tone.color()).paint_at(ui, ir);
+    }
+
+    let text_w = body.width() - pad * 2.0;
+    let ink = if card.selected { theme::ACCENT_BLUE() } else { theme::TEXT_PRIMARY() };
+    let mut job = egui::text::LayoutJob::simple_singleline(card.label.to_string(), theme::font_compact(), ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_w);
+    let galley = ui.fonts(|f| f.layout_job(job));
+    let ty = thumb.bottom() + (body.bottom() - thumb.bottom() - galley.size().y) * 0.5;
+    ui.painter().galley(egui::pos2(thumb.left(), ty), galley, ink);
+    ui.painter().rect_stroke(body, radius::LG, stroke);
+    resp
 }
 
 /// Where a card's thumbnail comes from.

@@ -4,6 +4,8 @@
 //! user installs it with Deadlock Mod Manager or copies it to `addons/`.
 
 use crate::modding::mod_export::{self, ModExportJob};
+use crate::theme::{size, space};
+use crate::ui_kit::{self, Tone};
 use crate::*;
 
 #[derive(Default)]
@@ -42,11 +44,8 @@ impl StudioApp {
     }
 
     pub(crate) fn draw_mod_export_section(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
         let Some(glb) = self.paint_glb.clone() else {
-            theme::card_frame().show(ui, |ui| {
-                ui.label(egui::RichText::new(self.i18n.t("mod_pick_model")).color(theme::TEXT_MUTED()));
-            });
+            ui_kit::empty_state(ui, Icon::Share, &self.i18n.t("mod_title"), &self.i18n.t("mod_pick_model"));
             return;
         };
         let overrides: Vec<(String, PathBuf)> = {
@@ -59,74 +58,85 @@ impl StudioApp {
         }
         let busy = self.state.lock().map(|g| g.busy).unwrap_or(false);
 
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(&ctx, Icon::Share, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(egui::RichText::new(self.i18n.t("mod_title")).color(theme::ACCENT_AMBER()));
-            });
-            ui.label(egui::RichText::new(self.i18n.t("mod_intro")).small().color(theme::TEXT_MUTED()));
-            ui.add_space(6.0);
+        // Left: mod settings, the export action and how to install it.
+        ui_kit::side_panel("mod_export_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt("mod_export_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                let title = self.i18n.t("mod_title");
+                ui_kit::Section::new("mod_export", &title).icon(Icon::Share).show(ui, |ui| {
+                    ui_kit::hint(ui, self.i18n.t("mod_intro"));
+                    ui.add_space(space::SM);
+                    ui_kit::property_row(ui, &self.i18n.t("mod_name"), |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.mod_export.name).desired_width(ui.available_width()));
+                    });
+                    ui_kit::hint(
+                        ui,
+                        self.i18n.tf(
+                            "mod_output",
+                            "path",
+                            format!("renders/mods/{}/pak01_dir.vpk", mod_export::mod_slug(&self.mod_export.name)),
+                        ),
+                    );
+                    ui.add_space(space::SM);
+                    let can = !busy && !overrides.is_empty();
+                    let export = ui_kit::Btn::primary(self.i18n.t("mod_export")).icon(Icon::IosShare).fill_width();
+                    if ui.add_enabled(can, export).clicked() {
+                        self.run_mod_export(glb.clone(), overrides.clone());
+                    }
 
-            ui.label(egui::RichText::new(self.i18n.tf("mod_textures", "count", overrides.len())).strong());
+                    let last = self.mod_export.last.lock().ok().and_then(|g| g.clone());
+                    match last {
+                        Some(Ok(vpk)) => {
+                            ui.add_space(space::SM);
+                            ui_kit::callout(ui, Tone::Success, Icon::CheckCircle, self.i18n.tf("mod_done", "path", vpk.display()));
+                            ui.add_space(space::XS);
+                            let open = ui_kit::Btn::secondary(self.i18n.t("mod_open_folder")).icon(Icon::FolderOpen).fill_width();
+                            if ui.add(open).clicked() {
+                                if let Some(dir) = vpk.parent() {
+                                    spawn_open_with_os(dir);
+                                }
+                            }
+                        }
+                        Some(Err(e)) => {
+                            ui.add_space(space::SM);
+                            ui_kit::callout(ui, Tone::Danger, Icon::Error, e);
+                        }
+                        None => {}
+                    }
+                });
+                let title = self.i18n.t("mod_install_title");
+                ui_kit::Section::new("mod_install", &title).icon(Icon::Info).show(ui, |ui| {
+                    ui_kit::hint(ui, self.i18n.t("mod_install_body"));
+                });
+            });
+        });
+
+        // Centre: the edited textures that go into the mod.
+        egui::CentralPanel::default().frame(ui_kit::central_frame(space::LG)).show_inside(ui, |ui| {
+            ui_kit::section_header(ui, Some(Icon::Texture), &self.i18n.tf("mod_textures", "count", overrides.len()));
             if overrides.is_empty() {
-                ui.label(egui::RichText::new(self.i18n.t("mod_no_edits")).color(theme::TEXT_MUTED()));
-            } else {
+                ui_kit::empty_state(ui, Icon::Texture, &self.i18n.t("mod_no_edits_title"), &self.i18n.t("mod_no_edits"));
+                return;
+            }
+            egui::ScrollArea::vertical().id_salt("mod_export_textures").auto_shrink([false, false]).show(ui, |ui| {
                 for (orig, path) in &overrides {
                     let stem = Path::new(orig).file_stem().and_then(|s| s.to_str()).unwrap_or(orig);
                     let saved = fs::metadata(path)
                         .and_then(|m| m.modified())
                         .ok()
-                        .map(|t| chrono_like(t))
+                        .map(chrono_like)
                         .unwrap_or_default();
-                    ui.label(egui::RichText::new(format!("• {stem}  ({saved})")).small().monospace())
-                        .on_hover_text(path.display().to_string());
+                    ui_kit::list_row(ui, ("mod_tex", orig), false, |ui, _| {
+                        ui.add(icons::image(ui.ctx(), Icon::Image, size::ICON, theme::TEXT_MUTED()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(theme::caption(saved));
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.add(egui::Label::new(theme::mono(stem)).truncate());
+                            });
+                        });
+                    })
+                    .on_hover_text(path.display().to_string());
                 }
-            }
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                ui.label(self.i18n.t("mod_name"));
-                ui.add(egui::TextEdit::singleline(&mut self.mod_export.name).desired_width(220.0));
             });
-            ui.label(
-                egui::RichText::new(self.i18n.tf(
-                    "mod_output",
-                    "path",
-                    format!("renders/mods/{}/pak01_dir.vpk", mod_export::mod_slug(&self.mod_export.name)),
-                ))
-                .small()
-                .color(theme::TEXT_MUTED()),
-            );
-            ui.add_space(4.0);
-            let can = !busy && !overrides.is_empty();
-            if ui
-                .add_enabled(can, icons::small_button(&ctx, Icon::Save, &self.i18n.t("mod_export")))
-                .clicked()
-            {
-                self.run_mod_export(glb.clone(), overrides.clone());
-            }
-
-            let last = self.mod_export.last.lock().ok().and_then(|g| g.clone());
-            match last {
-                Some(Ok(vpk)) => {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(self.i18n.tf("mod_done", "path", vpk.display())).color(theme::ACCENT_GREEN()));
-                    if ui.add(icons::small_button(&ctx, Icon::FolderOpen, &self.i18n.t("mod_open_folder"))).clicked() {
-                        if let Some(dir) = vpk.parent() {
-                            spawn_open_with_os(dir);
-                        }
-                    }
-                }
-                Some(Err(e)) => {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(e).color(egui::Color32::from_rgb(230, 90, 80)));
-                }
-                None => {}
-            }
-        });
-
-        theme::card_frame().show(ui, |ui| {
-            ui.strong(self.i18n.t("mod_install_title"));
-            ui.label(egui::RichText::new(self.i18n.t("mod_install_body")).small());
         });
     }
 

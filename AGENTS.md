@@ -56,14 +56,16 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | :--- | :--- |
 | `main.rs` | Entrypoint, `PathsConfig`, `StudioApp` struct initialization, and top-level config/filter unit tests. |
 | `app/workspace_shell.rs` | `eframe::App` frame loop, background job polling, and page dispatch. |
-| `app/menu_bar.rs` | Classic menu bar (File/Edit/Load/View/Render/Settings/Help), global shortcuts, bottom DaVinci-style page switcher, status bar, Help windows. |
+| `app/animator_page.rs`, `app/composition_page.rs` | Animator page (workspace tabs, inspector side panel, viewport, dopesheet, `AnimatorAction`s) and Composition page (section switch, model picker, `CompositionAction`s). |
+| `app/ui_shot.rs` | UI screenshot harness (`SOF_UI_SHOT=<dir>`, `SOF_UI_SHOT_ONLY`, `SOF_UI_SHOT_SIZE`, `SOF_UI_SHOT_THEME`): walks every page/sub-tab, saves PNGs, exits. |
+| `app/menu_bar.rs` | Top app bar (☰ main menu with File/Edit/Load/View/Help, logo → Home, page tabs, project, Export, Settings), global shortcuts, slim status bar + console drawer, app sheets (new project, shortcuts, about, credits). |
 | `app/editor_page.rs` | Editor layout (tool rail, tool panel, viewport, resizable timeline) and `handle_editor_action`. |
-| `app/viewer_ui.rs` | Viewer workspace: Asset Library, VPK Explorer + live 3D/VFX preview, Sources, and Clone Gate. |
-| `app/viewport_panels.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint). |
+| `app/viewer_ui.rs`, `app/viewer_ui/{library,preview,vpk_explorer}.rs` | Viewer workspace: Asset Library (list + preview side panel), VPK Explorer (virtualized list + preview), Sources, and Clone Gate. |
+| `app/viewport_panels.rs`, `app/viewport_panels/{chrome,toolbar,animator_vp,paint_vp}.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint): one compact toolbar per viewport, popovers, overlay pills. |
 | `app/dev_shot.rs` | Dev harness (`SOF_SHOT=<dir>`): renders a map from fixed cameras to PNGs and quits, for look comparisons. |
 | `app/vpk_pipeline.rs` | Async VPK indexing, read-only `vpk_mirror/` cloning, asset extraction, and Blender baking/Cycles RT. |
 | `app/export_pipeline.rs` | Export page, frame-by-frame OpenGL + `ffmpeg` video capture queue, and `.sofedit.json` save/load. |
-| `app/settings_ui.rs` | Settings modal, Auto-Updater, Patch Notes, and Studio Theme selector. |
+| `app/settings_ui.rs`, `app/settings_ui/{pages,updates,about,theme_preview,widgets}.rs` | Settings page (side navigation: General, Appearance, Paths & tools, Updates, Patch notes, Shortcuts, About), config persistence, Auto-Updater. |
 | `app/system_tools.rs` | Cross-platform binary discovery (`Source2Viewer-CLI`, `Blender`, `ffmpeg`, `python3`) and `paths.json` setup. |
 | `viewport3d/mod.rs` | `ViewportSettings`, `ViewportRenderer` core state, scene/GPU structs, and engine unit tests. |
 | `viewport3d/render_pass.rs` | Multi-pass OpenGL 3.3 frame renderer (skybox, shadow depth pass, PBR world & NPR heroes, overlays, capture). |
@@ -97,16 +99,17 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `viewport3d/shadows.rs` | Channel shadow casters (sun map) and the key point-light perspective shadow map. |
 | `app/map_setup.rs` | Auto map setup on map load: entity layer (`default_ents.glb`, all animations), map lights → Lights, shadow light pick. |
 | `viewport3d/paint_gpu.rs` | GPU offscreen UV+PrimID pick pass, 3D texture brush rasterization, dirty-rect uploads, and undo stack. |
-| `editor/{mod,effects,transform_keys,left_panel,timeline_ui}.rs` | Multi-channel 3D Editor state, tool panel content (Models, Parts, Shaders, Camera, Lights, Effects), and timeline/keyframe editor. |
+| `editor/{mod,effects,transform_keys,left_panel,timeline_ui}.rs`, `editor/panels/*.rs`, `editor/timeline_ui/anim_browser.rs` | Multi-channel 3D Editor state, tool panel content (one file per tool under `editor/panels/`: character, bones, shaders, lights, environment, camera, effects), and timeline/keyframe editor + Animations browser. |
 | `editor/{tool_rail,timeline_toolbar,timeline_header,timeline_view}.rs` | Icon tool rail; timeline transport/zoom toolbar + shortcuts; track headers (fold, eye, resize); pure time-view / track-layout math (unit-tested). |
-| `animator/{mod,panels_ui,dopesheet_ui}.rs` | Pose & Facial Animator state, Facial/Pose/Library panels, and Dope-Sheet keyframe timeline. |
+| `animator/{mod,panels_ui,pose_ui,library_ui,widgets,dopesheet_ui}.rs` | Pose & Facial Animator state, Facial/Pose/Library panels, and Dope-Sheet keyframe timeline. |
 | `composition.rs` | 2D/3D texture painting studio and per-hero custom texture library. |
 | `backgrounds/{mod,glb_merge}.rs` | Background Builder state, `.sofbg.json` save/load, and the multi-GLB → single-GLB merger (props saved in map-local space). |
 | `app/background_builder.rs` | Composition → Backgrounds page: prop library drag & drop, dedicated `bg_renderer` viewport, prop gizmo/move, Editor hand-off. |
 | `app/transform_gizmo.rs` | Blender-style screen-space transform gizmo (axis arrows, rotation rings, free-move centre; rings only for bones) used by the Editor, the Animator and the Background Builder. |
 | `color/{mod,ui}.rs` | Color page grade model (serial corrector nodes, wheels, curves, HSL qualifier, `.cube` LUTs, spatial FX), CPU 33³ LUT bake, and widgets. |
 | `app/color_page.rs` | Color page (after Editor): read-only timeline viewer with before/after wipe, node graph, palettes. Grade applies only on Color + Export. |
-| `theme.rs`, `icons.rs`, `i18n.rs` | Studio dark color themes, embedded Google Material Symbols, and JSON localization. |
+| `theme.rs`, `icons.rs`, `i18n.rs` | Design tokens (palettes, semantic colours, spacing/radius/size scales, Inter fonts in `studio/fonts/`), embedded Google Material Symbols, and JSON localization. |
+| `ui_kit/` | Component kit used by every page (buttons, segmented tabs, sections, property rows, lists, toolbars, overlays, sheets, transport); `ui_kit/guard.rs` test forbids hard-coded colours/sizes/glyphs in UI files. Rules: `docs/ui_design_system.md`. |
 | `viewport3d/ik.rs`, `editor/ik_panel.rs` | Live two-bone IK rig (arms/legs, limb defs from deadlockrigs, GPL-3.0): per-channel `ik_keys`, solved in `evaluate_nodes_raw`; Bones tool "IK Rig" section + draggable viewport handles. |
 | `render_mode_ui.rs` | Blender-style viewport shading dropdown (`RenderMode`) with painter-drawn sphere icons, plus the Stylized ink settings bar. |
 
@@ -115,6 +118,7 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 ## Conventions
 
 - **Names:** `snake_case` everywhere for files, folders, and identifiers.
+- **UI:** build screens from `ui_kit` + `theme` tokens only (see `docs/ui_design_system.md`); new strings go through i18n (`scripts/i18n/merge_keys.py` adds keys to `config/i18n/*.json`).
 - **Projects:** `scenes/projects/<YYYY-MM-DD>_<name>.blend`.
 - **Renders:** `renders/video/<project>_<fps>fps.<ext>`; mods: `renders/mods/<name>/pak01_dir.vpk`.
 - **Logs:** `logs/<YYYY-MM-DD_HHMMSS>_<action>.log`.

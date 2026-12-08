@@ -45,7 +45,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use viewport3d::{
-    scan_local_particles, BackgroundKind, DeadlockStyle, FacePinGroup, LocalParticleAsset,
+    scan_local_particles, BackgroundKind, FacePinGroup, LocalParticleAsset,
     PaintRequest, RenderMode, ViewportRenderer, ViewportSettings,
 };
 
@@ -319,9 +319,12 @@ pub(crate) enum AnimFilterKind {
 pub(crate) enum SettingsCategory {
     #[default]
     General,
+    Appearance,
     PathsAndTools,
     Updates,
     PatchNotes,
+    Shortcuts,
+    About,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

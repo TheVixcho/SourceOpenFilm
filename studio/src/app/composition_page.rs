@@ -1,7 +1,20 @@
-//! Composition page: section navigation (Model / Textures / Backgrounds / Mod),
-//! the model picker, and dispatch to each section plus `CompositionAction`s.
+//! Composition page: one header (title, section switch, model picker) and
+//! dispatch to each section plus `CompositionAction`s.
+//!
+//! Every section is laid out the same way: a resizable inspector on the left
+//! (`ui_kit::side_panel`), the viewport / content in the centre and, where a
+//! section has a second panel, a resizable inspector on the right.
 
+use crate::theme::{size, space};
+use crate::ui_kit::{self, Tab};
 use crate::*;
+
+/// Keeps the first action of a frame (later ones wait for the next frame).
+fn keep_first(slot: &mut CompositionAction, a: CompositionAction) {
+    if matches!(slot, CompositionAction::None) {
+        *slot = a;
+    }
+}
 
 impl StudioApp {
     /// Draws the Composition page.
@@ -13,37 +26,7 @@ impl StudioApp {
         local_glbs: &[PathBuf],
         local_maps: &[PathBuf],
     ) {
-        // Section switch: the Model (its mesh, pieces, textures and paint)
-        // first, then the Background Builder and the texture-only Mod export.
-        let in_model = matches!(self.comp_section, CompositionSection::Model | CompositionSection::Textures);
-        let mut go_to: Option<CompositionSection> = None;
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (sec, icon, key, active) in [
-                    (CompositionSection::Model, Icon::DeployedCode, "comp_sec_model", in_model),
-                    (CompositionSection::Backgrounds, Icon::Public, "comp_sec_backgrounds", self.comp_section == CompositionSection::Backgrounds),
-                    (CompositionSection::Mod, Icon::Share, "comp_sec_mod", self.comp_section == CompositionSection::Mod),
-                ] {
-                    if ui.add(icons::toggle_button(&ctx, active, icon, &self.i18n.t(key))).clicked() && !active {
-                        go_to = Some(sec);
-                    }
-                }
-            });
-            if in_model {
-                ui.horizontal(|ui| {
-                    ui.add_space(18.0);
-                    for (sec, icon, key) in [
-                        (CompositionSection::Model, Icon::ViewInAr, "comp_sub_mesh"),
-                        (CompositionSection::Textures, Icon::Brush, "comp_sec_textures"),
-                    ] {
-                        let active = self.comp_section == sec;
-                        if ui.add(icons::toggle_button(&ctx, active, icon, &self.i18n.t(key))).clicked() && !active {
-                            go_to = Some(sec);
-                        }
-                    }
-                });
-            }
-        });
+        let (go_to, picked_paint_glb) = self.draw_composition_header(ui, local_glbs);
         if let Some(sec) = go_to {
             // Leaving Textures keeps the strokes: an open 3D paint
             // session is saved, never silently thrown away.
@@ -57,7 +40,7 @@ impl StudioApp {
             }
             if sec == CompositionSection::Model && self.comp_section == CompositionSection::Textures {
                 // Pick up what Composition → Textures changed.
-                self.model_editor.reload_textures(&ctx);
+                self.model_editor.reload_textures(ctx);
             }
             self.comp_section = sec;
         }
@@ -67,31 +50,6 @@ impl StudioApp {
         }
         // Direct model selector inside Composition (never loads any background
         // and never changes Editor's scene or channels).
-        let mut picked_paint_glb: Option<PathBuf> = None;
-        theme::card_frame().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.add(icons::image(&ctx, Icon::ViewInAr, 15.0, theme::ACCENT_AMBER()));
-                ui.strong(
-                    egui::RichText::new(self.i18n.t("comp_model_select"))
-                        .color(theme::ACCENT_AMBER()),
-                );
-                let cur_name = self
-                    .paint_glb
-                    .as_ref().map(|p| super::skin_import::model_card_label(p)).unwrap_or_else(|| "...".into());
-                egui::ComboBox::from_id_salt("comp_model_picker")
-                    .width(260.0)
-                    .selected_text(cur_name)
-                    .show_ui(ui, |ui| {
-                        for g in local_glbs {
-                            let lbl = super::skin_import::model_card_label(g);
-                            let is_cur = self.paint_glb.as_ref() == Some(g);
-                            if ui.selectable_label(is_cur, lbl).clicked() && !is_cur {
-                                picked_paint_glb = Some(g.clone());
-                            }
-                        }
-                    });
-            });
-        });
         if let Some(g) = picked_paint_glb {
             self.request_paint_load(g);
         }
@@ -105,6 +63,78 @@ impl StudioApp {
             self.draw_model_editor_section(ui);
             return;
         }
+        self.draw_textures_section(ui, busy);
+    }
+
+    /// Page header: title, one segmented control for the section and the
+    /// model picker on the right. Returns the section to switch to and the
+    /// model picked this frame.
+    fn draw_composition_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        local_glbs: &[PathBuf],
+    ) -> (Option<CompositionSection>, Option<PathBuf>) {
+        let tabs = [
+            Tab::new(CompositionSection::Model, Icon::ViewInAr, self.i18n.t("comp_sub_mesh")),
+            Tab::new(CompositionSection::Textures, Icon::Brush, self.i18n.t("comp_sec_textures")),
+            Tab::new(CompositionSection::Backgrounds, Icon::Public, self.i18n.t("comp_sec_backgrounds")),
+            Tab::new(CompositionSection::Mod, Icon::Share, self.i18n.t("comp_sec_mod")),
+        ];
+        // The picker only matters for the model sections (Backgrounds has its own map / props).
+        let show_picker = self.comp_section != CompositionSection::Backgrounds;
+        let mut go_to = None;
+        let mut picked = None;
+        ui.horizontal(|ui| {
+            ui.set_min_height(size::CONTROL);
+            ui.add(icons::image(ui.ctx(), Icon::Brush, size::ICON_LG, theme::ACCENT_BLUE()));
+            ui.label(theme::title(self.i18n.t("page_composition")));
+            ui.add_space(space::LG);
+            let picker_w = if show_picker { size::INPUT_W + size::ICON + space::SM } else { 0.0 };
+            let tabs_w = (ui.available_width() - picker_w - space::LG).max(size::CONTROL);
+            ui.allocate_ui_with_layout(
+                egui::vec2(tabs_w, size::CONTROL),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    let cur = self.comp_section;
+                    if let Some(s) = ui_kit::compact_tabs(ui, "comp_sections", Some(cur), &tabs) {
+                        if s != cur {
+                            go_to = Some(s);
+                        }
+                    }
+                },
+            );
+            if show_picker {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let cur_name = self
+                        .paint_glb
+                        .as_ref()
+                        .map(|p| super::skin_import::model_card_label(p))
+                        .unwrap_or_else(|| self.i18n.t("comp_model_none"));
+                    egui::ComboBox::from_id_salt("comp_model_picker")
+                        .width(size::INPUT_W)
+                        .selected_text(cur_name)
+                        .show_ui(ui, |ui| {
+                            for g in local_glbs {
+                                let lbl = super::skin_import::model_card_label(g);
+                                let is_cur = self.paint_glb.as_ref() == Some(g);
+                                if ui.selectable_label(is_cur, lbl).clicked() && !is_cur {
+                                    picked = Some(g.clone());
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(self.i18n.t("comp_model_select_tip"));
+                    ui.add(icons::image(ui.ctx(), Icon::ViewInAr, size::ICON, theme::TEXT_MUTED()));
+                });
+            }
+        });
+        ui.add_space(space::SM);
+        (go_to, picked)
+    }
+
+    /// Composition → Textures: Manage (list | preview | adjust) or 3D paint
+    /// (brush inspector | paint viewport), with the hero's texture library.
+    fn draw_textures_section(&mut self, ui: &mut egui::Ui, busy: bool) {
         if let Some(ref r) = self.paint_renderer {
             if let Ok(guard) = r.lock() {
                 self.composition
@@ -112,13 +142,18 @@ impl StudioApp {
                 self.composition.can_undo_paint = guard.can_undo_paint();
             }
         }
-        if self.paint_glb.is_some()
-            && self.composition.paintable_textures.is_empty()
-        {
+        if self.paint_glb.is_some() && self.composition.paintable_textures.is_empty() {
             ui.ctx().request_repaint();
         }
-        let mut comp_action =
-            draw_composition_page(ui, &mut self.composition, &self.i18n);
+        let has_textures = self.composition.model_dir.is_some() && !self.composition.slots.is_empty();
+        let paint_view = self.composition.mode == composition::CompositionMode::Paint3D
+            && self.composition.model_dir.is_some();
+        if !has_textures && !paint_view {
+            ui_kit::empty_state(ui, Icon::Texture, &self.i18n.t("comp_empty_title"), &self.i18n.t("comp_no_model"));
+            return;
+        }
+
+        let mut comp_action = draw_composition_page(ui, &mut self.composition, &self.i18n);
 
         let comp_part_groups = self
             .paint_renderer
@@ -127,46 +162,64 @@ impl StudioApp {
             .map(|r| r.scene_part_groups())
             .unwrap_or_default();
 
-        // 3D paint mode: brush controls + parts toggle on the left,
-        // dedicated Paint 3D viewport (isolated from Editor) on the right.
-        if self.composition.mode == composition::CompositionMode::Paint3D
-            && self.composition.model_dir.is_some()
-        {
-            let avail_h = ui.available_height();
-            ui.allocate_ui(egui::vec2(ui.available_width(), avail_h), |ui| {
-                ui.columns(2, |cols| {
-                crate::ui_kit::clip_columns(cols);
-                    egui::ScrollArea::vertical()
-                        .id_salt("paint_left_scroll")
-                        .max_height(avail_h)
-                        .show(&mut cols[0], |ui| {
-                            let a = composition::draw_paint_controls(
+        ui_kit::side_panel("comp_tex_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("comp_tex_inspector_scroll")
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    if paint_view {
+                        let a = composition::draw_paint_controls(ui, &mut self.composition, &self.i18n);
+                        keep_first(&mut comp_action, a);
+                        if !comp_part_groups.is_empty() {
+                            ui.add_space(space::SM);
+                            editor::draw_model_parts_ui(
                                 ui,
-                                &mut self.composition,
+                                &comp_part_groups,
+                                &mut self.composition.hidden_parts,
+                                &mut self.composition.part_search,
                                 &self.i18n,
+                                "paint_parts",
                             );
-                            if let CompositionAction::None = comp_action {
-                                comp_action = a;
-                            }
-                            if !comp_part_groups.is_empty() {
-                                ui.add_space(6.0);
-                                theme::card_frame().show(ui, |ui| {
-                                    editor::draw_model_parts_ui(
-                                        ui,
-                                        &comp_part_groups,
-                                        &mut self.composition.hidden_parts,
-                                        &mut self.composition.part_search,
-                                        &self.i18n,
-                                        "paint_parts",
-                                    );
-                                });
-                                self.paint_settings.lock().unwrap().hidden_parts =
-                                    self.composition.hidden_parts.clone();
-                            }
-                        });
-                    self.draw_paint_viewport(&mut cols[1], busy);
+                            ui.add_space(space::SM);
+                            ui_kit::divider(ui);
+                            self.paint_settings.lock().unwrap().hidden_parts =
+                                self.composition.hidden_parts.clone();
+                        }
+                    } else {
+                        composition::draw_texture_list(ui, &mut self.composition, &self.i18n);
+                    }
+                    if has_textures {
+                        let a = composition::draw_library_section(ui, &mut self.composition, &self.i18n);
+                        keep_first(&mut comp_action, a);
+                    }
                 });
+        });
+
+        if paint_view {
+            egui::CentralPanel::default()
+                .frame(ui_kit::central_frame(0.0))
+                .show_inside(ui, |ui| {
+                    self.draw_paint_viewport(ui, busy);
+                });
+        } else {
+            ui_kit::side_panel("comp_tex_adjust", egui::panel::Side::Right).show_inside(ui, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("comp_tex_adjust_scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        let a = composition::draw_texture_adjust(ui, &mut self.composition, &self.i18n);
+                        keep_first(&mut comp_action, a);
+                    });
             });
+            egui::CentralPanel::default()
+                .frame(ui_kit::central_frame(space::LG))
+                .show_inside(ui, |ui| {
+                    composition::draw_texture_preview(ui, &mut self.composition, &self.i18n);
+                });
+        }
+        if has_textures {
+            // Emit override changes in both Manage and Paint3D modes.
+            composition::flush_overrides(&mut self.composition, &mut comp_action);
         }
 
         match comp_action {

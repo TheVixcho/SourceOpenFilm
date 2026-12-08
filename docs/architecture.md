@@ -39,7 +39,7 @@ The Rust application is split by domain so every file stays focused (~300–1,78
 
 - **`main.rs`** — Crate entrypoint (`fn main`), `PathsConfig`, `SharedState`, and `StudioApp` struct definition.
 - **`app/workspace_shell.rs`** — Frame loop, background task polling, and active workspace routing.
-- **`app/menu_bar.rs`** — Top menu bar (File / Edit / Load / View / Render / Settings / Help), global shortcuts (Ctrl+N/O/S, Ctrl+1…6, F1/F5/F11), the bottom DaVinci-style page switcher and the status bar.
+- **`app/menu_bar.rs`** — Top app bar (☰ main menu with File / Edit / Load / View / Help, logo → Home, centred page tabs, project name, Export, Settings), global shortcuts (Ctrl+N/O/S, Ctrl+1…6, F1/F5/F11), the slim status bar with the console drawer, and the app sheets. All screens are built from `ui_kit` + `theme` tokens (`docs/ui_design_system.md`).
 - **`app/editor_page.rs`** — Source Filmmaker style Editor layout built with `show_inside` panels: icon tool rail → resizable tool panel → resizable timeline under the viewport → viewport; `handle_editor_action` runs every `EditorAction`.
 - **`app/viewer_ui.rs`** — Asset Library browser, filterable VPK Explorer (Heroes, Maps, Props, Particles, Materials) with right-hand live 3D/particle preview, Sources tab, and first-launch VPK Clone Gate.
 - **`app/viewport_panels.rs`** — Interactive 3D viewport wrappers: orbit/pan/zoom, Editor direct 3D model gizmos (`app/transform_gizmo.rs`: X/Y/Z arrows, rotation rings and a free-move centre on the active model in *Move Model* mode, rotation rings on the selected bone (Editor and Animator), arrows on the selected point light; `Alt + Drag`, *Place at Camera*), Animator 13-pin facial handles & joint gizmos, and dedicated 3D Paint viewport.

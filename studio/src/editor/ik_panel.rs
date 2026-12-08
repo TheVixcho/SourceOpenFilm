@@ -1,6 +1,6 @@
 //! "IK Rig" section of the Editor Bones tool: per-limb live IK for the active
 //! channel (arms and legs). Each limb's key stores where the hand / ankle goes,
-//! where the elbow / knee points and the FK↔IK blend; keys interpolate over the
+//! where the elbow / knee points and the FK / IK blend; keys interpolate over the
 //! timeline. "Pin here" keys the limb at the current frame from its current
 //! pose, so a pinned foot stays planted while the body animation moves.
 
@@ -40,44 +40,30 @@ pub(super) fn pin_limb_here(ed: &mut EditorState, pose: &LimbPose, frame: i32) {
     ch.ik_keys.entry(pose.id.clone()).or_default().insert(frame, key_from_pose(pose));
 }
 
-fn vec3_edit(ui: &mut egui::Ui, label: &str, v: &mut [f32; 3]) -> bool {
-    let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(label).color(theme::TEXT_MUTED()));
-        for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
-            changed |= ui
-                .add(egui::DragValue::new(&mut v[i]).prefix(format!("{axis} ")).speed(0.005).max_decimals(3))
-                .changed();
-        }
-    });
-    changed
-}
-
 pub(super) fn draw_ik_panel(ui: &mut egui::Ui, ed: &mut EditorState, limbs: &[LimbPose], i18n: &I18n) {
-    let ctx = ui.ctx().clone();
+    use crate::theme::{size, space};
+    use crate::ui_kit::{self, Btn, Section};
     let frame = ed.current_frame.round() as i32;
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add(icons::image(&ctx, Icon::Skeleton, 16.0, theme::ACCENT_AMBER()));
-            ui.strong(egui::RichText::new(i18n.t("ik_heading")).color(theme::ACCENT_AMBER()));
-        });
-        ui.label(egui::RichText::new(i18n.t("ik_help")).small().color(theme::TEXT_MUTED()));
+    Section::new("ed_ik_rig", &i18n.t("ik_heading")).icon(Icon::Skeleton).show(ui, |ui| {
+        ui_kit::hint(ui, i18n.t("ik_help"));
         if limbs.is_empty() {
-            ui.label(egui::RichText::new(i18n.t("ik_no_limbs")).color(theme::TEXT_MUTED()));
+            ui_kit::callout(ui, ui_kit::Tone::Neutral, Icon::Info, i18n.t("ik_no_limbs"));
             return;
         }
         let feet: Vec<&LimbPose> = limbs.iter().filter(|l| l.id.contains("leg")).collect();
-        if !feet.is_empty()
-            && ui
-                .add(icons::primary_button(&ctx, Icon::Key, &i18n.t("ik_pin_feet")))
-                .on_hover_text(i18n.t("ik_pin_feet_tip"))
-                .clicked()
-        {
-            for p in feet {
-                pin_limb_here(ed, p, frame);
+        if !feet.is_empty() {
+            ui.add_space(space::XS);
+            let b = Btn::secondary(i18n.t("ik_pin_feet"))
+                .icon(Icon::Key)
+                .fill_width()
+                .tooltip(i18n.t("ik_pin_feet_tip"));
+            if ui.add(b).clicked() {
+                for p in feet {
+                    pin_limb_here(ed, p, frame);
+                }
             }
         }
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
 
         for pose in limbs {
             let track = ed.channels.get(ed.active_channel).and_then(|c| c.ik_keys.get(&pose.id)).cloned();
@@ -85,60 +71,82 @@ pub(super) fn draw_ik_panel(ui: &mut egui::Ui, ed: &mut EditorState, limbs: &[Li
             let keyed_here = track.as_ref().map(|t| t.contains_key(&frame)).unwrap_or(false);
             let n_keys = track.as_ref().map(|t| t.len()).unwrap_or(0);
             let selected = ed.ik_selected.as_deref() == Some(pose.id.as_str());
+            let mut on = current.map(|k| k.blend > 0.001).unwrap_or(false);
+            let (mut toggled, mut pin, mut del) = (false, false, false);
+            let label = limb_label(&pose.id, i18n);
+            let meta = i18n.tf("pnl_ik_keys", "count", n_keys);
 
-            ui.horizontal(|ui| {
-                let mut on = current.map(|k| k.blend > 0.001).unwrap_or(false);
-                if ui.checkbox(&mut on, "").on_hover_text(i18n.t("ik_toggle_tip")).changed() {
-                    if let Some(ch) = ed.channels.get_mut(ed.active_channel) {
-                        let tr = ch.ik_keys.entry(pose.id.clone()).or_default();
-                        let mut k = current.unwrap_or_else(|| key_from_pose(pose));
-                        k.blend = if on { 1.0 } else { 0.0 };
-                        tr.insert(frame, k);
-                    }
-                }
+            let row = ui_kit::list_row(ui, ("ik_limb_row", &pose.id), selected, |ui, hovered| {
+                toggled = ui_kit::toggle(ui, &mut on).on_hover_text(i18n.t("ik_toggle_tip")).changed();
                 if keyed_here {
-                    ui.add(icons::image(&ctx, Icon::Key, 13.0, theme::ACCENT_AMBER()))
+                    ui.add(icons::image(ui.ctx(), Icon::Key, size::ICON, theme::KEYFRAME()))
                         .on_hover_text(i18n.t("ik_keyed_here"));
                 }
-                if ui.selectable_label(selected, limb_label(&pose.id, i18n)).clicked() {
-                    ed.ik_selected = if selected { None } else { Some(pose.id.clone()) };
-                }
-                ui.label(egui::RichText::new(format!("({n_keys})")).small().color(theme::TEXT_MUTED()));
+                let reserve = 2.0 * (size::CONTROL_SM + space::SM);
+                let w = (ui.available_width() - reserve).max(size::CONTROL);
+                ui.allocate_ui_with_layout(
+                    egui::vec2(w, size::CONTROL_SM),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.add(egui::Label::new(theme::strong(label)).truncate().selectable(false));
+                        ui.add(egui::Label::new(theme::caption(meta)).selectable(false));
+                    },
+                );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(keyed_here, icons::icon_button(&ctx, Icon::Delete, 14.0, theme::TEXT_MUTED()))
-                        .on_hover_text(i18n.t("ik_delete_key"))
-                        .clicked()
-                    {
-                        if let Some(ch) = ed.channels.get_mut(ed.active_channel) {
-                            if let Some(tr) = ch.ik_keys.get_mut(&pose.id) {
-                                tr.remove(&frame);
-                                if tr.is_empty() {
-                                    ch.ik_keys.remove(&pose.id);
-                                }
-                            }
+                    if hovered || keyed_here {
+                        let b = Btn::icon_only(ui_kit::Variant::Ghost, Icon::Delete)
+                            .size(ui_kit::BtnSize::Sm)
+                            .tooltip(i18n.t("ik_delete_key"));
+                        if ui.add_enabled(keyed_here, b).clicked() {
+                            del = true;
                         }
                     }
-                    if ui
-                        .add(icons::button(&ctx, Icon::MyLocation, &i18n.t("ik_pin_here")))
-                        .on_hover_text(i18n.t("ik_pin_here_tip"))
-                        .clicked()
-                    {
-                        pin_limb_here(ed, pose, frame);
+                    if hovered {
+                        let tip = format!("{}\n{}", i18n.t("ik_pin_here"), i18n.t("ik_pin_here_tip"));
+                        if ui_kit::icon_button_sm(ui, Icon::MyLocation, &tip).clicked() {
+                            pin = true;
+                        }
                     }
                 });
             });
+            if row.clicked() {
+                ed.ik_selected = if selected { None } else { Some(pose.id.clone()) };
+            }
+            if toggled {
+                if let Some(ch) = ed.channels.get_mut(ed.active_channel) {
+                    let tr = ch.ik_keys.entry(pose.id.clone()).or_default();
+                    let mut k = current.unwrap_or_else(|| key_from_pose(pose));
+                    k.blend = if on { 1.0 } else { 0.0 };
+                    tr.insert(frame, k);
+                }
+            }
+            if del {
+                if let Some(ch) = ed.channels.get_mut(ed.active_channel) {
+                    if let Some(tr) = ch.ik_keys.get_mut(&pose.id) {
+                        tr.remove(&frame);
+                        if tr.is_empty() {
+                            ch.ik_keys.remove(&pose.id);
+                        }
+                    }
+                }
+            }
+            if pin {
+                pin_limb_here(ed, pose, frame);
+            }
 
             if selected {
                 let mut k = current.unwrap_or_else(|| key_from_pose(pose));
                 let mut changed = false;
                 ui.indent(("ik_detail", &pose.id), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(i18n.t("ik_blend")).color(theme::TEXT_MUTED()));
-                        changed |= ui.add(egui::Slider::new(&mut k.blend, 0.0..=1.0).text("FK ↔ IK")).changed();
-                    });
-                    changed |= vec3_edit(ui, &i18n.t("ik_target"), &mut k.target);
-                    changed |= vec3_edit(ui, &i18n.t("ik_pole"), &mut k.pole);
+                    let s = egui::Slider::new(&mut k.blend, 0.0..=1.0);
+                    changed |= ui_kit::property_row(ui, &i18n.t("pnl_ik_blend"), |ui| {
+                        ui.spacing_mut().slider_width =
+                            (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
+                        ui.add(s)
+                    })
+                    .changed();
+                    changed |= ui_kit::prop_vec3(ui, &i18n.t("ik_target"), &mut k.target, 0.005);
+                    changed |= ui_kit::prop_vec3(ui, &i18n.t("ik_pole"), &mut k.pole, 0.005);
                 });
                 if changed {
                     if let Some(ch) = ed.channels.get_mut(ed.active_channel) {

@@ -426,7 +426,9 @@ impl eframe::App for StudioApp {
 
         // 4. CENTRAL WORKSPACE
         let has_clone = self.has_clone();
-        let edge_to_edge = !self.show_settings && has_clone && self.page == WorkspacePage::Editor;
+        // Pages that lay out their own panels run edge to edge.
+        let edge_to_edge = self.show_settings
+            || (has_clone && !matches!(self.page, WorkspacePage::Home | WorkspacePage::Export));
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::none()

@@ -77,15 +77,25 @@ pub fn prop_vec3(ui: &mut Ui, label: &str, v: &mut [f32; 3], speed: f64) -> bool
     property_row(ui, label, |ui| vec3_inline(ui, v, speed))
 }
 
+/// [`prop_vec3`] with a unit suffix on each field (e.g. "°" for rotations).
+pub fn prop_vec3_suffix(ui: &mut Ui, label: &str, v: &mut [f32; 3], speed: f64, suffix: &str) -> bool {
+    property_row(ui, label, |ui| vec3_inline_suffix(ui, v, speed, suffix))
+}
+
 /// The three axis drags without a label (for custom rows).
 pub fn vec3_inline(ui: &mut Ui, v: &mut [f32; 3], speed: f64) -> bool {
+    vec3_inline_suffix(ui, v, speed, "")
+}
+
+/// [`vec3_inline`] with a unit suffix.
+pub fn vec3_inline_suffix(ui: &mut Ui, v: &mut [f32; 3], speed: f64, suffix: &str) -> bool {
     let mut changed = false;
     ui.spacing_mut().item_spacing.x = space::XS;
     let w = ((ui.available_width() - space::XS * 2.0) / 3.0).max(40.0);
     for (i, axis) in ["X", "Y", "Z"].iter().enumerate() {
         let r = ui.add_sized(
             [w, size::CONTROL_SM],
-            egui::DragValue::new(&mut v[i]).speed(speed).prefix(format!("{axis} ")),
+            egui::DragValue::new(&mut v[i]).speed(speed).prefix(format!("{axis} ")).suffix(suffix),
         );
         // Axis colour cue under each field.
         let y = r.rect.bottom() - 1.0;

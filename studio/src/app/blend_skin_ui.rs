@@ -7,6 +7,8 @@ use std::collections::HashSet;
 
 use crate::modding::blend_skin::{self, BlendSkinJob};
 use crate::modding::mod_export::mod_slug;
+use crate::theme::{size, space};
+use crate::ui_kit::{self, Tone};
 use crate::*;
 
 #[derive(Clone, Debug)]
@@ -64,9 +66,11 @@ impl StudioApp {
     pub(crate) fn draw_blend_skin_button(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let busy = self.state.lock().map(|g| g.busy).unwrap_or(false);
-        let resp = ui
-            .add_enabled(!busy, icons::small_button(&ctx, Icon::Share, &self.i18n.t("blend_skin")))
-            .on_hover_text(self.i18n.t("blend_skin_hint"));
+        let btn = ui_kit::Btn::secondary(self.i18n.t("blend_skin"))
+            .icon(Icon::Share)
+            .size(ui_kit::BtnSize::Sm)
+            .tooltip(self.i18n.t("blend_skin_hint"));
+        let resp = ui.add_enabled(!busy, btn);
         if resp.clicked() {
             if let Some(file) = rfd::FileDialog::new().add_filter("Blender", &["blend"]).pick_file() {
                 self.open_blend_skin(file);
@@ -143,9 +147,11 @@ impl StudioApp {
         let mut open = true;
         let busy = self.state.lock().map(|g| g.busy).unwrap_or(false);
         let title = self.i18n.t("blend_skin_title");
-        egui::Window::new(title).open(&mut open).collapsible(false).resizable(true).default_width(520.0).show(ctx, |ui| {
+        let width = size::INPUT_W_WIDE + space::XXL * 2.0;
+        ui_kit::sheet(ctx, "blend_skin", &title, &mut open, width, |ui| {
             if let Some(b) = &self.blend_skin.blend {
-                ui.label(egui::RichText::new(b.display().to_string()).small().monospace());
+                ui.add(egui::Label::new(theme::mono(b.display().to_string())).truncate());
+                ui.add_space(space::SM);
             }
             let objects = self.blend_skin.objects.lock().ok().and_then(|o| o.clone());
             match objects {
@@ -156,25 +162,40 @@ impl StudioApp {
                     });
                 }
                 Some(Err(e)) => {
-                    ui.colored_label(egui::Color32::from_rgb(230, 90, 80), e);
+                    ui_kit::callout(ui, Tone::Danger, Icon::Error, e);
                 }
                 Some(Ok(list)) => {
                     if !self.blend_skin.selection_ready {
                         self.blend_skin.selected = list.iter().filter(|o| o.default_selected()).map(|o| o.name.clone()).collect();
                         self.blend_skin.selection_ready = true;
                     }
-                    ui.label(egui::RichText::new(self.i18n.t("blend_skin_pick")).small().color(theme::TEXT_MUTED()));
-                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                    ui_kit::hint(ui, self.i18n.t("blend_skin_pick"));
+                    ui.add_space(space::XS);
+                    egui::ScrollArea::vertical().max_height(size::SIDE_PANEL_NARROW).show(ui, |ui| {
                         for o in list.iter().filter(|o| o.armature.is_some()) {
                             let mut on = self.blend_skin.selected.contains(&o.name);
-                            let mut text = format!("{}  ·  {} v  ·  {}", o.name, o.vertices, o.materials.join(", "));
+                            let mut details = vec![self.i18n.tf("blend_skin_verts", "count", o.vertices), o.materials.join(", ")];
                             if o.hidden {
-                                text.push_str("  · hidden");
+                                details.push(self.i18n.t("blend_skin_hidden"));
                             }
                             if o.offset >= 1.5 {
-                                text.push_str(&format!("  · {:.1} m away", o.offset));
+                                details.push(self.i18n.tf("blend_skin_away", "dist", format!("{:.1}", o.offset)));
                             }
-                            if ui.checkbox(&mut on, egui::RichText::new(text).small()).changed() {
+                            let details = details.join("  ·  ");
+                            let mut flipped = false;
+                            let row = ui_kit::list_row_h(ui, ("blend_obj", &o.name), on, size::ROW + space::MD, |ui, _| {
+                                flipped = ui_kit::toggle(ui, &mut on).changed();
+                                ui.vertical(|ui| {
+                                    ui.spacing_mut().item_spacing.y = 0.0;
+                                    ui.add(egui::Label::new(theme::strong(&o.name)).truncate());
+                                    ui.add(egui::Label::new(theme::caption(details.clone())).truncate());
+                                });
+                            });
+                            if row.clicked() && !flipped {
+                                on = !on;
+                                flipped = true;
+                            }
+                            if flipped {
                                 if on {
                                     self.blend_skin.selected.insert(o.name.clone());
                                 } else {
@@ -184,33 +205,34 @@ impl StudioApp {
                         }
                         let loose = list.iter().filter(|o| o.armature.is_none()).count();
                         if loose > 0 {
-                            ui.label(egui::RichText::new(self.i18n.tf("blend_skin_loose", "count", loose)).small().color(theme::TEXT_MUTED()));
+                            ui.add_space(space::XS);
+                            ui_kit::hint(ui, self.i18n.tf("blend_skin_loose", "count", loose));
                         }
                     });
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        ui.label(self.i18n.t("mod_name"));
-                        ui.add(egui::TextEdit::singleline(&mut self.blend_skin.name).desired_width(220.0));
+                    ui.add_space(space::MD);
+                    ui_kit::property_row(ui, &self.i18n.t("mod_name"), |ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.blend_skin.name).desired_width(ui.available_width()));
                     });
-                    ui.label(
-                        egui::RichText::new(self.i18n.tf("mod_output", "path", format!("renders/mods/{}/pak01_dir.vpk", mod_slug(&self.blend_skin.name))))
-                            .small()
-                            .color(theme::TEXT_MUTED()),
+                    ui_kit::hint(
+                        ui,
+                        self.i18n.tf("mod_output", "path", format!("renders/mods/{}/pak01_dir.vpk", mod_slug(&self.blend_skin.name))),
                     );
+                    ui.add_space(space::SM);
                     let can = !busy && !self.blend_skin.selected.is_empty();
-                    if ui.add_enabled(can, egui::Button::new(self.i18n.t("blend_skin_build"))).clicked() {
+                    let build = ui_kit::Btn::primary(self.i18n.t("blend_skin_build")).icon(Icon::Build).fill_width();
+                    if ui.add_enabled(can, build).clicked() {
                         self.run_blend_skin();
                     }
                 }
             }
             match self.blend_skin.last.lock().ok().and_then(|g| g.clone()) {
                 Some(Ok(msg)) => {
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(msg).color(theme::ACCENT_GREEN()));
+                    ui.add_space(space::SM);
+                    ui_kit::callout(ui, Tone::Success, Icon::CheckCircle, msg);
                 }
                 Some(Err(e)) => {
-                    ui.add_space(6.0);
-                    ui.colored_label(egui::Color32::from_rgb(230, 90, 80), e);
+                    ui.add_space(space::SM);
+                    ui_kit::callout(ui, Tone::Danger, Icon::Error, e);
                 }
                 None => {}
             }

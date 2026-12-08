@@ -201,44 +201,6 @@ pub fn button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'sta
     ))
 }
 
-/// Same size as [`button`]; kept so existing call sites read naturally.
-pub fn small_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
-    button(ctx, icon, label)
-}
-
-pub fn primary_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
-    sized(
-        egui::Button::image_and_text(
-            image(ctx, icon, BTN_ICON, Color32::WHITE),
-            egui::RichText::new(label.to_string()).color(Color32::WHITE).strong(),
-        )
-        .fill(theme::ACCENT_BLUE()),
-    )
-}
-
-pub fn accent_button(ctx: &egui::Context, icon: Icon, label: &str) -> egui::Button<'static> {
-    let ink = Color32::from_rgb(18, 16, 14);
-    sized(
-        egui::Button::image_and_text(
-            image(ctx, icon, BTN_ICON, ink),
-            egui::RichText::new(label.to_string()).color(ink).strong(),
-        )
-        .fill(theme::ACCENT_AMBER()),
-    )
-}
-
-pub fn toggle_button(ctx: &egui::Context, active: bool, icon: Icon, label: &str) -> egui::Button<'static> {
-    if active {
-        primary_button(ctx, icon, label)
-    } else {
-        button(ctx, icon, label)
-    }
-}
-
-pub fn small_toggle_button(ctx: &egui::Context, active: bool, icon: Icon, label: &str) -> egui::Button<'static> {
-    toggle_button(ctx, active, icon, label)
-}
-
 #[allow(dead_code)]
 pub fn icon_button(ctx: &egui::Context, icon: Icon, size: f32, tint: Color32) -> egui::Button<'static> {
     egui::Button::image(image(ctx, icon, size, tint))

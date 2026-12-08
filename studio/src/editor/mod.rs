@@ -1,7 +1,7 @@
 //! Multi-channel 3D video-style Editor state, clip/keyframe operations, and `.sofedit.json` projects.
 //!
 //! Submodules:
-//! - [`left_panel`]: inspector tabs (Models, Parts, Shaders, Camera, Lights, Effects, Background)
+//! - [`left_panel`] / [`panels`]: tool panel tabs (Character, Bones, Shaders, Lights, Environment, Camera, Effects)
 //! - [`timeline_ui`]: multi-track timeline, keyframe selection/drag/delete, and Animation Browser
 
 use crate::i18n::I18n;
@@ -24,6 +24,7 @@ pub mod transform_keys;
 pub mod texture_looks;
 mod ik_panel;
 mod left_panel;
+mod panels;
 mod timeline_header;
 mod timeline_toolbar;
 mod timeline_ui;
@@ -812,17 +813,9 @@ impl EditorState {
     /// directly onto world `[0, 0, 0]` so characters stand inside the Lobby.
     pub const LOBBY_NATIVE: [f32; 3] = [155.5, 8.89, -289.5];
 
+    /// Identity colour of channel `idx` (theme categorical palette; wraps).
     pub fn channel_color(idx: usize) -> egui::Color32 {
-        // A small, readable palette; wraps around for many channels.
-        const PALETTE: [egui::Color32; 6] = [
-            egui::Color32::from_rgb(232, 146, 52),  // amber
-            egui::Color32::from_rgb(92, 196, 128),  // green
-            egui::Color32::from_rgb(64, 134, 244),  // blue
-            egui::Color32::from_rgb(220, 96, 170),  // pink
-            egui::Color32::from_rgb(180, 140, 255), // violet
-            egui::Color32::from_rgb(240, 200, 64),  // yellow
-        ];
-        PALETTE[idx % PALETTE.len()]
+        theme::categorical(idx)
     }
 
     /// Bone-keyframe frames for a given channel index. For the active channel it

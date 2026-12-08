@@ -665,31 +665,29 @@ impl StudioApp {
             });
     }
 
-    /// Help / confirmation windows (drawn every frame, shown when flagged).
+    /// Help / confirmation sheets (drawn every frame, shown when flagged):
+    /// new-project confirmation, keyboard shortcuts (F1), About and Credits.
+    /// The same content is also available as Settings pages.
     pub(crate) fn draw_app_windows(&mut self, ctx: &egui::Context) {
         if self.confirm_new_project {
             let mut open = true;
             let mut decision: Option<u8> = None; // 0 = save + new, 1 = new, 2 = cancel
-            egui::Window::new(self.i18n.t("menu_new_project"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    ui.label(self.i18n.t("new_project_confirm"));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.add(icons::primary_button(ctx, Icon::Save, &self.i18n.t("new_project_save_first"))).clicked() {
-                            decision = Some(0);
-                        }
-                        if ui.add(icons::button(ctx, Icon::NoteAdd, &self.i18n.t("new_project_discard"))).clicked() {
-                            decision = Some(1);
-                        }
-                        if ui.add(icons::button(ctx, Icon::Close, &self.i18n.t("btn_cancel"))).clicked() {
-                            decision = Some(2);
-                        }
-                    });
+            let title = self.i18n.t("menu_new_project");
+            ui_kit::sheet(ctx, "new_project_sheet", &title, &mut open, size::INPUT_W_WIDE, |ui| {
+                ui.add(egui::Label::new(egui::RichText::new(self.i18n.t("new_project_confirm")).color(theme::TEXT_PRIMARY())).wrap());
+                ui.add_space(space::LG);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(ui_kit::Btn::primary(self.i18n.t("new_project_save_first")).icon(Icon::Save)).clicked() {
+                        decision = Some(0);
+                    }
+                    if ui.add(ui_kit::Btn::secondary(self.i18n.t("new_project_discard")).icon(Icon::NoteAdd)).clicked() {
+                        decision = Some(1);
+                    }
+                    if ui.add(ui_kit::Btn::ghost(self.i18n.t("btn_cancel"))).clicked() {
+                        decision = Some(2);
+                    }
                 });
+            });
             match decision {
                 Some(0) => {
                     self.save_editor_project_quick();
@@ -710,98 +708,38 @@ impl StudioApp {
 
         if self.show_shortcuts {
             let mut open = true;
-            egui::Window::new(self.i18n.t("menu_shortcuts"))
-                .collapsible(false)
-                .resizable(false)
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    egui::Grid::new("shortcuts_grid").num_columns(2).spacing([24.0, 6.0]).striped(true).show(ui, |ui| {
-                        for (keys, key) in [
-                            ("Ctrl+N", "menu_new_project"),
-                            ("Ctrl+O", "menu_open_project"),
-                            ("Ctrl+S", "menu_save"),
-                            ("Ctrl+Shift+S", "menu_save_as"),
-                            ("Ctrl+0 … Ctrl+6", "sc_pages"),
-                            ("Ctrl+,", "menu_preferences"),
-                            ("F5", "btn_refresh"),
-                            ("F11", "menu_fullscreen"),
-                            ("Espacio / Space", "sc_play_pause"),
-                            ("← / →  (Shift ×10)", "sc_step"),
-                            ("Inicio / Fin · Home / End", "sc_first_last"),
-                            ("S · Ctrl+B", "ed_split_clip"),
-                            ("K", "ed_xform_key_btn"),
-                            ("Supr / Del", "menu_delete_sel"),
-                            ("Ctrl + rueda / wheel", "sc_time_zoom"),
-                            ("Shift + rueda / wheel", "sc_time_pan"),
-                            ("Ctrl + rueda sobre nombres", "sc_track_height"),
-                            ("WASD + clic izq.", "sc_fly"),
-                        ] {
-                            ui.label(egui::RichText::new(keys).monospace().color(theme::ACCENT_BLUE()));
-                            ui.label(self.i18n.t(key));
-                            ui.end_row();
-                        }
-                    });
-                });
+            let title = self.i18n.t("menu_shortcuts");
+            ui_kit::sheet(ctx, "shortcuts_sheet", &title, &mut open, size::CONTENT_MAX * 0.66, |ui| {
+                self.shortcuts_table(ui);
+            });
             self.show_shortcuts = open;
         }
 
         if self.show_about {
             let mut open = true;
-            egui::Window::new(self.i18n.t("menu_about"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        if let Some(ref tex) = self.app_icon_tex {
-                            ui.add(egui::Image::new((tex.id(), egui::vec2(48.0, 48.0))));
-                        }
-                        ui.vertical(|ui| {
-                            ui.heading(self.i18n.t("app_title"));
-                            ui.label(egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).color(theme::ACCENT_BLUE()));
-                        });
-                    });
-                    ui.add_space(6.0);
-                    ui.label(self.i18n.t("about_text"));
-                    ui.label(egui::RichText::new(self.i18n.t("about_icons")).small().color(theme::TEXT_MUTED()));
-                    ui.add_space(6.0);
-                    if ui.add(icons::button(ctx, Icon::Favorite, &self.i18n.t("menu_credits"))).clicked() {
-                        self.show_credits = true;
-                    }
-                });
-            self.show_about = open;
+            let mut credits = false;
+            let title = self.i18n.t("menu_about");
+            ui_kit::sheet(ctx, "about_sheet", &title, &mut open, size::INPUT_W_WIDE, |ui| {
+                self.about_content(ui, ctx);
+                ui.add_space(space::MD);
+                ui_kit::divider(ui);
+                ui.add_space(space::SM);
+                if ui.add(ui_kit::Btn::ghost(self.i18n.t("menu_credits")).icon(Icon::Groups)).clicked() {
+                    credits = true;
+                }
+            });
+            self.show_about = open && !credits;
+            if credits {
+                self.show_credits = true;
+            }
         }
 
         if self.show_credits {
             let mut open = true;
-            egui::Window::new(self.i18n.t("menu_credits"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
-                .open(&mut open)
-                .show(ctx, |ui| {
-                    ui.set_max_width(520.0);
-                    // (name, role i18n key, licence, url)
-                    for (name, role, license, url) in [
-                        ("TheVixcho", "credit_vixcho", "GPL-3.0-or-later", "https://github.com/TheVixcho/SourceOpenFilm"),
-                        ("deadlockrigs · Sirsyorrz", "credit_deadlockrigs", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
-                        ("Source 2 Viewer (ValveResourceFormat)", "credit_s2v", "MIT", "https://valveresourceformat.github.io/"),
-                        ("Blender", "credit_blender", "GPL", "https://www.blender.org/"),
-                        ("FFmpeg", "credit_ffmpeg", "LGPL / GPL", "https://ffmpeg.org/"),
-                        ("Google Material Symbols", "credit_icons", "Apache-2.0", "https://fonts.google.com/icons"),
-                        ("egui / eframe", "credit_egui", "MIT / Apache-2.0", "https://github.com/emilk/egui"),
-                    ] {
-                        ui.horizontal(|ui| {
-                            ui.hyperlink_to(egui::RichText::new(name).strong(), url);
-                            ui.label(egui::RichText::new(license).small().color(theme::TEXT_MUTED()));
-                        });
-                        ui.label(egui::RichText::new(self.i18n.t(role)).color(theme::TEXT_MUTED()));
-                        ui.add_space(6.0);
-                    }
-                    ui.separator();
-                    ui.label(egui::RichText::new(self.i18n.t("credit_valve")).small().color(theme::TEXT_MUTED()));
-                });
+            let title = self.i18n.t("menu_credits");
+            ui_kit::sheet(ctx, "credits_sheet", &title, &mut open, size::CONTENT_MAX * 0.66, |ui| {
+                self.credits_list(ui, ctx);
+            });
             self.show_credits = open;
         }
     }
