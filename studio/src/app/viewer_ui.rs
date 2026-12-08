@@ -1264,3 +1264,23 @@ impl StudioApp {
         });
     }
 }
+
+impl StudioApp {
+    /// Viewer page: sub-tab bar + the selected tab.
+    pub(crate) fn draw_viewer_workspace(&mut self, ui: &mut egui::Ui, busy: bool) {
+        let tabs: Vec<crate::ui_kit::Tab<ViewerTab>> = [
+            (ViewerTab::Library, Icon::ViewInAr, "tab_library"),
+            (ViewerTab::BrowseVpk, Icon::DeployedCode, "tab_browse_vpk"),
+            (ViewerTab::Sounds, Icon::GraphicEq, "tab_sounds"),
+            (ViewerTab::Sources, Icon::Sync, "tab_sources"),
+        ]
+        .into_iter()
+        .map(|(t, ic, k)| crate::ui_kit::Tab::new(t, ic, self.i18n.t(k)))
+        .collect();
+        if let Some(t) = crate::ui_kit::tab_bar(ui, "viewer_tabs", self.viewer_tab, &tabs) {
+            self.viewer_tab = t;
+        }
+        ui.add_space(6.0);
+        self.draw_viewer_page(ui, busy);
+    }
+}

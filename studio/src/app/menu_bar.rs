@@ -1,15 +1,15 @@
-//! Classic application chrome: the top menu bar (File / Edit / Load / View /
-//! Render / Settings / Help + workspace page tabs), global keyboard shortcuts,
-//! the bottom status bar (progress, project, version / update, console) and the
-//! small Help / confirmation windows.
+//! Application chrome: the top app bar (logo, main menu, page tabs, project,
+//! Export and Settings), global keyboard shortcuts, the slim bottom status bar
+//! (jobs, status, console) and the small Help / confirmation windows.
 
 use crate::*;
 use app::asset_library::LibCat;
+use theme::{size, space};
 
-const MENU_ICON: f32 = 16.0;
-const MENU_W: f32 = 260.0;
+const MENU_ICON: f32 = size::ICON;
+const MENU_W: f32 = 268.0;
 
-/// Workspace pages in menu / tab order: page, icon, i18n key, shortcut.
+/// Workspace pages in tab order: page, icon, i18n key, shortcut.
 pub(crate) const PAGES: [(WorkspacePage, Icon, &str, &str); 7] = [
     (WorkspacePage::Home, Icon::Home, "page_home", "Ctrl+0"),
     (WorkspacePage::Viewer, Icon::ViewInAr, "page_viewer", "Ctrl+1"),
@@ -20,37 +20,40 @@ pub(crate) const PAGES: [(WorkspacePage, Icon, &str, &str); 7] = [
     (WorkspacePage::Export, Icon::IosShare, "page_export", "Ctrl+6"),
 ];
 
-const UI_SCALES: [f32; 8] = [0.0, 0.7, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5];
-
-/// Menu entry: Material icon + label + right-aligned shortcut / check mark.
+/// Menu entry: Material icon + label + right-aligned shortcut.
 fn item(ctx: &egui::Context, icon: Icon, label: &str, hint: &str) -> egui::Button<'static> {
+    item_tinted(ctx, icon, theme::TEXT_MUTED(), label, hint)
+}
+
+fn item_tinted(ctx: &egui::Context, icon: Icon, tint: egui::Color32, label: &str, hint: &str) -> egui::Button<'static> {
     let mut b = egui::Button::image_and_text(
-        icons::image(ctx, icon, MENU_ICON, theme::TEXT_PRIMARY()),
-        egui::RichText::new(label.to_string()),
+        icons::image(ctx, icon, MENU_ICON, tint),
+        egui::RichText::new(label.to_string()).color(theme::TEXT_PRIMARY()),
     )
-    .min_size(egui::vec2(MENU_W, 0.0));
+    .frame(false)
+    .min_size(egui::vec2(MENU_W, size::CONTROL_SM + 2.0));
     if !hint.is_empty() {
-        b = b.shortcut_text(egui::RichText::new(hint.to_string()).color(theme::TEXT_MUTED()));
+        b = b.shortcut_text(egui::RichText::new(hint.to_string()).font(theme::font_caption()).color(theme::TEXT_MUTED()));
     }
     b
 }
 
-/// Toggle / radio entry: shows a check mark on the right when `on`.
+/// Toggle / radio entry: the leading icon becomes an accent check mark when `on`.
 fn check_item(ctx: &egui::Context, icon: Icon, label: &str, on: bool, shortcut: &str) -> egui::Button<'static> {
-    let hint = match (on, shortcut.is_empty()) {
-        (true, true) => "✓".to_string(),
-        (true, false) => format!("✓  {shortcut}"),
-        (false, _) => shortcut.to_string(),
-    };
-    item(ctx, icon, label, &hint)
+    if on {
+        item_tinted(ctx, Icon::Check, theme::ACCENT_BLUE(), label, shortcut)
+    } else {
+        item(ctx, icon, label, shortcut)
+    }
 }
 
-fn ui_scale_label(i18n: &I18n, v: f32) -> String {
-    if v <= 0.0 {
-        i18n.t("set_ui_scale_auto")
-    } else {
-        format!("{:.0} %", v * 100.0)
-    }
+/// Submenu header with an icon.
+fn submenu<R>(ui: &mut egui::Ui, icon: Icon, label: String, add: impl FnOnce(&mut egui::Ui) -> R) {
+    let ctx = ui.ctx().clone();
+    ui.menu_image_text_button(icons::image(&ctx, icon, MENU_ICON, theme::TEXT_MUTED()), label, |ui| {
+        ui.set_min_width(MENU_W);
+        add(ui);
+    });
 }
 
 impl StudioApp {
@@ -134,62 +137,174 @@ impl StudioApp {
         }
     }
 
+    /// Top app bar: logo + main menu (left), page tabs (centre), project,
+    /// alerts, Export and Settings (right).
     pub(crate) fn draw_menu_bar(&mut self, ctx: &egui::Context, busy: bool) {
-        egui::TopBottomPanel::top("menu_bar")
+        egui::TopBottomPanel::top("app_bar")
+            .exact_height(size::APP_BAR)
             .frame(
                 egui::Frame::none()
                     .fill(theme::BG_PANEL())
-                    .inner_margin(egui::Margin::symmetric(8.0, 4.0))
+                    .inner_margin(egui::Margin::symmetric(space::MD, 0.0))
                     .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
             )
             .show(ctx, |ui| {
-                egui::menu::bar(ui, |ui| {
-                    if let Some(ref tex) = self.app_icon_tex {
-                        ui.add(egui::Image::new((tex.id(), egui::vec2(18.0, 18.0))));
-                    }
-                    ui.label(egui::RichText::new(self.i18n.t("app_title")).strong());
-                    ui.add_space(6.0);
-                    self.menu_file(ui, ctx, busy);
-                    self.menu_edit(ui);
-                    self.menu_load(ui);
-                    self.menu_view(ui, ctx);
-                    self.menu_render(ui, busy);
-                    self.menu_settings(ui, ctx);
-                    self.menu_help(ui, ctx);
-                });
+                let bar = ui.max_rect();
+                // Left cluster.
+                let left = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(bar)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = space::XS;
+                            let menu_icon = icons::image(ctx, Icon::Menu, size::ICON_MD, theme::TEXT_PRIMARY());
+                            ui.menu_image_button(menu_icon, |ui| {
+                                ui.set_min_width(MENU_W);
+                                self.main_menu(ui, ctx, busy);
+                            })
+                            .response
+                            .on_hover_text(self.i18n.t("menu_main"));
+                            ui.add_space(space::XS);
+                            let logo = if let Some(ref tex) = self.app_icon_tex {
+                                ui.add(
+                                    egui::Image::new((tex.id(), egui::vec2(size::ICON_LG, size::ICON_LG)))
+                                        .sense(egui::Sense::click()),
+                                )
+                            } else {
+                                ui.add(icons::image(ctx, Icon::Movie, size::ICON_LG, theme::ACCENT_BLUE()).sense(egui::Sense::click()))
+                            };
+                            let brand = ui.add(
+                                egui::Label::new(theme::strong(self.i18n.t("app_title"))).sense(egui::Sense::click()),
+                            );
+                            if logo.clicked() || brand.clicked() {
+                                self.go_page(WorkspacePage::Home);
+                            }
+                            ui.min_rect().right()
+                        },
+                    )
+                    .inner;
+
+                // Right cluster (measured first so the tabs can centre in the gap).
+                let right = ui
+                    .scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(bar)
+                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+                        |ui| {
+                            ui.spacing_mut().item_spacing.x = space::XS;
+                            if ui_kit::icon_toggle(ui, Icon::Settings, self.show_settings, &self.i18n.t("menu_preferences"))
+                                .clicked()
+                            {
+                                if self.show_settings {
+                                    self.show_settings = false;
+                                } else {
+                                    self.open_settings(SettingsCategory::General);
+                                }
+                            }
+                            if self.page != WorkspacePage::Export || self.show_settings {
+                                let b = ui_kit::Btn::primary(self.i18n.t("page_export"))
+                                    .icon(Icon::IosShare)
+                                    .shortcut("Ctrl+6");
+                                if ui.add(b).clicked() {
+                                    self.go_page(WorkspacePage::Export);
+                                }
+                            }
+                            ui_kit::toolbar_divider(ui);
+                            let missing = self.missing_tools_count();
+                            if missing > 0 {
+                                let tip = self.i18n.tf("tools_missing_badge", "count", missing);
+                                let b = ui_kit::Btn::icon_only(ui_kit::Variant::Ghost, Icon::Warning).tooltip(tip);
+                                if ui.add(b).clicked() {
+                                    self.open_settings(SettingsCategory::PathsAndTools);
+                                }
+                            }
+                            let update = {
+                                let g = self.state.lock().unwrap();
+                                g.update_check.as_ref().filter(|u| u.update_available).map(|u| u.latest_version.clone())
+                            };
+                            if let Some(v) = update {
+                                let b = ui_kit::Btn::accent(format!("v{v}"))
+                                    .icon(Icon::Update)
+                                    .small()
+                                    .tooltip(self.i18n.t("upd_toolbar_tip"));
+                                if ui.add(b).clicked() {
+                                    self.open_settings(SettingsCategory::Updates);
+                                    self.check_for_updates();
+                                }
+                            }
+                            // Project name (saved state).
+                            let (name, saved) = match self.editor_project_path.as_ref().and_then(|p| p.file_name()).and_then(|s| s.to_str()) {
+                                Some(n) => (n.trim_end_matches(".sofedit.json").to_string(), true),
+                                None => (self.i18n.t("status_unsaved_project"), false),
+                            };
+                            let tip = self
+                                .editor_project_path
+                                .as_ref()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_else(|| self.i18n.t("status_unsaved_project"));
+                            ui.label(theme::muted(name)).on_hover_text(tip);
+                            ui.add(icons::image(
+                                ctx,
+                                if saved { Icon::Article } else { Icon::NoteAdd },
+                                size::ICON,
+                                theme::TEXT_MUTED(),
+                            ));
+                            ui.min_rect().left()
+                        },
+                    )
+                    .inner;
+
+                // Centre: page tabs.
+                let tabs: Vec<ui_kit::Tab<WorkspacePage>> = PAGES
+                    .iter()
+                    .skip(1) // Home is the logo
+                    .map(|(p, ic, k, _)| ui_kit::Tab::new(*p, *ic, self.i18n.t(k)))
+                    .collect();
+                let gap = space::LG;
+                let avail = egui::Rect::from_min_max(
+                    egui::pos2(left + gap, bar.top()),
+                    egui::pos2((right - gap).max(left + gap + 1.0), bar.bottom()),
+                );
+                let want = ui_kit::compact_tabs_width(ui, &tabs).min(avail.width());
+                // Prefer the true window centre; slide when a side cluster is in the way.
+                let mut x0 = bar.center().x - want * 0.5;
+                x0 = x0.clamp(avail.left(), (avail.right() - want).max(avail.left()));
+                let tabs_rect = egui::Rect::from_min_max(egui::pos2(x0, bar.top()), egui::pos2(avail.right(), bar.bottom()));
+                ui.scope_builder(
+                    egui::UiBuilder::new()
+                        .max_rect(tabs_rect)
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        let current = if self.show_settings { None } else { Some(self.page) };
+                        if let Some(p) = ui_kit::compact_tabs(ui, "page_tabs", current, &tabs) {
+                            self.go_page(p);
+                        }
+                    },
+                );
             });
     }
 
-    /// DaVinci Resolve style page switcher at the very bottom of the window.
-    pub(crate) fn draw_page_switcher(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("page_switcher")
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_PANEL())
-                    .inner_margin(egui::Margin::symmetric(10.0, 5.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
-            )
-            .show(ctx, |ui| {
-                let tabs: Vec<crate::ui_kit::Tab<WorkspacePage>> = PAGES
-                    .iter()
-                    .map(|(p, ic, k, _)| crate::ui_kit::Tab::new(*p, *ic, self.i18n.t(k)))
-                    .collect();
-                // Centre the row: measure it once, then pad on the left.
-                let gap = ui.spacing().item_spacing.x;
-                let row_w = crate::ui_kit::compact_tabs_width(ui, &tabs) + gap;
-                ui.horizontal(|ui| {
-                    ui.add_space(((ui.available_width() - row_w) * 0.5).max(0.0));
-                    // While Settings is open no page tab is highlighted; any tab leaves it.
-                    let current = if self.show_settings { None } else { Some(self.page) };
-                    if let Some(p) = crate::ui_kit::compact_tabs(ui, "page_tabs", current, &tabs) {
-                        self.go_page(p);
-                    }
-                });
-            });
+    /// Main menu (the ☰ button): File, Edit, Load, View, Help, Quit.
+    fn main_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
+        self.menu_file(ui, ctx, busy);
+        self.menu_edit(ui);
+        self.menu_load(ui);
+        self.menu_view(ui, ctx);
+        self.menu_help(ui, ctx);
+        ui.separator();
+        if ui.add(item(ctx, Icon::Settings, &self.i18n.t("menu_preferences"), "Ctrl+,")).clicked() {
+            ui.close_menu();
+            self.open_settings(SettingsCategory::General);
+        }
+        if ui.add(item(ctx, Icon::Logout, &self.i18n.t("menu_quit"), "Ctrl+Q")).clicked() {
+            ui.close_menu();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
     }
 
     fn menu_file(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, busy: bool) {
-        ui.menu_button(self.i18n.t("menu_file"), |ui| {
+        submenu(ui, Icon::Article, self.i18n.t("menu_file"), |ui| {
             if ui.add(item(ctx, Icon::NoteAdd, &self.i18n.t("menu_new_project"), "Ctrl+N")).clicked() {
                 self.confirm_new_project = true;
                 ui.close_menu();
@@ -200,13 +315,9 @@ impl StudioApp {
                 self.load_editor_project();
             }
             let recent = self.recent_editor_projects(8);
-            ui.menu_image_text_button(
-                icons::image(ctx, Icon::Update, MENU_ICON, theme::TEXT_PRIMARY()),
-                self.i18n.t("menu_open_recent"),
-                |ui| {
-                    ui.set_min_width(MENU_W);
+            submenu(ui, Icon::History, self.i18n.t("menu_open_recent"), |ui| {
                     if recent.is_empty() {
-                        ui.label(egui::RichText::new(self.i18n.t("menu_no_recent")).color(theme::TEXT_MUTED()));
+                        ui.label(theme::muted(self.i18n.t("menu_no_recent")));
                     }
                     for p in recent {
                         let name = p.file_name().and_then(|s| s.to_str()).unwrap_or("?").to_string();
@@ -222,8 +333,7 @@ impl StudioApp {
                             }
                         }
                     }
-                },
-            );
+            });
             ui.separator();
             if ui.add(item(ctx, Icon::Save, &self.i18n.t("menu_save"), "Ctrl+S")).clicked() {
                 ui.close_menu();
@@ -250,10 +360,6 @@ impl StudioApp {
                 ui.close_menu();
                 let root = self.root();
                 self.open_with_system(&root);
-            }
-            if ui.add(item(ctx, Icon::Logout, &self.i18n.t("menu_quit"), "Ctrl+Q")).clicked() {
-                ui.close_menu();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
     }
@@ -285,7 +391,7 @@ impl StudioApp {
 
     fn menu_edit(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.menu_button(self.i18n.t("menu_edit"), |ui| {
+        submenu(ui, Icon::Edit, self.i18n.t("menu_edit"), |ui| {
             let f_int = self.editor.current_frame.round() as i32;
             let can_split = self.editor.splittable_clip_at(f_int).is_some();
             if ui.add_enabled(can_split, item(&ctx, Icon::ContentCut, &self.i18n.t("ed_split_clip"), "S")).clicked() {
@@ -329,17 +435,12 @@ impl StudioApp {
                 ui.close_menu();
                 self.handle_editor_action(EditorAction::RemoveChannel(act));
             }
-            ui.separator();
-            if ui.add(item(&ctx, Icon::Settings, &self.i18n.t("menu_preferences"), "Ctrl+,")).clicked() {
-                ui.close_menu();
-                self.open_settings(SettingsCategory::General);
-            }
         });
     }
 
     fn menu_load(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        ui.menu_button(self.i18n.t("menu_load"), |ui| {
+        submenu(ui, Icon::Download, self.i18n.t("menu_load"), |ui| {
             for (icon, key, cat) in [
                 (Icon::Landscape, "menu_load_map", LibCat::Backgrounds),
                 (Icon::PersonAdd, "menu_load_character", LibCat::Characters),
@@ -386,15 +487,7 @@ impl StudioApp {
     }
 
     fn menu_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button(self.i18n.t("menu_view"), |ui| {
-            for (page, icon, key, sc) in PAGES {
-                let on = !self.show_settings && self.page == page;
-                if ui.add(check_item(ctx, icon, &self.i18n.t(key), on, sc)).clicked() {
-                    self.go_page(page);
-                    ui.close_menu();
-                }
-            }
-            ui.separator();
+        submenu(ui, Icon::Visibility, self.i18n.t("menu_view"), |ui| {
             let in_editor = self.page == WorkspacePage::Editor && !self.show_settings;
             if ui
                 .add_enabled(
@@ -428,151 +521,8 @@ impl StudioApp {
         });
     }
 
-    fn menu_render(&mut self, ui: &mut egui::Ui, busy: bool) {
-        let ctx = ui.ctx().clone();
-        ui.menu_button(self.i18n.t("menu_render"), |ui| {
-            ui.label(egui::RichText::new(self.i18n.t("vp_render_mode")).small().color(theme::TEXT_MUTED()));
-            let mut mode = self.viewport_settings.lock().unwrap().render_mode;
-            let before = mode;
-            for &m in RenderMode::ALL {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(MENU_W, theme::BTN_H), egui::Sense::click());
-                if resp.hovered() {
-                    ui.painter().rect_filled(rect, 5.0, theme::BG_WIDGET_HOVER());
-                }
-                let icon_r = egui::Rect::from_center_size(
-                    egui::pos2(rect.left() + 6.0 + MENU_ICON * 0.5, rect.center().y),
-                    egui::Vec2::splat(MENU_ICON + 2.0),
-                );
-                render_mode_ui::paint_mode_icon(ui.painter(), icon_r, m);
-                ui.painter().text(
-                    egui::pos2(icon_r.right() + 8.0, rect.center().y),
-                    egui::Align2::LEFT_CENTER,
-                    self.i18n.t(m.label_key()),
-                    theme::font_body(),
-                    theme::TEXT_PRIMARY(),
-                );
-                if m == mode {
-                    ui.painter().text(
-                        egui::pos2(rect.right() - 8.0, rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        "✓",
-                        theme::font_body(),
-                        theme::ACCENT_BLUE(),
-                    );
-                }
-                if resp.on_hover_text(self.i18n.t(m.desc_key())).clicked() {
-                    mode = m;
-                    ui.close_menu();
-                }
-            }
-            if mode != before {
-                self.viewport_settings.lock().unwrap().render_mode = mode;
-            }
-            ui.separator();
-            if ui.add(item(&ctx, Icon::AspectRatio, &self.i18n.t("ed_ts_heading"), "")).clicked() {
-                ui.close_menu();
-                self.go_page(WorkspacePage::Editor);
-                self.editor.show_timeline = true;
-                self.editor.bottom_tab = editor::EditorBottomTab::Timeline;
-                self.editor.show_timeline_settings = true;
-            }
-            if ui.add(item(&ctx, Icon::Palette, &self.i18n.t("page_color"), "Ctrl+5")).clicked() {
-                ui.close_menu();
-                self.go_page(WorkspacePage::Color);
-            }
-            ui.separator();
-            self.export_entries(ui, &ctx, busy);
-        });
-    }
-
-    fn menu_settings(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button(self.i18n.t("menu_settings"), |ui| {
-            if ui.add(item(ctx, Icon::Settings, &self.i18n.t("menu_preferences"), "Ctrl+,")).clicked() {
-                ui.close_menu();
-                self.open_settings(SettingsCategory::General);
-            }
-            let missing = self.missing_tools_count();
-            let tools_lbl = if missing > 0 {
-                format!("{}  ({})", self.i18n.t("menu_paths_tools"), self.i18n.tf("tools_missing_badge", "count", missing))
-            } else {
-                self.i18n.t("menu_paths_tools")
-            };
-            if ui.add(item(ctx, if missing > 0 { Icon::Warning } else { Icon::Build }, &tools_lbl, "")).clicked() {
-                ui.close_menu();
-                self.open_settings(SettingsCategory::PathsAndTools);
-            }
-            ui.separator();
-            let active_theme = theme::index_of(&self.cfg.theme);
-            let mut chosen_theme: Option<usize> = None;
-            ui.menu_image_text_button(
-                icons::image(ctx, Icon::Palette, MENU_ICON, theme::TEXT_PRIMARY()),
-                self.i18n.t("menu_theme"),
-                |ui| {
-                    for (i, def) in theme::THEMES.iter().enumerate() {
-                        if ui.add(check_item(ctx, Icon::Palette, &self.i18n.t(def.name_key), i == active_theme, "")).clicked() {
-                            chosen_theme = Some(i);
-                            ui.close_menu();
-                        }
-                    }
-                },
-            );
-            if let Some(i) = chosen_theme {
-                let id = theme::id_of(i).to_string();
-                if id != self.cfg.theme {
-                    self.cfg.theme = id;
-                    theme::apply_theme(ctx, i);
-                    self.save_config();
-                }
-            }
-            let mut chosen_lang: Option<String> = None;
-            ui.menu_image_text_button(
-                icons::image(ctx, Icon::Translate, MENU_ICON, theme::TEXT_PRIMARY()),
-                self.i18n.t("language_label"),
-                |ui| {
-                    for opt in &self.i18n.available {
-                        let on = opt.code == self.i18n.current_code;
-                        if ui.add(check_item(ctx, Icon::Translate, &opt.label, on, "")).clicked() {
-                            chosen_lang = Some(opt.code.clone());
-                            ui.close_menu();
-                        }
-                    }
-                },
-            );
-            if let Some(code) = chosen_lang {
-                let root = self.root();
-                self.i18n.set_language(&root, &code);
-                self.cfg.language = code;
-                self.save_config();
-            }
-            let mut chosen_scale: Option<f32> = None;
-            ui.menu_image_text_button(
-                icons::image(ctx, Icon::ZoomIn, MENU_ICON, theme::TEXT_PRIMARY()),
-                self.i18n.t("set_ui_scale"),
-                |ui| {
-                    for v in UI_SCALES {
-                        let on = (self.cfg.ui_scale - v).abs() < 0.001;
-                        if ui.add(check_item(ctx, Icon::ZoomIn, &ui_scale_label(&self.i18n, v), on, "")).clicked() {
-                            chosen_scale = Some(v);
-                            ui.close_menu();
-                        }
-                    }
-                },
-            );
-            if let Some(v) = chosen_scale {
-                self.cfg.ui_scale = v;
-                self.save_config();
-            }
-            ui.separator();
-            if ui.add(item(ctx, Icon::Update, &self.i18n.t("btn_auto_update"), "")).clicked() {
-                ui.close_menu();
-                self.open_settings(SettingsCategory::Updates);
-                self.check_for_updates();
-            }
-        });
-    }
-
     fn menu_help(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.menu_button(self.i18n.t("menu_help"), |ui| {
+        submenu(ui, Icon::Help, self.i18n.t("menu_help"), |ui| {
             if ui.add(item(ctx, Icon::Keyboard, &self.i18n.t("menu_shortcuts"), "F1")).clicked() {
                 self.show_shortcuts = true;
                 ui.close_menu();
@@ -599,7 +549,7 @@ impl StudioApp {
                 ctx.open_url(egui::OpenUrl::new_tab("https://ko-fi.com/vixcho"));
             }
             ui.separator();
-            if ui.add(item(ctx, Icon::Favorite, &self.i18n.t("menu_credits"), "")).clicked() {
+            if ui.add(item(ctx, Icon::Groups, &self.i18n.t("menu_credits"), "")).clicked() {
                 self.show_credits = true;
                 ui.close_menu();
             }
@@ -610,9 +560,8 @@ impl StudioApp {
         });
     }
 
-    /// Bottom status bar: progress + status (left); project, console toggle,
-    /// version / update and missing-tools badges (right). The console log
-    /// expands above it.
+    /// Slim bottom status bar: job progress + status (left); console toggle
+    /// and version (right). The console log opens above it as a drawer.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw_status_bar(
         &mut self,
@@ -622,89 +571,95 @@ impl StudioApp {
         progress: Option<f32>,
         progress_label: &str,
         logs: &[String],
-        update_avail: Option<String>,
-        checking_upd: bool,
+        _update_avail: Option<String>,
+        _checking_upd: bool,
     ) {
-        egui::TopBottomPanel::bottom("status_bar")
-            .frame(
-                egui::Frame::none()
-                    .fill(theme::BG_PANEL())
-                    .inner_margin(egui::Margin::symmetric(10.0, 3.0))
-                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
-            )
-            .show(ctx, |ui| {
-                if self.logs_expanded || busy {
+        if self.logs_expanded {
+            egui::TopBottomPanel::bottom("console_drawer")
+                .resizable(true)
+                .default_height(180.0)
+                .height_range(90.0..=420.0)
+                .frame(
+                    egui::Frame::none()
+                        .fill(theme::BG_INPUT())
+                        .inner_margin(egui::Margin::symmetric(space::MD, space::SM))
+                        .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add(icons::image(ctx, Icon::Terminal, size::ICON, theme::TEXT_MUTED()));
+                        ui.label(theme::strong(self.i18n.t("logs_toggle")));
+                        ui_kit::badge(ui, &logs.len().to_string(), ui_kit::Tone::Neutral);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui_kit::icon_button_sm(ui, Icon::Close, &self.i18n.t("btn_close")).clicked() {
+                                self.logs_expanded = false;
+                            }
+                        });
+                    });
                     egui::ScrollArea::vertical()
-                        .max_height(130.0)
+                        .auto_shrink([false, false])
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             for line in logs {
-                                ui.monospace(egui::RichText::new(line).small().color(theme::TEXT_MUTED()));
+                                ui.label(egui::RichText::new(line).font(theme::font_mono_compact()).color(theme::TEXT_MUTED()));
                             }
                         });
-                    ui.separator();
-                }
-                ui.horizontal(|ui| {
+                });
+        }
+        egui::TopBottomPanel::bottom("status_bar")
+            .exact_height(size::STATUS_BAR)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::BG_PANEL())
+                    .inner_margin(egui::Margin::symmetric(space::MD, 0.0))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    ui.spacing_mut().item_spacing.x = space::SM;
                     if busy {
-                        ui.spinner();
+                        ui.add(egui::Spinner::new().size(size::ICON - 2.0).color(theme::ACCENT_BLUE()));
                         if let Some(p) = progress {
                             let pct = (p.clamp(0.0, 1.0) * 100.0).round() as u32;
-                            let bar_text = if progress_label.is_empty() {
+                            ui.add(
+                                egui::ProgressBar::new(p.clamp(0.0, 1.0))
+                                    .desired_width(160.0)
+                                    .desired_height(6.0)
+                                    .fill(theme::ACCENT_BLUE())
+                                    .rounding(theme::radius::PILL),
+                            );
+                            let lbl = if progress_label.is_empty() {
                                 format!("{pct}%")
                             } else {
                                 format!("{pct}% · {progress_label}")
                             };
-                            ui.add(
-                                egui::ProgressBar::new(p.clamp(0.0, 1.0))
-                                    .desired_width(240.0)
-                                    .text(bar_text)
-                                    .animate(true),
-                            );
+                            ui.label(egui::RichText::new(lbl).font(theme::font_caption()).color(theme::TEXT_PRIMARY()));
                         }
+                    } else {
+                        ui_kit::status_dot(ui, ui_kit::Tone::Success);
                     }
-                    ui.add(egui::Label::new(egui::RichText::new(status).color(theme::TEXT_MUTED())).truncate());
+                    ui.add(egui::Label::new(egui::RichText::new(status).font(theme::font_caption()).color(theme::TEXT_MUTED())).truncate());
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let ver = egui::Button::new(
-                            egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).color(theme::ACCENT_BLUE()),
+                        ui.spacing_mut().item_spacing.x = space::XS;
+                        let ver = egui::Label::new(
+                            egui::RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
+                                .font(theme::font_caption())
+                                .color(theme::TEXT_MUTED()),
                         )
-                        .frame(false);
+                        .sense(egui::Sense::click());
                         if ui.add(ver).on_hover_text(self.i18n.t("set_cat_patch_notes")).clicked() {
                             self.open_settings(SettingsCategory::PatchNotes);
                         }
-                        if let Some(ref new_v) = update_avail {
-                            let lbl = format!("{} v{}", self.i18n.t("btn_auto_update"), new_v);
-                            if ui
-                                .add_enabled(!checking_upd, icons::accent_button(ctx, Icon::Update, &lbl))
-                                .on_hover_text(self.i18n.t("upd_toolbar_tip"))
-                                .clicked()
-                            {
-                                self.open_settings(SettingsCategory::Updates);
-                                self.check_for_updates();
-                            }
-                        }
-                        let missing = self.missing_tools_count();
-                        if missing > 0 {
-                            let lbl = self.i18n.tf("tools_missing_badge", "count", missing);
-                            if ui.add(icons::accent_button(ctx, Icon::Warning, &lbl)).clicked() {
-                                self.open_settings(SettingsCategory::PathsAndTools);
-                            }
-                        }
-                        ui.separator();
+                        ui_kit::toolbar_divider(ui);
                         let console = format!("{} ({})", self.i18n.t("logs_toggle"), logs.len());
-                        if ui.add(icons::toggle_button(ctx, self.logs_expanded, Icon::Terminal, &console)).clicked() {
+                        let b = ui_kit::Btn::ghost(console)
+                            .icon(Icon::Terminal)
+                            .small()
+                            .selected(self.logs_expanded);
+                        if ui.add(b).clicked() {
                             self.logs_expanded = !self.logs_expanded;
                         }
-                        ui.separator();
-                        let project = self
-                            .editor_project_path
-                            .as_ref()
-                            .and_then(|p| p.file_name())
-                            .and_then(|s| s.to_str())
-                            .map(str::to_string)
-                            .unwrap_or_else(|| self.i18n.t("status_unsaved_project"));
-                        ui.label(egui::RichText::new(project).color(theme::TEXT_MUTED()));
-                        ui.add(icons::image(ctx, Icon::Article, 14.0, theme::TEXT_MUTED()));
                     });
                 });
             });

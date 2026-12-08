@@ -1395,5 +1395,7 @@
   "me_plain_done": "Cuerpo liso hecho: equipo quitado, ropa alisada y rellenada. Deshaz (Ctrl+Z) paso a paso si hace falta.",
   "me_plain_loose": "Seleccionar piezas sueltas de ropa ({count})",
   "me_plain_loose_tip": "Bolsillos, correas, cartucheras, botones… modelados como capas aparte sobre las secciones con ropa. Se seleccionan para que las revises; luego Supr (o X) las quita.",
-  "me_plain_loose_done": "{count} triángulos seleccionados: pulsa Supr (o X) para quitarlos."
+  "me_plain_loose_done": "{count} triángulos seleccionados: pulsa Supr (o X) para quitarlos.",
+  "btn_close": "Cerrar",
+  "menu_main": "Menú"
 }

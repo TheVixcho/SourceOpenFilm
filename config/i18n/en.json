@@ -1395,5 +1395,7 @@
   "me_plain_done": "Plain body made: gear removed, clothing smoothed and filled. Undo (Ctrl+Z) step by step if needed.",
   "me_plain_loose": "Select loose clothing pieces ({count})",
   "me_plain_loose_tip": "Pockets, straps, pouches, buttons… modelled as separate shells on the clothed sections. They get selected so you can check them, then Delete (or X) removes them.",
-  "me_plain_loose_done": "{count} triangles selected: press Delete (or X) to remove them."
+  "me_plain_loose_done": "{count} triangles selected: press Delete (or X) to remove them.",
+  "btn_close": "Close",
+  "menu_main": "Menu"
 }

@@ -31,7 +31,7 @@ static SHOT: StdMutex<Option<Shot>> = StdMutex::new(None);
 
 /// Whether a dev shot run is active (autosave is skipped then).
 pub(crate) fn active() -> bool {
-    std::env::var_os("SOF_SHOT").is_some()
+    std::env::var_os("SOF_SHOT").is_some() || crate::app::ui_shot::active()
 }
 
 fn default_cams() -> &'static str {

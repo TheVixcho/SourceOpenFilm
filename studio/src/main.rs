@@ -628,6 +628,7 @@ pub(crate) fn vpk_entry_matches_filter(entry: &str, kind: &VpkFilterKind) -> boo
 
 impl StudioApp {
     pub(crate) fn new(cc: &eframe::CreationContext<'_>, mut cfg: PathsConfig) -> Self {
+        theme::install_fonts(&cc.egui_ctx);
         theme::apply_theme(&cc.egui_ctx, theme::index_of(&cfg.theme));
         if cfg.deadlock_dir.is_empty() {
             cfg.deadlock_dir = Path::new(&cfg.deadlock_vpk)
@@ -780,7 +781,9 @@ impl StudioApp {
 fn main() -> eframe::Result<()> {
     let cfg = load_paths_config();
     let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1380.0, 880.0])
+        .with_inner_size([1480.0, 920.0])
+        .with_min_inner_size([1100.0, 680.0])
+        .with_maximized(true)
         .with_title("SourceOpenFilm");
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(icon);
