@@ -20,8 +20,7 @@ pub(super) fn prop_slider_log(
     suffix: &str,
 ) -> egui::Response {
     ui_kit::property_row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 2.5).max(size::CONTROL * 2.0);
-        ui.add(egui::Slider::new(value, range).logarithmic(true).suffix(suffix))
+        ui_kit::fit_slider(ui, egui::Slider::new(value, range).logarithmic(true).suffix(suffix))
     })
 }
 

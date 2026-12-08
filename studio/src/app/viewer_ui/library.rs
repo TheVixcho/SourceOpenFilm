@@ -143,6 +143,7 @@ impl StudioApp {
     }
 
     pub(crate) fn draw_library_tab(&mut self, ui: &mut egui::Ui) {
+        let bottom = ui.available_rect_before_wrap().bottom();
         let default_w = (ui.available_width() * 0.45).clamp(size::SIDE_PANEL, size::SIDE_PANEL_MAX);
         ui_kit::side_panel("viewer_lib_inspector", egui::panel::Side::Right)
             .default_width(default_w)
@@ -150,9 +151,11 @@ impl StudioApp {
                 // Independent 3D preview (separate from the Editor).
                 self.draw_preview_viewport(ui);
             });
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().inner_margin(egui::Margin { right: space::MD, ..Default::default() }))
-            .show_inside(ui, |ui| self.draw_library_list(ui));
+        ui_kit::central_in(ui, bottom, |ui| {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::none().inner_margin(egui::Margin { right: space::MD, ..Default::default() }))
+                .show_inside(ui, |ui| self.draw_library_list(ui));
+        });
     }
 
     /// Centre of the Library: search, category chips and the asset list.

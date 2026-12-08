@@ -131,8 +131,7 @@ pub fn stylized_style_bar(ui: &mut egui::Ui, st: &mut StylizedStyle, i18n: &I18n
     ui_kit::prop_slider(ui, &prop_label(i18n, "st_detail_lines"), &mut st.detail_lines, 0.0..=1.0)
         .on_hover_text(i18n.t("st_detail_lines_tip"));
     ui_kit::property_row(ui, &prop_label(i18n, "st_cel_bands"), |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
-        ui.add(egui::Slider::new(&mut st.cel_bands, 2.0..=5.0).step_by(1.0).max_decimals(0))
+        ui_kit::fit_slider(ui, egui::Slider::new(&mut st.cel_bands, 2.0..=5.0).step_by(1.0).max_decimals(0))
     });
     ui_kit::prop_slider(ui, &prop_label(i18n, "st_paper_wash"), &mut st.paper_wash, 0.0..=1.0);
     ui.add_space(space::XS);
@@ -184,8 +183,7 @@ pub fn deadlock_graphics_controls(ui: &mut egui::Ui, st: &mut DeadlockStyle, i18
     ui_kit::prop_slider(ui, &prop_label(i18n, "dl_light_wrap"), &mut st.light_wrap, 0.5..=1.0);
     ui_kit::prop_slider(ui, &prop_label(i18n, "dl_pbr_blend"), &mut st.diffuse_pbr_blend, 0.0..=1.0);
     ui_kit::property_row(ui, &prop_label(i18n, "dl_spec_steps"), |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
-        ui.add(egui::Slider::new(&mut st.spec_steps, 1.0..=6.0).step_by(1.0).max_decimals(0))
+        ui_kit::fit_slider(ui, egui::Slider::new(&mut st.spec_steps, 1.0..=6.0).step_by(1.0).max_decimals(0))
     });
     ui_kit::prop_slider(ui, &prop_label(i18n, "dl_spec_strength"), &mut st.spec_strength, 0.0..=1.0);
     ui_kit::prop_slider(ui, &prop_label(i18n, "dl_spec_tint"), &mut st.spec_tint, 0.0..=1.0);

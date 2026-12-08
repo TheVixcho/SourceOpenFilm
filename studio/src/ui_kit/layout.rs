@@ -146,8 +146,11 @@ pub fn toolbar<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .fill(theme::BG_PANEL())
         .inner_margin(egui::Margin::symmetric(space::SM, space::XS))
         .show(ui, |ui| {
-            ui.set_min_height(size::TOOLBAR - space::XS * 2.0);
-            ui.horizontal_centered(|ui| {
+            // A fixed-height row: `horizontal_centered` would take all the
+            // height left and push whatever follows (the viewport) down.
+            let h = size::TOOLBAR - space::XS * 2.0;
+            ui.allocate_ui_with_layout(Vec2::new(ui.available_width(), h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.set_min_height(h);
                 ui.spacing_mut().item_spacing.x = space::XS;
                 add(ui)
             })
@@ -217,4 +220,16 @@ pub fn centered_column<R>(ui: &mut Ui, max_width: f32, add: impl FnOnce(&mut Ui)
         .inner
     })
     .inner
+}
+
+/// Runs `add` in the space left after a side panel, but no lower than
+/// `bottom` (the page's bottom edge read before the side panel was shown).
+///
+/// A side panel whose content is taller than the page stretches the parent
+/// `Ui`, so a central panel added after it would reach below the page and
+/// draw over the status bar.
+pub fn central_in<R>(ui: &mut Ui, bottom: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let r = ui.available_rect_before_wrap();
+    let r = egui::Rect::from_min_max(r.min, egui::pos2(r.max.x, bottom.min(r.max.y).max(r.min.y)));
+    ui.allocate_new_ui(egui::UiBuilder::new().max_rect(r), add).inner
 }

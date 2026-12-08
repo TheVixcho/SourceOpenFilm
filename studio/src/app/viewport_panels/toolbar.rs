@@ -167,7 +167,6 @@ pub(super) fn viewer_transport(ui: &mut egui::Ui, i18n: &I18n, vp: &mut Viewport
         }
         ui_kit::toolbar_divider(ui);
         let dur = vp.anim_duration.max(0.01);
-        ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 3.0).max(size::CONTROL * 2.0);
-        ui.add(egui::Slider::new(&mut vp.current_time, 0.0..=dur).suffix("s").max_decimals(2));
+        ui_kit::fit_slider(ui, egui::Slider::new(&mut vp.current_time, 0.0..=dur).suffix("s").max_decimals(2));
     });
 }

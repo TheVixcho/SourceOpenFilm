@@ -8,7 +8,6 @@ use crate::ui_kit;
 use std::ops::RangeInclusive;
 
 /// Width left for the value box next to an inspector slider.
-const VALUE_W: f32 = size::CONTROL * 2.0;
 
 /// Property-row label from an i18n key, without the trailing colon that the
 /// older inline labels carried ("Name:" -> "Name").
@@ -26,8 +25,7 @@ pub(super) fn slider_row(
     suffix: &str,
 ) -> egui::Response {
     ui_kit::property_row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - VALUE_W).max(VALUE_W);
-        ui.add(egui::Slider::new(value, range).max_decimals(decimals).suffix(suffix))
+        ui_kit::fit_slider(ui, egui::Slider::new(value, range).max_decimals(decimals).suffix(suffix))
     })
 }
 

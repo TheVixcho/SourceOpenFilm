@@ -45,8 +45,7 @@ pub fn prop_slider<N: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<N>,
 ) -> Response {
     property_row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 64.0).max(60.0);
-        ui.add(egui::Slider::new(value, range))
+        fit_slider(ui, egui::Slider::new(value, range))
     })
 }
 
@@ -59,8 +58,7 @@ pub fn prop_slider_suffix<N: egui::emath::Numeric>(
     suffix: &str,
 ) -> Response {
     property_row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - 80.0).max(60.0);
-        ui.add(egui::Slider::new(value, range).suffix(suffix))
+        fit_slider(ui, egui::Slider::new(value, range).suffix(suffix))
     })
 }
 
@@ -142,4 +140,24 @@ pub fn prop_combo<R>(
             .show_ui(ui, add_contents)
             .inner
     })
+}
+
+/// Adds `slider` so that it fills exactly the width left in the row.
+///
+/// A slider's total width is its track plus the value box, and the box grows
+/// with the text ("0.0600 m"). Reserving a fixed guess for it makes rows a
+/// few points too wide, and a resizable side panel takes its content's width,
+/// so it would grow every frame. This measures what the value box took and
+/// reserves that (plus a margin) from the next frame on.
+pub fn fit_slider(ui: &mut Ui, slider: egui::Slider<'_>) -> Response {
+    let id = ui.id().with(("fit_slider", ui.next_auto_id()));
+    let reserve: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(size::CONTROL * 3.0);
+    let track = (ui.available_width() - reserve).max(size::CONTROL);
+    ui.spacing_mut().slider_width = track;
+    let r = ui.add(slider);
+    let used = r.rect.width() - track + space::SM;
+    if used.is_finite() && (used - reserve).abs() > 0.5 {
+        ui.data_mut(|d| d.insert_temp(id, used.max(0.0)));
+    }
+    r
 }

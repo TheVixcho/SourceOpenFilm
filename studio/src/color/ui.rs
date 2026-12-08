@@ -893,8 +893,7 @@ pub fn video_fx_panel(ui: &mut egui::Ui, vp: &mut crate::viewport3d::ViewportSet
     let changed = std::cell::Cell::new(false);
     let slider = |ui: &mut egui::Ui, key: &str, val: &mut f32, range: std::ops::RangeInclusive<f32>| {
         let r = ui_kit::property_row(ui, &i18n.t(key), |ui| {
-            ui.spacing_mut().slider_width = (ui.available_width() - ui.spacing().interact_size.x - space::SM).max(size::CONTROL);
-            ui.add(egui::Slider::new(val, range).max_decimals(2))
+            ui_kit::fit_slider(ui, egui::Slider::new(val, range).max_decimals(2))
         });
         if r.changed() {
             changed.set(true);

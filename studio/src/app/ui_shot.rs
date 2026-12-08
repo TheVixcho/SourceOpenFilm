@@ -6,6 +6,7 @@
 //! * `SOF_UI_SHOT_ONLY=editor,settings` keeps only states whose name contains
 //!   one of the comma-separated words.
 //! * `SOF_UI_SHOT_THEME=light` captures with another theme.
+//! * `SOF_UI_SHOT_SETTLE=200` waits that many frames per state (slow loads).
 //!
 //! The Editor autosave is skipped while it runs (see `dev_shot::active`).
 
@@ -31,6 +32,10 @@ pub(crate) fn active() -> bool {
 
 /// Frames to let a state settle (layout, lazy textures) before capturing.
 const SETTLE_FRAMES: u32 = 24;
+
+fn settle_frames() -> u32 {
+    std::env::var("SOF_UI_SHOT_SETTLE").ok().and_then(|v| v.parse().ok()).unwrap_or(SETTLE_FRAMES)
+}
 
 const ALL_STATES: &[&str] = &[
     "home",
@@ -198,7 +203,7 @@ impl StudioApp {
             return;
         }
         shot.frames += 1;
-        if shot.frames >= SETTLE_FRAMES {
+        if shot.frames >= settle_frames() {
             shot.waiting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
         }

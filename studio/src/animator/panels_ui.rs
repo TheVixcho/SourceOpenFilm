@@ -278,8 +278,7 @@ pub(super) fn draw_facial_subtab(
         .default_open(false)
         .show(ui, |ui| {
             ui_kit::property_row(ui, &i18n.t("an_preset_intensity"), |ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
-                ui.add(
+                ui_kit::fit_slider(ui, 
                     egui::Slider::new(&mut st.face_preset_intensity, 0.25..=1.50)
                         .custom_formatter(|v, _| format!("{}%", (v * 100.0).round() as i32)),
                 );

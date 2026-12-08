@@ -136,8 +136,7 @@ pub(super) fn row_text(ui: &mut egui::Ui, title: &str, meta: Option<&str>, stron
 /// Slider in a property row (fills the row; the caller configures the slider).
 pub(super) fn slider_row(ui: &mut egui::Ui, label: &str, slider: egui::Slider<'_>) -> egui::Response {
     ui_kit::property_row(ui, label, |ui| {
-        ui.spacing_mut().slider_width = (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
-        ui.add(slider)
+        ui_kit::fit_slider(ui, slider)
     })
 }
 

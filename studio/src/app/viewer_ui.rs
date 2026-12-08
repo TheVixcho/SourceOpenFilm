@@ -464,12 +464,18 @@ impl StudioApp {
         .into_iter()
         .map(|(t, ic, k)| ui_kit::Tab::new(t, ic, self.i18n.t(k)))
         .collect();
-        ui.horizontal(|ui| {
-            if let Some(t) = ui_kit::compact_tabs(ui, "viewer_tabs", Some(self.viewer_tab), &tabs) {
-                self.viewer_tab = t;
-            }
+        // The page runs edge to edge: give it the same inset as the other
+        // pages and keep every child (virtualised lists included) inside it.
+        let rect = ui.available_rect_before_wrap().shrink2(egui::vec2(space::MD, space::SM));
+        ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
+            ui.set_clip_rect(rect.intersect(ui.clip_rect()));
+            ui.horizontal(|ui| {
+                if let Some(t) = ui_kit::compact_tabs(ui, "viewer_tabs", Some(self.viewer_tab), &tabs) {
+                    self.viewer_tab = t;
+                }
+            });
+            ui.add_space(space::SM);
+            self.draw_viewer_page(ui, busy);
         });
-        ui.add_space(space::SM);
-        self.draw_viewer_page(ui, busy);
     }
 }

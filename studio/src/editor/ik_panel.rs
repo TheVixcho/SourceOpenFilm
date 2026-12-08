@@ -140,9 +140,7 @@ pub(super) fn draw_ik_panel(ui: &mut egui::Ui, ed: &mut EditorState, limbs: &[Li
                 ui.indent(("ik_detail", &pose.id), |ui| {
                     let s = egui::Slider::new(&mut k.blend, 0.0..=1.0);
                     changed |= ui_kit::property_row(ui, &i18n.t("pnl_ik_blend"), |ui| {
-                        ui.spacing_mut().slider_width =
-                            (ui.available_width() - size::CONTROL * 2.0).max(size::CONTROL * 2.0);
-                        ui.add(s)
+                        ui_kit::fit_slider(ui, s)
                     })
                     .changed();
                     changed |= ui_kit::prop_vec3(ui, &i18n.t("ik_target"), &mut k.target, 0.005);

@@ -3480,7 +3480,7 @@ dependencies = [
 
 [[package]]
 name = "sourceopenfilm"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "block_compression",
  "eframe",
