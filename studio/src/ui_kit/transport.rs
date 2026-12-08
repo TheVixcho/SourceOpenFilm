@@ -32,16 +32,18 @@ pub struct TransportOpts {
 pub fn transport(ui: &mut Ui, i18n: &I18n, playing: bool, opts: TransportOpts) -> TransportAction {
     let mut act = TransportAction::None;
     ui.spacing_mut().item_spacing.x = space::XXS;
-    let mut b = |ui: &mut Ui, icon: Icon, tip: &str, a: TransportAction| {
-        if ui.add(Btn::icon_only(Variant::Ghost, icon).small().tooltip(i18n.t(tip))).clicked() {
-            act = a;
-        }
+    let b = |ui: &mut Ui, icon: Icon, tip: &str| {
+        ui.add(Btn::icon_only(Variant::Ghost, icon).small().tooltip(i18n.t(tip))).clicked()
     };
-    if opts.show_keys {
-        b(ui, Icon::KeyboardArrowLeft, "tr_prev_key", TransportAction::PrevKey);
+    if opts.show_keys && b(ui, Icon::KeyboardArrowLeft, "tr_prev_key") {
+        act = TransportAction::PrevKey;
     }
-    b(ui, Icon::FirstPage, "tl_first_frame", TransportAction::ToStart);
-    b(ui, Icon::ChevronLeft, "tl_prev_frame", TransportAction::PrevFrame);
+    if b(ui, Icon::FirstPage, "tl_first_frame") {
+        act = TransportAction::ToStart;
+    }
+    if b(ui, Icon::ChevronLeft, "tl_prev_frame") {
+        act = TransportAction::PrevFrame;
+    }
     let (icon, tip) = if playing { (Icon::Pause, "tr_pause") } else { (Icon::PlayArrow, "tr_play") };
     if ui
         .add(Btn::icon_only(Variant::Primary, icon).small().tooltip(format!("{}  ·  Space", i18n.t(tip))))
@@ -49,13 +51,17 @@ pub fn transport(ui: &mut Ui, i18n: &I18n, playing: bool, opts: TransportOpts) -
     {
         act = TransportAction::PlayPause;
     }
-    b(ui, Icon::ChevronRight, "tl_next_frame", TransportAction::NextFrame);
-    b(ui, Icon::LastPage, "tl_last_frame", TransportAction::ToEnd);
-    if opts.show_stop {
-        b(ui, Icon::Stop, "tl_stop", TransportAction::Stop);
+    if b(ui, Icon::ChevronRight, "tl_next_frame") {
+        act = TransportAction::NextFrame;
     }
-    if opts.show_keys {
-        b(ui, Icon::KeyboardArrowRight, "tr_next_key", TransportAction::NextKey);
+    if b(ui, Icon::LastPage, "tl_last_frame") {
+        act = TransportAction::ToEnd;
+    }
+    if opts.show_stop && b(ui, Icon::Stop, "tl_stop") {
+        act = TransportAction::Stop;
+    }
+    if opts.show_keys && b(ui, Icon::KeyboardArrowRight, "tr_next_key") {
+        act = TransportAction::NextKey;
     }
     ui.spacing_mut().item_spacing.x = space::SM;
     act
