@@ -1397,5 +1397,9 @@
   "me_plain_loose_tip": "Pockets, straps, pouches, buttons… modelled as separate shells on the clothed sections. They get selected so you can check them, then Delete (or X) removes them.",
   "me_plain_loose_done": "{count} triangles selected: press Delete (or X) to remove them.",
   "btn_close": "Close",
-  "menu_main": "Menu"
+  "menu_main": "Menu",
+  "tr_play": "Play",
+  "tr_pause": "Pause",
+  "tr_prev_key": "Previous keyframe",
+  "tr_next_key": "Next keyframe"
 }

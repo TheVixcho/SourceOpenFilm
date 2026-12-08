@@ -36,6 +36,7 @@ app: flat surfaces, one accent, consistent sizes, no ad-hoc styling.
 | Help text | `ui_kit::hint(ui, text)`; notes/warnings: `callout(ui, Tone, Icon, text)` |
 | Status | `badge(ui, text, Tone)`, `status_dot(ui, Tone)`, empty lists: `empty_state(ui, Icon, title, body)` |
 | Over 3D viewports / canvases | `overlay_pill(ui, anchor, Align2, icon, text, Tone)`, `overlay_stack(..)` |
+| Playback controls | `ui_kit::transport(ui, i18n, playing, TransportOpts { show_stop, show_keys })` → `TransportAction`, then `ui_kit::timecode(ui, frame, total, fps)` |
 | Toolbars | `ui_kit::toolbar(ui, |ui| ..)` + `toolbar_divider(ui)` |
 | Page structure | `page_header(ui, Icon, title, subtitle, |ui| actions)`, `side_panel(id, Side)` (resizable, themed), `central_frame(margin)`, `centered_column(ui, max_w, ..)` |
 | Modal dialog | `ui_kit::sheet(ctx, id, title, &mut open, width, |ui| ..)` (replaces floating `egui::Window`s) |

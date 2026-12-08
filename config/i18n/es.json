@@ -1397,5 +1397,9 @@
   "me_plain_loose_tip": "Bolsillos, correas, cartucheras, botones… modelados como capas aparte sobre las secciones con ropa. Se seleccionan para que las revises; luego Supr (o X) las quita.",
   "me_plain_loose_done": "{count} triángulos seleccionados: pulsa Supr (o X) para quitarlos.",
   "btn_close": "Cerrar",
-  "menu_main": "Menú"
+  "menu_main": "Menú",
+  "tr_play": "Reproducir",
+  "tr_pause": "Pausa",
+  "tr_prev_key": "Keyframe anterior",
+  "tr_next_key": "Keyframe siguiente"
 }

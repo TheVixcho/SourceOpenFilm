@@ -11,6 +11,7 @@
 //! | [`list`] | [`list_row`] |
 //! | [`feedback`] | [`Tone`], [`hint`], [`badge`], [`empty_state`], [`overlay_pill`], [`status_dot`] |
 //! | [`sheet`] | [`sheet`] (modal dialog with scrim) |
+//! | [`transport`] | [`transport()`], [`timecode`] (playback controls for every timeline) |
 
 #![allow(dead_code)]
 
@@ -24,6 +25,7 @@ pub mod list;
 pub mod props;
 pub mod sheet;
 pub mod tabs;
+pub mod transport;
 
 #[allow(unused_imports)]
 pub use buttons::*;
@@ -41,3 +43,5 @@ pub use props::*;
 pub use sheet::*;
 #[allow(unused_imports)]
 pub use tabs::*;
+#[allow(unused_imports)]
+pub use transport::*;
