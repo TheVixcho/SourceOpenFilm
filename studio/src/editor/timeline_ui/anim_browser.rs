@@ -73,11 +73,14 @@ pub(in crate::editor) fn draw_editor_anim_browser(
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = space::MD;
-        ui.allocate_ui(Vec2::new(list_w, body_h), |ui| {
+        // Each column stacks top-down: a plain `allocate_ui` would inherit
+        // this row's left-to-right layout and lay the tile rows side by side.
+        let column = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(Vec2::new(list_w, body_h), column, |ui| {
             ui.set_min_size(Vec2::new(list_w, body_h));
             draw_anim_grid(ui, ed, &filtered, list_w, body_h, i18n, fps);
         });
-        ui.allocate_ui(Vec2::new(preview_w, body_h), |ui| {
+        ui.allocate_ui_with_layout(Vec2::new(preview_w, body_h), column, |ui| {
             draw_preview_panel(ui, ed, preview_w, body_h, i18n, fps);
         });
     });

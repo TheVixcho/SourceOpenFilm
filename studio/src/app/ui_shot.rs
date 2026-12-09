@@ -59,6 +59,7 @@ const ALL_STATES: &[&str] = &[
     "editor_camera",
     "editor_effects",
     "editor_audio",
+    "editor_animations",
     "color",
     "export",
     "settings_general",
@@ -73,6 +74,7 @@ const ALL_STATES: &[&str] = &[
 impl StudioApp {
     fn ui_shot_apply(&mut self, state: &str) {
         self.show_settings = false;
+        self.editor.bottom_tab = crate::editor::EditorBottomTab::Timeline;
         let page = match state {
             s if s.starts_with("home") => WorkspacePage::Home,
             s if s.starts_with("viewer") => WorkspacePage::Viewer,
@@ -105,6 +107,7 @@ impl StudioApp {
             "editor_camera" => self.editor.sub_tab = EditorSubTab::Camera,
             "editor_effects" => self.editor.sub_tab = EditorSubTab::Effects,
             "editor_audio" => self.editor.sub_tab = EditorSubTab::Audio,
+            "editor_animations" => self.editor.bottom_tab = crate::editor::EditorBottomTab::Animations,
             s if s.starts_with("settings") => {
                 self.show_settings = true;
                 self.settings_cat = match s {
