@@ -142,11 +142,31 @@ jobs:
             (cd dist && 7z a -tzip "../out/${PKG}.zip" "${PKG}")
           fi
 
+      # Windows: an installer is the download for users. The zip is still
+      # built and published because the built-in Auto-Updater downloads it.
+      - name: Build Windows installer (Inno Setup)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          $ver = (Select-String -Path studio/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $stage = (Resolve-Path "dist/SourceOpenFilm-${{ matrix.platform }}").Path
+          $out = (Resolve-Path "out").Path
+          & $iscc "/DAppVersion=$ver" "/DStageDir=$stage" "/DOutDir=$out" packaging/windows/sourceopenfilm.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem out
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: SourceOpenFilm-${{ matrix.platform }}
-          path: out/SourceOpenFilm-${{ matrix.platform }}.${{ matrix.archive_ext }}
+          path: |
+            out/SourceOpenFilm-${{ matrix.platform }}.${{ matrix.archive_ext }}
+            out/SourceOpenFilm-${{ matrix.platform }}-setup.exe
+          if-no-files-found: error
           retention-days: 14
 
   publish-release:
@@ -213,10 +233,12 @@ jobs:
               | grep -v -E '^(Co-Authored-By|Signed-off-by):' || true
             echo
             echo "## Downloads (x64)"
-            echo "- **Windows x64:** \`SourceOpenFilm-windows-x64.zip\`"
+            echo "- **Windows x64:** \`SourceOpenFilm-windows-x64-setup.exe\` (installer; no admin rights needed)"
             echo "- **Linux x64:** \`SourceOpenFilm-linux-x64.tar.gz\`"
+            echo "- \`SourceOpenFilm-windows-x64.zip\` is used by the built-in Auto-Updater; you do not need to download it."
             echo
-            echo "Extract the archive, place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` and run \`sourceopenfilm\` (\`sourceopenfilm.exe\` on Windows)."
+            echo "**Windows:** run the installer, then place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` in the install folder (\`%LOCALAPPDATA%\\Programs\\SourceOpenFilm\` by default)."
+            echo "**Linux:** extract the archive, place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` and run \`sourceopenfilm\`."
           } > release_notes.md
 
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
@@ -224,7 +246,7 @@ jobs:
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           cat release_notes.md
-          (cd artifacts && sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd artifacts && sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip SourceOpenFilm-windows-x64-setup.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Publish on GitHub
         uses: softprops/action-gh-release@v2
@@ -238,5 +260,6 @@ jobs:
           make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: |
             artifacts/SourceOpenFilm-linux-x64.tar.gz
+            artifacts/SourceOpenFilm-windows-x64-setup.exe
             artifacts/SourceOpenFilm-windows-x64.zip
             artifacts/SHA256SUMS.txt
