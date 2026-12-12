@@ -52,10 +52,9 @@ pub fn mod_slug(name: &str) -> String {
 
 /// Packages to take textures from, in priority order.
 fn source_packages(root: &Path, glb: &Path) -> Result<(Vec<PathBuf>, Option<PathBuf>), String> {
-    let base = root.join("vpk_mirror/game/citadel/pak01_dir.vpk");
-    if !base.is_file() {
-        return Err("Clone the Deadlock VPK first (Viewer → VPK Sources).".into());
-    }
+    let Some(base) = crate::game_source::base_vpk(root) else {
+        return Err("No Deadlock game files: set your Deadlock folder (Home or Settings → Paths).".into());
+    };
     let mut pkgs = Vec::new();
     let mut skin_mod = None;
     if let Some(meta) = glb.parent().map(|d| d.join("skin.json")).filter(|p| p.is_file()) {
@@ -104,7 +103,7 @@ fn list_vtex(cli: &Path, game: Option<&Path>, pkg: &Path) -> Result<HashMap<Stri
 }
 
 pub(crate) fn safe_dir(root: &Path, p: &Path) -> Result<(), String> {
-    let bad = p.components().any(|c| c.as_os_str().to_string_lossy().eq_ignore_ascii_case("steamapps"));
+    let bad = crate::game_source::is_under_steamapps(p);
     if bad || !p.starts_with(root) {
         return Err(format!("Safety block: refusing to write outside the project: {}", p.display()));
     }
@@ -139,8 +138,8 @@ pub fn export_mod(job: &ModExportJob, progress: &dyn Fn(f32, &str)) -> Result<Mo
         return Err("No edited textures: change a texture in Composition → Textures first.".into());
     }
     let (pkgs, skin_mod) = source_packages(&job.root, &job.glb)?;
-    let game = job.root.join("vpk_mirror/game/citadel");
-    let game = Some(game.as_path());
+    let game = crate::game_source::citadel_dir(&job.root);
+    let game = game.as_deref();
     let _ = std::fs::remove_dir_all(&stage);
     std::fs::create_dir_all(&stage).map_err(|e| e.to_string())?;
 

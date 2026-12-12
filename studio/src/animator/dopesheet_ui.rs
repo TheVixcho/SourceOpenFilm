@@ -236,6 +236,7 @@ pub fn draw_animator_timeline(
             };
 
             if response.drag_started_by(egui::PointerButton::Primary) {
+                st.key_stash = Default::default();
                 let press = ui
                     .input(|i| i.pointer.press_origin())
                     .or_else(|| response.interact_pointer_pos());
@@ -300,8 +301,7 @@ pub fn draw_animator_timeline(
                         AnimatorTimelineDrag::MoveFacialKey { cur_frame, pose } => {
                             let new_f = x_to_frame(pos.x).round().clamp(1.0, total_f) as i32;
                             if new_f != cur_frame {
-                                st.facial_keyframes.remove(&cur_frame);
-                                st.facial_keyframes.insert(new_f, pose);
+                                st.move_facial_key_step(cur_frame, new_f);
                                 st.timeline_drag = AnimatorTimelineDrag::MoveFacialKey {
                                     cur_frame: new_f,
                                     pose,
@@ -317,10 +317,7 @@ pub fn draw_animator_timeline(
                         } => {
                             let new_f = x_to_frame(pos.x).round().clamp(1.0, total_f) as i32;
                             if new_f != cur_frame {
-                                if let Some(tr) = st.bone_keyframes.get_mut(&bone) {
-                                    tr.remove(&cur_frame);
-                                    tr.insert(new_f, delta);
-                                }
+                                st.move_bone_key_step(&bone, cur_frame, new_f);
                                 st.timeline_drag = AnimatorTimelineDrag::MoveKey {
                                     bone: bone.clone(),
                                     cur_frame: new_f,
@@ -337,6 +334,7 @@ pub fn draw_animator_timeline(
                     }
                 }
             } else if response.drag_stopped() {
+                st.key_stash = Default::default();
                 st.timeline_drag = AnimatorTimelineDrag::None;
             }
 
@@ -427,6 +425,7 @@ pub fn draw_animator_timeline(
                 label_w,
                 total_rows,
             }, &frame_to_x, &row_rect);
+            super::smooth_ui::draw_smooth_pills(ui, st, i18n, &keyed_bones, track_rect, &frame_to_x, &row_rect);
         });
 
     action

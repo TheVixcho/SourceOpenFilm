@@ -7,6 +7,39 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::asset_library::LibPayload;
+use eframe::egui;
+
+/// Display names (heroes.json) and portrait textures (`assets/portraits/<hero slug>.png`,
+/// fetched by `scripts/fetch_portraits.py`) of the Viewer's roster, loaded once.
+#[derive(Default)]
+pub(crate) struct RosterCache {
+    names: Option<std::collections::HashMap<String, String>>,
+    portraits: std::collections::HashMap<String, Option<egui::TextureHandle>>,
+}
+
+impl RosterCache {
+    /// "Holliday" for the folder `astro`; the folder name capitalised when unknown.
+    pub(crate) fn name(&mut self, root: &Path, hero: &str) -> String {
+        let names = self.names.get_or_insert_with(|| crate::audio::catalog::hero_names(root));
+        crate::audio::catalog::owner_label(hero, names)
+    }
+
+    /// The hero's portrait (`assets/portraits/<slug of its name>.png`); `None` when it
+    /// was not downloaded (or cannot be read).
+    pub(crate) fn portrait(&mut self, ctx: &egui::Context, root: &Path, hero: &str) -> Option<egui::TextureHandle> {
+        if !self.portraits.contains_key(hero) {
+            let slug = self.name(root, hero).to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_");
+            let tex = image::open(root.join("assets").join("portraits").join(format!("{slug}.png"))).ok().map(|img| {
+                let img = img.to_rgba8();
+                let (w, h) = img.dimensions();
+                let ci = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw());
+                ctx.load_texture(format!("roster_{hero}"), ci, egui::TextureOptions::LINEAR)
+            });
+            self.portraits.insert(hero.to_string(), tex);
+        }
+        self.portraits[hero].clone()
+    }
+}
 
 /// One choice in a hero's wardrobe.
 #[derive(Clone)]

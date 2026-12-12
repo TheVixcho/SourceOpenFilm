@@ -55,8 +55,7 @@ pub struct BlendSkinResult {
 }
 
 fn base_vpk(root: &Path) -> Result<PathBuf, String> {
-    let p = root.join("vpk_mirror/game/citadel/pak01_dir.vpk");
-    p.is_file().then_some(p).ok_or_else(|| "Clone the Deadlock VPK first (Viewer → VPK Sources).".into())
+    crate::game_source::base_vpk(root).ok_or_else(|| "No Deadlock game files: set your Deadlock folder (Home or Settings → Paths).".into())
 }
 
 /// `astro_v2.001` → `astro_v2`.

@@ -10,6 +10,8 @@ mod backgrounds;
 mod color;
 mod composition;
 mod editor;
+mod game_source;
+mod tools;
 mod i18n;
 mod icons;
 mod modding;
@@ -59,6 +61,10 @@ pub(crate) struct PathsConfig {
     pub(crate) deadlock_vpk_readonly: bool,
     #[serde(default = "default_vpk_mode")]
     pub(crate) vpk_mode: String,
+    /// Where game files are read from: "install" (the game folder, read only),
+    /// "clone" (`vpk_mirror/`) or "auto" (not chosen yet: the clone if it exists).
+    #[serde(default = "default_game_source")]
+    pub(crate) game_source: String,
     pub(crate) source2viewer_cli: String,
     pub(crate) blender: String,
     pub(crate) ffmpeg: String,
@@ -92,6 +98,10 @@ pub(crate) fn default_theme() -> String {
 
 pub(crate) fn default_update_channel() -> String {
     "release".to_string()
+}
+
+pub(crate) fn default_game_source() -> String {
+    "auto".to_string()
 }
 
 pub(crate) fn default_vpk_mode() -> String {
@@ -280,6 +290,8 @@ pub(crate) enum ViewerTab {
 /// Category filter for the library and VPK explorer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LibCategory {
+    /// The heroes the user has imported, one card each (skins live in the inspector).
+    Roster,
     All,
     Heroes,
     Maps,
@@ -400,6 +412,10 @@ pub(crate) struct StudioApp {
     pub(crate) local_build_info: LocalBuildInfo,
     pub(crate) vpk_filter_kind: VpkFilterKind,
     pub(crate) lib_category: LibCategory,
+    /// Hero names and portrait textures of the Viewer's roster.
+    pub(crate) roster: app::wardrobe::RosterCache,
+    /// Install / update state of Source2Viewer-CLI, ffmpeg and Python.
+    pub(crate) tools_ui: app::tools_ui::ToolsUi,
     pub(crate) vpk_page: usize,
     pub(crate) search_query: String,
     pub(crate) selected_vpk: Option<String>,
@@ -682,7 +698,9 @@ impl StudioApp {
             settings_cat: SettingsCategory::General,
             local_build_info,
             vpk_filter_kind: VpkFilterKind::Heroes,
-            lib_category: LibCategory::All,
+            lib_category: LibCategory::Roster,
+            roster: Default::default(),
+            tools_ui: Default::default(),
             vpk_page: 0,
             search_query: String::new(),
             selected_vpk: None,
@@ -760,9 +778,12 @@ impl StudioApp {
         audio::set_project_root(&app.root());
         app.bg_builder.saved = backgrounds::list_saved_backgrounds(&app.root());
         app.color.refresh_presets(&app.root());
-        // Hard safety: if a clone already exists, lock onto it immediately so no
-        // code path can read the game's original files.
-        app.enforce_clone_only();
+        // Game files are read from the clone when it exists, else from the
+        // install in place (read only).
+        app.sync_game_source();
+        // Tools the program installed itself (tools/) are found without any PATH.
+        tools::set_root(&app.root());
+        app.adopt_bundled_tools(false);
 
         let first_scene = app.state.lock().unwrap().scenes.first().cloned();
         let first_glb = app.state.lock().unwrap().local_glbs.first().cloned();

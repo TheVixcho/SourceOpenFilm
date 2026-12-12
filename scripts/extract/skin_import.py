@@ -5,7 +5,7 @@ Manager or by hand into `game/citadel/addons/`. It overrides some of the base
 game files of a hero: its model, its materials, its textures.
 
 Safety (PARAMETROS_A_RESPETAR_SIEMPRE.md): the user's file is only read, once,
-to copy it into `assets/_mods/<skin>/` (`vpk_mirror/` stays read-only);
+to copy it into `assets/_mods/<skin>/` (the game files stay read-only);
 everything afterwards reads that
 clone. Nothing is ever written outside this repo.
 
@@ -123,7 +123,7 @@ def extract_skin(cfg: dict, src_str: str, name: str | None) -> int:
         print(f"Source2Viewer-CLI not found at: {cli}", file=sys.stderr)
         return 1
     if not base_vpk.is_file():
-        print("Clone the Deadlock VPK first (vpk_mirror/).", file=sys.stderr)
+        print("No Deadlock game files: set your Deadlock folder (Home or Settings -> Paths).", file=sys.stderr)
         return 1
 
     skin = snake_case(name or src.stem)

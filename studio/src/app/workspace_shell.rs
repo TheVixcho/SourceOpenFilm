@@ -4,11 +4,18 @@
 use crate::*;
 
 impl eframe::App for StudioApp {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        if super::ui_shot::active() {
+            super::ui_shot::inject_hover(raw_input);
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         crate::ui_kit::apply_ui_scale(ctx, self.cfg.ui_scale);
         self.handle_global_shortcuts(ctx);
         self.dev_shot_tick(ctx);
         self.ui_shot_tick(ctx);
+        self.poll_tools();
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -340,7 +347,7 @@ impl eframe::App for StudioApp {
             self.cfg.vpk_mode = "cloned_mirror".to_string();
             self.save_config();
             // Lock onto the clone and refresh the library now it exists.
-            self.enforce_clone_only();
+            self.sync_game_source();
             self.refresh_workspace();
         }
 
@@ -425,7 +432,12 @@ impl eframe::App for StudioApp {
         );
 
         // 4. CENTRAL WORKSPACE
-        let has_clone = self.has_clone();
+        // The Deadlock folder may have been edited (welcome page, gate,
+        // Settings): re-resolve the game source when it changed.
+        if crate::game_source::install_setting_changed(Path::new(self.cfg.deadlock_dir.trim())) {
+            self.sync_game_source();
+        }
+        let has_clone = self.has_game_data();
         // Pages that lay out their own panels run edge to edge.
         let edge_to_edge = self.show_settings
             || (has_clone && !matches!(self.page, WorkspacePage::Home | WorkspacePage::Export));

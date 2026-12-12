@@ -239,7 +239,7 @@ pub(crate) struct GameCatalog {
 fn load_index(root: &Path, cli: &Path) -> Result<Vec<String>, String> {
     let vpk = crate::audio::catalog::base_vpk(root);
     if !vpk.is_file() {
-        return Err("Clone the Deadlock VPK first (vpk_mirror/).".into());
+        return Err("No Deadlock game files: set your Deadlock folder (Home or Settings → Paths).".into());
     }
     let stamp = fs::metadata(&vpk)
         .and_then(|m| m.modified())

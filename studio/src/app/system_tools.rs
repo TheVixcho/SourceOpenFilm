@@ -270,6 +270,10 @@ pub(crate) fn default_tool_binary(name: &str) -> String {
 
 /// Cross-platform Python 3 launcher (`python3` on Unix; `python` or `py -3` on Windows).
 pub(crate) fn python_command() -> Command {
+    // The program's own Python (tools/python), so nobody needs one on the PATH.
+    if let Some(p) = crate::tools::bundled_python() {
+        return Command::new(p);
+    }
     if cfg!(target_os = "windows") {
         if let Some(paths) = std::env::var_os("PATH") {
             for dir in std::env::split_paths(&paths) {
@@ -436,6 +440,7 @@ pub(crate) fn load_paths_config() -> PathsConfig {
             .to_string(),
         deadlock_vpk_readonly: true,
         vpk_mode: "cloned_mirror".to_string(),
+        game_source: crate::default_game_source(),
         source2viewer_cli: default_source2viewer_path(&root)
             .display()
             .to_string(),

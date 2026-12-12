@@ -6,8 +6,8 @@
 ; SourceOpenFilm keeps its data (assets/, scenes/, renders/, logs/, the VPK
 ; clone, config/paths.json) next to the executable, so it installs per user
 ; into %LOCALAPPDATA%\Programs where it can write without admin rights.
-; Uninstalling removes only the installed program files; everything the user
-; created or extracted stays.
+; Uninstalling removes the installed program files and the tools the program
+; downloaded (tools\); everything the user created or extracted stays.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -57,6 +57,10 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs c
 [Icons]
 Name: "{autoprograms}\SourceOpenFilm"; Filename: "{app}\sourceopenfilm.exe"; WorkingDir: "{app}"
 Name: "{autodesktop}\SourceOpenFilm"; Filename: "{app}\sourceopenfilm.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+
+[UninstallDelete]
+; The tools the program downloaded itself (Source2Viewer-CLI, ffmpeg, Python).
+Type: filesandordirs; Name: "{app}\tools"
 
 [Run]
 Filename: "{app}\sourceopenfilm.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,SourceOpenFilm}"; Flags: nowait postinstall skipifsilent

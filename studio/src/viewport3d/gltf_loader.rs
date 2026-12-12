@@ -1214,11 +1214,38 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             || low.ends_with("_lod2")
             || low.contains(".head_ui_")
     };
+    // The model's own bodygroups (`<stem>.bodygroups.json`, read from the
+    // decompiled vmdl at extraction): meshes only reachable through a later
+    // choice start hidden.
+    if let Some(visible) = read_bodygroup_visibility(path) {
+        for prim in &mut primitives {
+            let mesh = prim.node_name.split_once('.').map(|(_, m)| m).unwrap_or(&prim.node_name);
+            if visible.get(mesh) == Some(&false) {
+                prim.default_hidden = true;
+            }
+        }
+    }
     let has_non_alt_mesh = primitives.iter().any(|p| !is_alt_bodygroup_name(&p.node_name));
     if has_non_alt_mesh {
         for prim in &mut primitives {
             if is_alt_bodygroup_name(&prim.node_name) {
                 prim.default_hidden = true;
+            }
+        }
+    }
+
+    // Teeth that only ship on a hidden alternate head (Mina's `mina_teeth` lives on
+    // `head_ui`) belong to the face the viewer shows: same skeleton, same space.
+    // Bring them back when no visible primitive already carries teeth.
+    let is_teeth_mat = |m: &str| {
+        let low = m.to_ascii_lowercase();
+        low.contains("teeth") || low.contains("tooth")
+    };
+    if !primitives.iter().any(|p| !p.default_hidden && is_teeth_mat(&p.mat_name)) {
+        let mut seen = std::collections::HashSet::new();
+        for prim in &mut primitives {
+            if prim.default_hidden && is_teeth_mat(&prim.mat_name) && seen.insert(prim.mat_name.clone()) {
+                prim.default_hidden = false;
             }
         }
     }
@@ -1368,14 +1395,14 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 .any(|k| mat_low.contains(k) || node_low.contains(k));
             if is_mouth_inner && head_weighted_cnt > 0 {
                 prim.face_role = FacePrimRole::MouthInner;
-            } else if mat_low.contains("eye") && !mat_low.contains("brow") && !mat_low.contains("lash") {
+            } else if mat_low.contains("eye") && !mat_low.contains("brow") && !super::face_pieces::is_lash_name(&mat_low) {
                 prim.face_role = FacePrimRole::Eyeball;
                 if !prim.default_hidden {
                     for v in verts {
                         eye_rel_pts.push(Vec3::from(v.pos) - head_origin);
                     }
                 }
-            } else if mat_low.contains("eyebrow") || mat_low.contains("brow") || mat_low.contains("lash") {
+            } else if mat_low.contains("eyebrow") || mat_low.contains("brow") || super::face_pieces::is_lash_name(&mat_low) {
                 prim.face_role = FacePrimRole::BrowsLashes;
                 if !prim.default_hidden {
                     for v in verts {
@@ -1648,7 +1675,8 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         (Some(&head), Some(skin0)) => {
             let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
             let origin = static_world_mats[head].transform_point3(Vec3::ZERO);
-            super::face_keys::attach_face_morphs(path, &mut primitives, &names, &skin0.joints, head, origin)
+            let parents: Vec<Option<usize>> = nodes.iter().map(|n| n.parent).collect();
+            super::face_keys::attach_face_morphs(path, &mut primitives, &names, &parents, &skin0.joints, head, origin)
         }
         _ => Vec::new(),
     };
@@ -1692,3 +1720,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     })
 }
 
+/// `mesh name -> visible by default` from the sidecar the extractor writes
+/// next to a model (`<stem>.bodygroups.json`), when there is one.
+fn read_bodygroup_visibility(glb: &Path) -> Option<std::collections::HashMap<String, bool>> {
+    let stem = glb.file_stem()?.to_str()?;
+    let raw = std::fs::read_to_string(glb.with_file_name(format!("{stem}.bodygroups.json"))).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    Some(v.get("visible")?.as_object()?.iter().filter_map(|(k, b)| Some((k.clone(), b.as_bool()?))).collect())
+}

@@ -29,9 +29,33 @@
    "part": "abrams_face_model",
    "mesh": "abrams_face_model",
    "builder": "bonekeys.py",
+   "tongue_mesh": "abrams_model",
    "attach": [
     "cig_0"
-   ]
+   ],
+   "bone_gain": {
+    "browDown": 2.5,
+    "browInnerUp": 3,
+    "browOuterUp": 2.2,
+    "cheekSquint": 2.5,
+    "noseSneer": 2.5,
+    "mouthSmile": 1.6,
+    "mouthFrown": 2,
+    "mouthStretch": 2.2,
+    "mouthDimple": 1.6,
+    "mouthPress": 2,
+    "mouthUpperUp": 1.8,
+    "mouthLowerDown": 1.8,
+    "mouthRollUpper": 2,
+    "mouthRollLower": 1.8,
+    "mouthShrugUpper": 2,
+    "mouthShrugLower": 1.5,
+    "cheekPuff": 2.5,
+    "mouthPucker": 1.4,
+    "mouthFunnel": 1.3,
+    "mouthLeft": 1.4,
+    "mouthRight": 1.4
+   }
   }
  },
  {
@@ -293,10 +317,16 @@
     "bone": "bottle_attach"
    }
   ],
+  "split": {
+   "Head": [
+    "punkgoat_head",
+    "punkgoatv3_head"
+   ]
+  },
   "face": {
-   "part": "punkgoat_model",
-   "mesh": "punkgoat_model",
-   "builder": "morphs.py"
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py"
   },
   "extra_models": {
    "Chain": {
@@ -763,7 +793,31 @@
   "face": {
    "part": "face",
    "mesh": "face",
-   "builder": "bonekeys.py"
+   "builder": "bonekeys.py",
+   "bone_gain": {
+    "browDown": 2.3,
+    "browInnerUp": 3,
+    "browOuterUp": 2.2,
+    "cheekSquint": 2.2,
+    "noseSneer": 2.5,
+    "mouthSmile": 1.8,
+    "mouthFrown": 2.3,
+    "mouthStretch": 2.5,
+    "mouthDimple": 1.8,
+    "mouthPress": 1.6,
+    "mouthUpperUp": 1.5,
+    "mouthLowerDown": 1.5,
+    "mouthRollUpper": 2,
+    "mouthRollLower": 1.8,
+    "mouthShrugUpper": 1.9,
+    "mouthShrugLower": 1.5,
+    "cheekPuff": 2.8,
+    "mouthPucker": 1.5,
+    "mouthFunnel": 1.6,
+    "mouthLeft": 1.4,
+    "mouthRight": 1.4,
+    "mouthClose": 1.3
+   }
   },
   "extra_models": {
    "Turret": {
@@ -1134,7 +1188,8 @@
   "face": {
    "part": "head",
    "mesh": "head",
-   "builder": "morphs.py"
+   "eyes": "familiar_eyes",
+   "builder": "handkeys.py"
   },
   "extra_models": {
    "Helper": {
@@ -1266,13 +1321,31 @@
     "bones": [
      "head"
     ],
-    "mesh": "chessmaster"
+    "mesh": "chessmaster",
+    "cards": {
+     "mats": [
+      "chessmaster_vc_hair"
+     ],
+     "box": [
+      [
+       -0.1,
+       -0.226,
+       2.228
+      ],
+      [
+       0.1,
+       -0.011,
+       2.453
+      ]
+     ]
+    }
    }
   },
   "face": {
    "part": "Head",
    "mesh": "Head",
-   "eyes": "chessmaster_eyes"
+   "eyes": "chessmaster_eyes",
+   "builder": "handkeys.py"
   },
   "extra_models": {
    "Hand": {
@@ -1345,6 +1418,7 @@
   "face": {
    "part": "head",
    "mesh": "head",
+   "builder": "handkeys.py",
    "follow": {
     "doorman": [
      "head"
@@ -1391,6 +1465,7 @@
   "face": {
    "part": "head",
    "mesh": "head",
+   "builder": "handkeys.py",
    "ride": [
     "cigar"
    ]
@@ -1418,10 +1493,15 @@
   "hold_clip": "game_weapon_stand_idle",
   "hold_arm": "root",
   "hold_offhand": true,
+  "split": {
+   "Head": [
+    "frank_head"
+   ]
+  },
   "face": {
-   "part": "frank",
-   "mesh": "frank",
-   "builder": "morphs.py"
+   "part": "Head",
+   "mesh": "Head",
+   "builder": "handkeys.py"
   },
   "extra_models": {
    "Hover Death": {
@@ -1452,7 +1532,8 @@
     0.039,
     -0.086,
     2.155
-   ]
+   ],
+   "builder": "handkeys.py"
   },
   "extra_models": {
    "Crow": {
@@ -1497,77 +1578,7 @@
   "face": {
    "part": "head",
    "mesh": "Head",
-   "builder": "keys.py",
-   "controls": {
-    "landmarks": {
-     "lid": [
-      0.044,
-      -0.082,
-      2.163
-     ],
-     "lidlow": [
-      0.046,
-      -0.078,
-      2.128
-     ],
-     "brow": [
-      0.05,
-      -0.088,
-      2.192
-     ],
-     "cheek": [
-      0.058,
-      -0.076,
-      2.105
-     ],
-     "nose": [
-      0.019,
-      -0.1,
-      2.096
-     ],
-     "corner": [
-      0.033,
-      -0.088,
-      2.067
-     ],
-     "lipup": [
-      0.012,
-      -0.104,
-      2.082
-     ],
-     "liplow": [
-      0.012,
-      -0.1,
-      2.05
-     ]
-    },
-    "brow_mid": [
-     0,
-     -0.095,
-     2.18
-    ],
-    "mouth": [
-     0,
-     -0.112,
-     2.066
-    ],
-    "jaw": [
-     0,
-     -0.098,
-     2.012
-    ],
-    "eye_target": [
-     0,
-     -0.55,
-     2.147
-    ],
-    "eye_spacing": 0.044,
-    "face_box": [
-     0.0,
-     -0.06,
-     2.43
-    ]
-   }
+   "builder": "handkeys.py"
   },
   "cloth_links": [
    [
@@ -1671,6 +1682,7 @@
    }
   },
   "face": {
+   "builder": "handkeys.py",
    "part": "Head",
    "mesh": "Head",
    "eyes": [
@@ -1685,44 +1697,11 @@
     2.5,
     0
    ],
-   "mirror_keys": true,
    "follow": {
     "hat": [
      "head"
     ]
-   },
-   "jaw_deg": 20,
-   "gain": {
-    "brow": 3.0,
-    "eyeWide": 3.0,
-    "eyeSquint": 2.0,
-    "cheek": 1.5,
-    "noseSneer": 2.0,
-    "mouthSmile": 1.4,
-    "mouthFrown": 2.0,
-    "mouthUpperUp": 1.5,
-    "mouthLowerDown": 2.0,
-    "mouthStretch": 1.5,
-    "browInnerUp": 1.5,
-    "browOuterUp": 2.0
-   },
-   "card_follow": [
-    [
-     -0.0009,
-     -0.2023,
-     2.4495
-    ],
-    [
-     -0.023,
-     -0.1956,
-     2.3294
-    ],
-    [
-     0.0213,
-     -0.1956,
-     2.3294
-    ]
-   ]
+   }
   },
   "extra_models": {
    "Ghost": {
@@ -1750,17 +1729,11 @@
    "part": "Head",
    "mesh": "Head",
    "eyes": [
-    0.046,
-    -0.08,
-    2.242
+    0.042,
+    -0.037,
+    2.246
    ],
-   "painted_eye": [
-    0.018,
-    0.0085,
-    0.046,
-    2.242,
-    10
-   ]
+   "builder": "handkeys.py"
   }
  },
  {
@@ -1790,12 +1763,13 @@
     -0.1,
     2.56
    ],
+   "builder": "handkeys.py",
    "painted_eye": [
-    0.017,
+    0.022,
     0.0065,
-    0.031,
-    2.547,
-    35
+    0.042,
+    2.5483,
+    32
    ]
   }
  },
@@ -2139,6 +2113,13 @@
   "name": "Rat King Rat",
   "codename": "ratking_minion",
   "model": "models/heroes_wip/ratking/ratking_minion.vmdl",
+  "npc": true
+ },
+ {
+  "slug": "graves_zombie",
+  "name": "Graves Zombie",
+  "codename": "necro_shambler",
+  "model": "models/heroes_wip/necro/necro_shambler.vmdl",
   "npc": true
  }
 ]

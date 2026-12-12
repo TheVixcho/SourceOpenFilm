@@ -597,7 +597,18 @@ impl ViewportRenderer {
             return Vec::new();
         }
         let w = super::face_arkit::from_facial_pose(&p);
-        names.iter().map(|n| w.get(n).copied().unwrap_or(0.0)).collect()
+        let get = |n: &str| w.get(n).copied().unwrap_or(0.0);
+        names
+            .iter()
+            .map(|n| match n.split_once('_') {
+                // In-between corrective "<key>_mid": peaks at its key's 0.5.
+                Some((a, "mid")) if w.get(n.as_str()).is_none() => (1.0 - (2.0 * get(a) - 1.0).abs()).max(0.0),
+                // Corrective combo "<keyA>_<keyB>" (eyeBlinkLeft_eyeLookUpLeft):
+                // it fixes what the two keys do together, so it runs at their product.
+                Some((a, b)) if w.get(n.as_str()).is_none() => get(a) * get(b),
+                _ => get(n),
+            })
+            .collect()
     }
 
     /// Bind a primitive's shape keys (texture unit 12) with this frame's weights.
@@ -784,7 +795,7 @@ impl ViewportRenderer {
             gl.uniform_4_f32(
                 Some(&loc),
                 style.rim_intensity.clamp(0.0, 2.5),
-                style.spec_cutoff.clamp(0.05, 0.95),
+                style.spec_cutoff.clamp(0.05, 0.99),
                 style.outline_strength.clamp(0.0, 1.0),
                 style.bloom_strength.clamp(0.0, 1.0),
             );
@@ -953,8 +964,17 @@ impl ViewportRenderer {
             gl.uniform_4_f32(Some(&loc), csb[0], csb[1], csb[2], rim.clamp(0.0, 1.0));
         }
         if let Some(loc) = gl.get_uniform_location(program, "u_npr2") {
-            match npr.and_then(|n| n.outline) {
-                Some((t, mask)) => gl.uniform_4_f32(Some(&loc), t[0], t[1], t[2], mask.clamp(0.0, 1.0)),
+            match npr {
+                Some(n) => match n.outline {
+                    Some((t, mask)) => gl.uniform_4_f32(Some(&loc), t[0], t[1], t[2], mask.clamp(0.0, 1.0)),
+                    // F_DISABLE_NPR_OUTLINE: none at all.
+                    None if n.outline_disabled => gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 0.0, -1.0),
+                    // NPR materials without their own tint get the game's default outline.
+                    None => {
+                        let t = super::npr_material::DEFAULT_OUTLINE;
+                        gl.uniform_4_f32(Some(&loc), t[0], t[1], t[2], 1.0)
+                    }
+                },
                 None => gl.uniform_4_f32(Some(&loc), 0.0, 0.0, 0.0, -1.0),
             }
         }

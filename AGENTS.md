@@ -44,7 +44,7 @@ For a full human-oriented walkthrough of how every subsystem connects, see [docs
 | `scripts/update/` | GitHub Release / Pre-Release self-updater (`self_update.py`). |
 | `addon/sourceopenfilm/` | Blender N-panel addon & startup preview helper (`__init__.py`, `open_preview.py`). |
 | `config/` | `paths.example.json` (tracked), `paths.json` (local, git-ignored), and `i18n/{en,es}.json`. |
-| `vpk_mirror/` | Local read-only clone of Deadlock VPKs (git-ignored). |
+| `vpk_mirror/` | Optional local read-only clone of Deadlock VPKs (git-ignored). Without it, the game folder is read in place, read only. |
 | `docs/` | Human-readable architecture & technical documentation (`docs/architecture.md`). |
 | `logs/` | Dated extraction and render logs (git-ignored). |
 
@@ -63,6 +63,9 @@ Keep individual `.rs` files modular and focused (avoid monolithic multi-thousand
 | `app/viewer_ui.rs`, `app/viewer_ui/{library,preview,vpk_explorer}.rs` | Viewer workspace: Asset Library (list + preview side panel), VPK Explorer (virtualized list + preview), Sources, and Clone Gate. |
 | `app/viewport_panels.rs`, `app/viewport_panels/{chrome,toolbar,animator_vp,paint_vp}.rs` | Interactive 3D viewport panels (Viewer, Editor channel gizmos, Animator 13-pin overlay, 3D Paint): one compact toolbar per viewport, popovers, overlay pills. |
 | `app/dev_shot.rs` | Dev harness (`SOF_SHOT=<dir>`): renders a map from fixed cameras to PNGs and quits, for look comparisons. |
+| `scripts/fetch_portraits.py`, `app/wardrobe.rs` (`RosterCache`), `app/viewer_ui/library.rs` | Viewer → Library opens on the **Roster**: one portrait card per imported hero (`assets/portraits/<hero slug>.png`, downloaded from deadlock.wiki/Heroes, local only, git-ignored). Skins never get list rows: picking a hero shows a *Skin* section in the inspector (game model + imported skins). |
+| `tools/` (`release.rs`, `fetch.rs`, `install.rs`), `app/tools_ui.rs`, `scripts/requirements.txt` | The program installs Source2Viewer-CLI (ValveResourceFormat), ffmpeg (BtbN builds) and Python (python-build-standalone 3.12 + numpy/pillow) itself into `<project>/tools/<name>/` from their official GitHub releases: SHA-256 check from GitHub's `digest`, safe extraction (no path escapes), version in `.sof_tool.json`, Install / Update buttons on Home and Settings → Paths. `python_command()` and the ffmpeg / Source2Viewer config paths prefer `tools/` over the PATH. Windows & Linux x64 only. |
+| `game_source.rs` (+ `scripts/extract/game_source.py`) | Where game files are read from: the Deadlock install read in place (read only) or the optional `vpk_mirror/` clone, as the user chose (`game_source` in `config/paths.json`, picked with `app/game_source_ui.rs`); the other is the fallback. Every reader goes through it. |
 | `app/vpk_pipeline.rs` | Async VPK indexing, read-only `vpk_mirror/` cloning, asset extraction, and Blender baking/Cycles RT. |
 | `app/export_pipeline.rs` | Export page, frame-by-frame OpenGL + `ffmpeg` video capture queue, and `.sofedit.json` save/load. |
 | `app/settings_ui.rs`, `app/settings_ui/{pages,updates,about,theme_preview,widgets}.rs` | Settings page (side navigation: General, Appearance, Paths & tools, Updates, Patch notes, Shortcuts, About), config persistence, Auto-Updater. |

@@ -57,6 +57,27 @@ pub enum SelectedEditorKey {
     Transform(i32),
 }
 
+/// What a dragged keyframe is covering at `frame` (see `Editor::key_drag_stash`).
+#[derive(Clone)]
+pub struct DisplacedKeys {
+    frame: i32,
+    facial: Option<FacialPose>,
+    bones: Vec<(String, BonePoseDelta)>,
+    camera: Option<CameraKeyframe>,
+    light: Option<Vec<SceneLight>>,
+    transform: Option<transform_keys::TransformKey>,
+}
+
+/// Move the entry at `from` to `to`. What it hid at `from` (`back`) returns
+/// there; what it lands on is returned, so the caller can set it aside.
+pub(crate) fn lift_entry<T>(map: &mut BTreeMap<i32, T>, from: i32, to: i32, back: Option<T>) -> Option<T> {
+    let moved = map.remove(&from);
+    if let Some(b) = back {
+        map.insert(from, b);
+    }
+    moved.and_then(|m| map.insert(to, m))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum TimelineDrag {
     #[default]
@@ -253,6 +274,9 @@ pub struct EditorState {
     pub last_cam_applied_frame: i32,
     /// Active mouse drag interaction on the timeline (scrub, move clip, trim edges).
     pub timeline_drag: TimelineDrag,
+    /// While a key is dragged across the timeline: the key it is sitting on top
+    /// of, set aside so it comes back when the dragged one moves on.
+    pub key_drag_stash: Option<DisplacedKeys>,
     /// Currently selected keyframe diamond/dot on the Editor timeline (Bone, Camera, or Light).
     pub selected_key: Option<SelectedEditorKey>,
     /// True once the initial default clip was seeded (or clips were edited) so
@@ -425,6 +449,7 @@ impl Default for EditorState {
             show_timeline_settings: false,
             last_cam_applied_frame: -1,
             timeline_drag: TimelineDrag::None,
+            key_drag_stash: None,
             selected_key: None,
             default_clip_seeded: false,
             active_model_glb: None,
@@ -922,40 +947,41 @@ impl EditorState {
     }
 
     pub fn move_timeline_key(&mut self, key: SelectedEditorKey, new_f: i32) -> SelectedEditorKey {
+        // A key dragged over another one only covers it: the covered key is set
+        // aside and put back when the dragged one moves on. Dropping it there
+        // (the drag ends) is what replaces it.
+        let from = match key {
+            SelectedEditorKey::Bone(f) | SelectedEditorKey::Camera(f) | SelectedEditorKey::Light(f) | SelectedEditorKey::Transform(f) => f,
+        };
+        if from == new_f {
+            return key;
+        }
+        let back = self.key_drag_stash.take().filter(|d| d.frame == from);
+        let mut hidden = DisplacedKeys { frame: new_f, facial: None, bones: Vec::new(), camera: None, light: None, transform: None };
+        let mut back = back.unwrap_or(DisplacedKeys { frame: from, facial: None, bones: Vec::new(), camera: None, light: None, transform: None });
         match key {
-            SelectedEditorKey::Bone(from) => {
-                if from != new_f {
-                    if let Some(fp) = self.facial_keyframes.remove(&from) {
-                        self.facial_keyframes.insert(new_f, fp);
-                    }
-                    for tr in self.bone_keyframes.values_mut() {
-                        if let Some(d) = tr.remove(&from) {
-                            tr.insert(new_f, d);
-                        }
+            SelectedEditorKey::Bone(_) => {
+                hidden.facial = lift_entry(&mut self.facial_keyframes, from, new_f, back.facial.take());
+                for (name, tr) in self.bone_keyframes.iter_mut() {
+                    let restore = back.bones.iter().position(|(n, _)| n == name).map(|i| back.bones.swap_remove(i).1);
+                    if let Some(d) = lift_entry(tr, from, new_f, restore) {
+                        hidden.bones.push((name.clone(), d));
                     }
                 }
-                SelectedEditorKey::Bone(new_f)
             }
-            SelectedEditorKey::Camera(from) => {
-                if from != new_f {
-                    if let Some(cam) = self.camera_keyframes.remove(&from) {
-                        self.camera_keyframes.insert(new_f, cam);
-                    }
-                }
-                SelectedEditorKey::Camera(new_f)
+            SelectedEditorKey::Camera(_) => hidden.camera = lift_entry(&mut self.camera_keyframes, from, new_f, back.camera.take()),
+            SelectedEditorKey::Light(_) => hidden.light = lift_entry(&mut self.light_keyframes, from, new_f, back.light.take()),
+            SelectedEditorKey::Transform(_) => {
+                hidden.transform = self.move_active_transform_key(from, new_f, back.transform.take());
             }
-            SelectedEditorKey::Light(from) => {
-                if from != new_f {
-                    if let Some(lights) = self.light_keyframes.remove(&from) {
-                        self.light_keyframes.insert(new_f, lights);
-                    }
-                }
-                SelectedEditorKey::Light(new_f)
-            }
-            SelectedEditorKey::Transform(from) => {
-                self.move_active_transform_key(from, new_f);
-                SelectedEditorKey::Transform(new_f)
-            }
+        }
+        let any = hidden.facial.is_some() || !hidden.bones.is_empty() || hidden.camera.is_some() || hidden.light.is_some() || hidden.transform.is_some();
+        self.key_drag_stash = any.then_some(hidden);
+        match key {
+            SelectedEditorKey::Bone(_) => SelectedEditorKey::Bone(new_f),
+            SelectedEditorKey::Camera(_) => SelectedEditorKey::Camera(new_f),
+            SelectedEditorKey::Light(_) => SelectedEditorKey::Light(new_f),
+            SelectedEditorKey::Transform(_) => SelectedEditorKey::Transform(new_f),
         }
     }
 
@@ -1743,6 +1769,39 @@ mod channel_tests {
         let mut ed2 = EditorState::default();
         ed2.apply_project(&back);
         assert_eq!(ed2.light_keyframes.len(), 1);
+    }
+
+    /// Dragging a key past another one must not eat it: the covered key comes
+    /// back when the dragged one moves on, and only a drop on top replaces it.
+    #[test]
+    fn dragging_a_key_over_another_keeps_it() {
+        let cam = |yaw: f32| CameraKeyframe { pan: [0.0; 3], yaw, pitch: 0.0, distance: 3.0, fov_deg: 40.0 };
+        let mut ed = EditorState::default();
+        ed.camera_keyframes.insert(1, cam(1.0));
+        ed.camera_keyframes.insert(30, cam(30.0));
+        ed.bone_keyframes.entry("head".into()).or_default().insert(1, crate::viewport3d::BonePoseDelta::default());
+        ed.bone_keyframes.entry("head".into()).or_default().insert(30, crate::viewport3d::BonePoseDelta::default());
+        // Drag the key at 1 to 60 in mouse-sized steps, through 30.
+        let (mut cam_key, mut bone_key) = (SelectedEditorKey::Camera(1), SelectedEditorKey::Bone(1));
+        for f in [10, 25, 30, 31, 45, 60] {
+            cam_key = ed.move_timeline_key(cam_key, f);
+            if f == 30 {
+                assert_eq!(ed.camera_keyframes[&30].yaw, 1.0, "the dragged key is on top at 30");
+            }
+        }
+        for f in [10, 30, 45, 60] {
+            bone_key = ed.move_timeline_key(bone_key, f);
+        }
+        assert_eq!(cam_key, SelectedEditorKey::Camera(60));
+        assert_eq!(ed.camera_keyframes.keys().copied().collect::<Vec<_>>(), vec![30, 60]);
+        assert_eq!(ed.camera_keyframes[&30].yaw, 30.0, "the key at 30 is untouched");
+        assert_eq!(ed.camera_keyframes[&60].yaw, 1.0);
+        assert_eq!(ed.bone_keyframes["head"].keys().copied().collect::<Vec<_>>(), vec![30, 60]);
+        // Dropping on a key replaces it.
+        ed.key_drag_stash = None;
+        ed.move_timeline_key(SelectedEditorKey::Camera(60), 30);
+        assert_eq!(ed.camera_keyframes.len(), 1);
+        assert_eq!(ed.camera_keyframes[&30].yaw, 1.0);
     }
 
     #[test]

@@ -957,7 +957,7 @@ void shade_main() {
             float spec_steps = max(u_dl_params2.z, 1.0);
             float spec_refl = u_dl_params2.w;
             float spec_tint_k = u_dl_params3.x;
-            float spec_sharp = clamp(u_dl_params.y, 0.05, 0.95);
+            float spec_sharp = clamp(u_dl_params.y, 0.05, 0.99);
             float rim_int = u_dl_params.x;
             float outline_str = clamp(u_dl_params.z, 0.0, 1.0);
             vec3 transmissive = pow(max(has_npr_mat ? u_npr0.rgb : u_dl_shadow_tint.rgb, vec3(0.0)), vec3(2.2));
@@ -1115,12 +1115,13 @@ void shade_main() {
             vec3 env_spec = env_amb * f0 * (1.0 - rough * 0.75) * ao_n * spec_gate
                 * clamp(pow(ndv + ao_n, rough * rough) - 1.0 + ao_n, 0.0, 1.0);
 
-            // Rim light (g_bNPRRimLighting): lit by the light already reaching the surface,
-            // strongest at silhouettes and on upward-facing normals.
-            const float rim_wrap = 1.0;
-            const float rim_falloff = 2.0;
+            // Rim light (g_bNPRRimLighting): lit by the light already reaching the surface.
+            // The game's values: wrap 0.7, falloff 0.7, strength 2.0, and g_vRimLightUpRamp
+            // (0.2, 0.2) is a hard step, so only surfaces facing up (n.y > 0.2) get it.
+            const float rim_wrap = 0.7;
+            const float rim_falloff = 0.7;
             float rim_k = pow(clamp((dot(n, -v) + rim_wrap) / ((1.0 + rim_wrap) * (1.0 + rim_wrap)), 0.0, 1.0), rim_falloff);
-            rim_k *= clamp((n.y + 0.25) / 0.85, 0.0, 1.0) * rim_int * 8.0 * ao_n;
+            rim_k *= step(0.2, n.y) * rim_int * 2.0 * ao_n;
             if (has_npr_mat) rim_k *= u_npr1.w; // TextureRimLightMask1
             vec3 rim = (direct + bounce) * rim_k;
 

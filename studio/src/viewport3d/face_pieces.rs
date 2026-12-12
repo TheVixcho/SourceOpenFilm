@@ -300,7 +300,14 @@ const RIGID: [&str; 22] = [
 ];
 
 /// Names of meshes that already are one face part.
-const SELF_NAMED: [&str; 8] = ["teeth", "tooth", "tongue", "gum", "eye", "lash", "brow", "hair"];
+const SELF_NAMED: [&str; 7] = ["teeth", "tooth", "tongue", "gum", "eye", "brow", "hair"];
+
+/// Is this a mesh / material name of eyelashes? "lash" alone is also the hero Lash
+/// (`lash_body`, `lash_gear`): there it is the model's own prefix, not a part.
+pub(super) fn is_lash_name(name: &str) -> bool {
+    let words: Vec<&str> = name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    words.iter().enumerate().any(|(i, w)| w.contains("eyelash") || w.contains("lashes") || (*w == "lash" && i > 0 && i + 1 == words.len() && words[0] != "lash"))
+}
 
 /// Split every head-weighted skinned primitive into its pieces (skin, eyes,
 /// teeth, lashes, rigid parts). Returns, per resulting primitive, whether its
@@ -321,7 +328,7 @@ pub(super) fn split_head_primitives(
         let name = format!("{} {}", prim.mat_name, prim.node_name).to_ascii_lowercase();
         // Meshes whose name already says what they are (mina_teeth, chessmaster_eyes,
         // lashes, hair) keep the name-based role; only "mixed" head meshes are split.
-        let named_part = SELF_NAMED.iter().any(|k| name.contains(k));
+        let named_part = SELF_NAMED.iter().any(|k| name.contains(k)) || is_lash_name(&prim.mat_name.to_ascii_lowercase()) || is_lash_name(&prim.node_name.to_ascii_lowercase());
         let candidate = prim.skin_idx == Some(0) && !RIGID.iter().any(|k| name.contains(k)) && !named_part;
         let split = match (&prim.vertices, candidate) {
             (CpuVerts::Skinned(v), true) => {
@@ -445,5 +452,20 @@ mod tests {
         let mut idx = Vec::new();
         add_box(&mut pos, &mut idx, Vec3::ZERO, Vec3::splat(0.1));
         assert!(split_head(&pos, &idx, &vec![1.0; pos.len()], [None, None]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod lash_name_tests {
+    use super::is_lash_name;
+
+    #[test]
+    fn eyelashes_are_not_the_hero_lash() {
+        for yes in ["eyelashes", "mina_lashes", "necro_lash", "head.lashes_l"] {
+            assert!(is_lash_name(yes), "{yes}");
+        }
+        for no in ["lash_body", "lash_gear", "lash.lash_glove", "lash", "splash_fx"] {
+            assert!(!is_lash_name(no), "{no}");
+        }
     }
 }

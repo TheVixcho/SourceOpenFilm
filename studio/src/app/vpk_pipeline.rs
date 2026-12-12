@@ -1356,7 +1356,9 @@ impl StudioApp {
     }
 
     pub(crate) fn cloned_map_summary(&self) -> (Vec<String>, usize) {
-        let maps_dir = self.mirror_dir().join("game/citadel/maps");
+        let Some(maps_dir) = crate::game_source::maps_dir(&self.root()) else {
+            return (Vec::new(), 0);
+        };
         if !maps_dir.is_dir() {
             return (Vec::new(), 0);
         }

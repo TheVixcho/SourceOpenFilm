@@ -1,6 +1,6 @@
 [package]
 name = "sourceopenfilm"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Open-source Rust cinematics tool for Deadlock using Source2Viewer-CLI, Blender, and ffmpeg"
@@ -24,6 +24,14 @@ block_compression = { version = "0.11.0", default-features = false, features = [
 # Editor). Pure Rust decoders (symphonia) for mp3/wav; cpal talks to ALSA.
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3", "wav"] }
 lz4_flex = { version = "0.11", default-features = false, features = ["safe-encode", "safe-decode"] }
+# Tool installer (Source2Viewer-CLI, ffmpeg, Python): HTTPS downloads from the
+# tools' official GitHub releases, SHA-256 check, zip / tar.gz / tar.xz extraction.
+ureq = "2"
+sha2 = "0.10"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+flate2 = "1"
+tar = "0.4"
+lzma-rs = "0.3"
 
 # File dialogs. On Linux the default `xdg-portal` backend silently returns
 # `None` (so "Browse" buttons do nothing) when no XDG Desktop Portal service is

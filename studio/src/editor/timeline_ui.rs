@@ -342,6 +342,7 @@ fn draw_tracks_canvas(
                 ed.selected_key = Some(k);
                 ed.selected_clip_idx = None;
                 hit = TimelineDrag::MoveKey(k);
+                ed.key_drag_stash = None;
             } else {
                 for &(idx, c_rect) in clip_rects.iter().rev() {
                     if c_rect.contains(pos) && pos.x >= track_rect.left() {
@@ -462,6 +463,8 @@ fn draw_tracks_canvas(
 
     if response.drag_stopped() || !ui.input(|i| i.pointer.button_down(egui::PointerButton::Primary)) {
         ed.timeline_drag = TimelineDrag::None;
+        // Dropped: a key it covers is replaced for good.
+        ed.key_drag_stash = None;
     }
 
     // Clicks on effect clips / the environment lane select them for the Effects panel.

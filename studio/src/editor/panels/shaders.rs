@@ -92,7 +92,7 @@ fn look_advanced_section(ui: &mut egui::Ui, vp: &mut ViewportSettings, i18n: &I1
             slider_row(
                 ui,
                 &i18n.t("pnl_dl_spec"),
-                egui::Slider::new(&mut st.spec_cutoff, 0.05..=0.95).max_decimals(2),
+                egui::Slider::new(&mut st.spec_cutoff, 0.05..=0.99).max_decimals(2),
             );
             slider_row(
                 ui,

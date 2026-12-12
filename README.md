@@ -1,10 +1,10 @@
-# SourceOpenFilm (v0.2.0)
+# SourceOpenFilm (v0.2.1)
 
 Open-source **Linux & Windows** cinematics studio and 3D editor for **Deadlock**, built with **Rust (`eframe`/`egui` + OpenGL)**, **Source2Viewer-CLI**, **Blender**, and **ffmpeg** — with **zero** unofficial Valve SDKs and **zero** modification of your Steam installation.
 
 - **Community & Support:** Join our Discord server **The Cursed Apple** — <https://discord.gg/AxJJRSh23z>
 - **Support the project:** Donations help keep the project alive — [![Ko-fi](https://img.shields.io/badge/Ko--fi-Donate-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/vixcho) <https://ko-fi.com/vixcho>
-- **Built-in Auto-Updater & Patch Notes:** Update directly inside the app via **Auto-Update** (`Settings -> Updates`), choosing between **Main Only (`Release`)** or **Beta + Main (`Pre-Release & Release`)**. View full changelogs under **Settings -> Patch Notes** (or click the `v0.2.0` pill).
+- **Built-in Auto-Updater & Patch Notes:** Update directly inside the app via **Auto-Update** (`Settings -> Updates`), choosing between **Main Only (`Release`)** or **Beta + Main (`Pre-Release & Release`)**. View full changelogs under **Settings -> Patch Notes** (or click the `v0.2.1` pill).
 
 ---
 
@@ -53,7 +53,7 @@ Every push automatically compiles and publishes ready-to-run x64 archives on the
 - **Windows x64:** `SourceOpenFilm-windows-x64-setup.exe` — run the installer (no admin rights needed). It installs to `%LOCALAPPDATA%\Programs\SourceOpenFilm`, adds a Start menu entry and, optionally, a desktop shortcut. Uninstalling keeps your projects, renders and extracted assets.
 - `SourceOpenFilm-windows-x64.zip` is also published: the built-in Auto-Updater downloads it, and it works as a portable copy.
 
-You still only need **Python 3**, **Source2Viewer-CLI** (placed in `tools/source2viewer/`), and optionally **Blender** & **ffmpeg** (or build from source below).
+**Source2Viewer-CLI, ffmpeg and Python install themselves.** On the first start press **Install missing tools** on Home (or Settings → Paths): the program downloads each one from its official GitHub releases into its own `tools/` folder (about 170 MB, with a SHA-256 check). Nothing is installed system-wide and you never touch your PATH. The same page has an **Update** button per tool, so they stay current without reinstalling SourceOpenFilm. Only **Blender** (optional) is still yours to install.
 
 ---
 
@@ -62,10 +62,10 @@ You still only need **Python 3**, **Source2Viewer-CLI** (placed in `tools/source
 | Tool | Purpose | Linux | Windows (10/11) |
 | :--- | :--- | :--- | :--- |
 | **Rust (`cargo`)** | Build `studio/` | [rustup.rs](https://rustup.rs/) | [rustup.rs](https://rustup.rs/) + MSVC C++ Build Tools |
-| **Python 3** | VPK extraction, Blender & render scripts (stdlib only) | `python3` | Python 3.10+ (`python` / `py -3` in PATH) |
-| **Source2Viewer-CLI** | Read-only `.vpk` → `.glb`/`.gltf` decompiler | Linux x64 release in `tools/source2viewer/` | Windows x64 release in `tools\source2viewer\` |
+| **Python 3** | VPK extraction, Blender & render scripts | Installed by the program in `tools/python/` (or your own `python3`) | Installed by the program in `tools\python\` (or your own Python 3.10+) |
+| **Source2Viewer-CLI** | Read-only `.vpk` → `.glb`/`.gltf` decompiler | Installed by the program in `tools/source2viewer/` | Installed by the program in `tools\source2viewer\` |
 | **Blender (4.x / 5.x)** | Optional `.blend` baking & Cycles RT | `/usr/bin/blender` or in `PATH` | `blender.exe` (auto-detected or in `PATH`) |
-| **ffmpeg** | MP4 / WebM / MOV / JPG export | `/usr/bin/ffmpeg` or in `PATH` | `ffmpeg.exe` in `PATH` |
+| **ffmpeg** | MP4 / WebM / MOV / JPG export | Installed by the program in `tools/ffmpeg/` (or your own in `PATH`) | Installed by the program in `tools\ffmpeg\` (or your own in `PATH`) |
 | **Deadlock (Steam)** | One-time read-only VPK clone into `vpk_mirror/` | Steam Native or Flatpak | Steam (`C:\Program Files (x86)\Steam\...`) |
 
 ---
@@ -90,7 +90,9 @@ You still only need **Python 3**, **Source2Viewer-CLI** (placed in `tools/source
   sudo dnf install -y gcc pkg-config python3 blender ffmpeg alsa-lib-devel gtk3-devel mesa-libGL-devel
   ```
 
-### 2. Clone & install Source2Viewer-CLI
+### 2. Install Source2Viewer-CLI by hand (optional)
+
+The program does this itself (Home → **Install missing tools**). Only follow these steps if you prefer to.
 
 ```bash
 git clone https://github.com/<your-username>/SourceOpenFilm.git
@@ -128,7 +130,9 @@ cd ..
    winget install Gyan.FFmpeg
    ```
 
-### 2. Clone & install Source2Viewer-CLI
+### 2. Install Source2Viewer-CLI by hand (optional)
+
+The program does this itself (Home → **Install missing tools**). Only follow these steps if you prefer to.
 
 ```powershell
 git clone https://github.com/<your-username>/SourceOpenFilm.git
@@ -224,6 +228,7 @@ You can also donate directly from the app: click the **❤ Donate** button in th
 - **Strict Safety Boundaries:** See [PARAMETROS_A_RESPETAR_SIEMPRE.md](./PARAMETROS_A_RESPETAR_SIEMPRE.md) and [CONTRIBUTING.md](./CONTRIBUTING.md).
 - **Rig system:** limb definitions for the live IK rig and the ARKit expression / viseme presets come from [deadlockrigs](https://github.com/Sirsyorrz/deadlockrigs) by Sirsyorrz (GPL-3.0-or-later).
 - **Map particles:** the particle simulator in `scripts/extract/vendor/deadlock_bridge` is Divined's Deadlock Bridge (core only, GPL-3.0-or-later), as vendored into deadlockrigs; the map lighting, parallax and reflection recipes also follow deadlockrigs' map pipeline.
+- **Other references:** [RenderLock](https://github.com/cravvnn/RenderLock) (MIT) as reference for Source 2 lighting and NPR shading.
 - **UI Icons:** [Google Material Symbols](https://fonts.google.com/icons) (`studio/icons/material/`), copyright Google LLC, licensed under the **Apache License 2.0** (full license text in [studio/icons/material/LICENSE](./studio/icons/material/LICENSE) and attribution in [studio/icons/material/NOTICE.md](./studio/icons/material/NOTICE.md)).
 - **Default Practice Animations:** All `.sofanim.json` files in `assets/default_animations/` are original procedural keyframe animations authored from scratch for SourceOpenFilm and licensed under the repository's GPL-3.0-or-later license.
 - **License & Trademarks:** **SourceOpenFilm** is free software: you can redistribute it and/or modify it under the terms of the [GNU General Public License](./LICENSE) as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. Copyright (C) 2026 TheVixcho and SourceOpenFilm contributors. Releases up to v0.1.2-beta.2 were published under the MIT License. *Valve*, *Steam*, *Source*, *Source 2*, *Source Filmmaker*, and *Deadlock* are trademarks or registered trademarks of Valve Corporation. SourceOpenFilm is an independent, unofficial open-source community project and is not affiliated with, sponsored by, or endorsed by Valve Corporation.

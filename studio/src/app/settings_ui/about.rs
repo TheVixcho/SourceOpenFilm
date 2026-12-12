@@ -10,9 +10,11 @@ pub(crate) const KOFI_URL: &str = "https://ko-fi.com/vixcho";
 const REPO_URL: &str = "https://github.com/TheVixcho/SourceOpenFilm";
 
 /// Credits: name, role i18n key, licence, url.
-const CREDITS: [(&str, &str, &str, &str); 7] = [
+const CREDITS: [(&str, &str, &str, &str); 9] = [
     ("TheVixcho", "credit_vixcho", "GPL-3.0-or-later", REPO_URL),
     ("deadlockrigs · Sirsyorrz", "credit_deadlockrigs", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
+    ("Deadlock Bridge · Divined", "credit_bridge", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
+    ("RenderLock · cravvnn", "credit_renderlock", "MIT", "https://github.com/cravvnn/RenderLock"),
     ("Source 2 Viewer (ValveResourceFormat)", "credit_s2v", "MIT", "https://valveresourceformat.github.io/"),
     ("Blender", "credit_blender", "GPL", "https://www.blender.org/"),
     ("FFmpeg", "credit_ffmpeg", "LGPL / GPL", "https://ffmpeg.org/"),

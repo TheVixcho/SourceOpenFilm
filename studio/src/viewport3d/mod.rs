@@ -260,19 +260,22 @@ pub struct DeadlockStyle {
 }
 
 impl Default for DeadlockStyle {
+    /// The game's own NPR constants (`materials/dev/npr_dummy.vmat`, which RenderLock also
+    /// finds on the heroes): step sharpness 0.9, wrap 0.8, PBR blend 0.25, 4 specular
+    /// steps of sharpness 0.956, reflectance 0.04, tint 0.628, rim strength 2.0.
     fn default() -> Self {
         Self {
             shadow_tint: [0.12, 0.08, 0.06],
-            ramp_softness: 0.40,
-            rim_intensity: 0.78,
-            spec_cutoff: 0.45,
+            ramp_softness: 0.10,
+            rim_intensity: 1.0,
+            spec_cutoff: 0.956,
             outline_strength: 0.10,
             bloom_strength: 0.22,
-            light_wrap: 0.70,
-            diffuse_pbr_blend: 0.20,
-            spec_steps: 3.0,
-            spec_strength: 0.35,
-            spec_tint: 0.50,
+            light_wrap: 0.80,
+            diffuse_pbr_blend: 0.25,
+            spec_steps: 4.0,
+            spec_strength: 0.04,
+            spec_tint: 0.628,
             ambient_level: 1.0,
             ao_strength: 1.0,
             ssao_enabled: true,
@@ -302,9 +305,9 @@ impl DeadlockStyle {
             },
             "noir_comic" => Self {
                 shadow_tint: [0.16, 0.20, 0.34],
-                ramp_softness: 0.22,
+                ramp_softness: 0.05,
                 rim_intensity: 1.15,
-                spec_cutoff: 0.55,
+                spec_cutoff: 0.98,
                 outline_strength: 0.62,
                 bloom_strength: 0.26,
                 light_wrap: 0.60,
@@ -1819,6 +1822,79 @@ impl ViewportRenderer {
 mod face_calibration_tests {
     use super::*;
 
+    /// The vmdl's bodygroups hide alternate meshes, and heroes.json's head
+    /// split puts the keys on the head only (both need extracted heroes).
+    #[test]
+    fn bodygroups_and_head_split_on_real_heroes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let drifter = root.join("assets/heroes/drifter/drifter.glb");
+        if drifter.is_file() && drifter.with_file_name("drifter.bodygroups.json").is_file() {
+            let cpu = load_cpu_scene(&drifter, 64, false).expect("load drifter.glb");
+            assert!(cpu.primitives.iter().any(|p| p.node_name.ends_with("drifter_head_title") && p.default_hidden));
+            assert!(cpu.primitives.iter().any(|p| p.node_name.ends_with("drifter_head_neutral") && !p.default_hidden));
+        }
+        let haze = root.join("assets/heroes/haze/haze.glb");
+        if haze.is_file() {
+            let cpu = load_cpu_scene(&haze, 64, false).expect("load haze.glb");
+            assert!(cpu.face_key_names.iter().any(|n| n == "eyeLookUpLeft"), "painted eyes look");
+            // split.Head = ["hazev2_head"]: only the head carries keys.
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "hazev2_head" && !p.face_morph.is_empty()));
+            assert!(cpu.primitives.iter().all(|p| p.mat_name == "hazev2_head" || p.face_morph.is_empty()));
+        }
+    }
+
+    /// Generated mouth parts (deadlockrigs `tongue`, `bag`, `mid`) on every
+    /// local hero with face rules. `cargo test mouth_parts -- --nocapture`.
+    #[test]
+    fn mouth_parts_on_real_heroes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let Ok(dirs) = std::fs::read_dir(root.join("assets/heroes")) else { return };
+        for d in dirs.flatten() {
+            let name = d.file_name().to_string_lossy().to_string();
+            let glb = d.path().join(format!("{name}.glb"));
+            let Some(fs) = face_keys::face_spec_for(&glb).filter(|_| glb.is_file()) else { continue };
+            let cpu = load_cpu_scene(&glb, 64, false).expect("load glb");
+            let tongue = cpu.primitives.iter().find(|p| p.mat_name == "tongue" && matches!(p.vertices, CpuVerts::Skinned(ref v) if v.len() > 100));
+            let interior: usize = cpu.primitives.iter().filter(|p| p.mat_name == "mouth_interior").map(|p| p.indices.len() / 3).sum();
+            let mids = cpu.face_key_names.iter().filter(|n| n.ends_with("_mid")).count();
+            let out_key = cpu.face_key_names.iter().position(|n| n == "tongueOut");
+            let tongue_moves = tongue.zip(out_key).map_or(0.0, |(t, k)| {
+                t.face_morph.iter().find(|m| m.0 as usize == k).map_or(0.0, |m| m.1.iter().map(|v| Vec3::from(*v).length()).fold(0.0, f32::max))
+            });
+            eprintln!("{name}: tongue {} (tongueOut max {:.1} mm), interior {interior} tris, {mids} mid keys", tongue.is_some(), tongue_moves * 1000.0);
+            if let (Some(t), Some(k)) = (tongue, out_key) {
+                // At rest the tongue sits behind the face's front; out, its tip passes it.
+                let CpuVerts::Skinned(ref tv) = t.vertices else { unreachable!() };
+                let front = cpu.primitives.iter().filter(|p| p.mat_name != "tongue" && !p.face_morph.is_empty())
+                    .filter_map(|p| match &p.vertices { CpuVerts::Skinned(v) => Some(v), _ => None })
+                    .flat_map(|v| v.iter().map(|x| x.pos[2])).fold(f32::MIN, f32::max);
+                let rest_z = tv.iter().map(|x| x.pos[2]).fold(f32::MIN, f32::max);
+                let m = &t.face_morph.iter().find(|m| m.0 as usize == k).unwrap().1;
+                let out_z = tv.iter().zip(m).map(|(x, d)| x.pos[2] + d[2]).fold(f32::MIN, f32::max);
+                eprintln!("  face front {:.1} mm, tongue tip at rest {:.1} mm, out {:.1} mm", front * 1e3, rest_z * 1e3, out_z * 1e3);
+                assert!(rest_z < front, "{name}: the tongue pokes out at rest");
+                assert!(out_z > rest_z + 0.005, "{name}: tongueOut does not push the tongue forward");
+            }
+            if fs.rules.get("tongue").is_some() && fs.rules.get("open").is_none() {
+                // Verified heroes must keep their tongue; newly imported ones are only reported.
+                let checked = ["necro", "unicorn", "vampirebat", "shiv", "bookworm", "drifter"].contains(&name.as_str());
+                if checked {
+                    assert!(tongue.is_some(), "{name}: spec tongue but no tongue built");
+                    assert!(tongue_moves > 0.005, "{name}: tongueOut barely moves the tongue");
+                } else if tongue.is_none() || tongue_moves <= 0.005 {
+                    eprintln!("  warning: {name}: spec tongue but no usable tongue was built");
+                }
+            }
+            if fs.rules.get("bag").is_some() {
+                if ["necro", "unicorn", "vampirebat", "shiv", "bookworm", "drifter"].contains(&name.as_str()) {
+                    assert!(interior > 0, "{name}: spec bag but no dark interior");
+                } else if interior == 0 {
+                    eprintln!("  warning: {name}: spec bag but no dark interior");
+                }
+            }
+        }
+    }
+
     #[test]
     fn auto_calibrates_necro_chessmaster_and_haze_glbs() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
@@ -1893,14 +1969,14 @@ mod face_calibration_tests {
     #[test]
     fn deadlock_style_defaults_and_presets_valid() {
         let def = DeadlockStyle::default();
-        assert!((def.ramp_softness - 0.40).abs() < 1e-4);
-        assert!(def.rim_intensity > 0.5 && def.spec_cutoff > 0.2);
+        assert!((def.ramp_softness - 0.10).abs() < 1e-4, "game NPR step sharpness 0.9");
+        assert!(def.rim_intensity > 0.5 && def.spec_cutoff > 0.9);
         let noir = DeadlockStyle::preset("noir_comic");
         assert!(noir.outline_strength > def.outline_strength);
         assert!(noir.ramp_softness < def.ramp_softness);
         assert!(def.filmic_tonemap && def.ssao_enabled);
         assert!((0.5..=1.0).contains(&def.light_wrap));
-        assert_eq!(def.spec_steps, 3.0);
+        assert_eq!(def.spec_steps, 4.0);
     }
 
     #[test]
@@ -1958,12 +2034,17 @@ mod face_calibration_tests {
     #[ignore]
     fn diagnose_load_dl_hideout_glb() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let map_path = root.join("assets/maps/dl_hideout/dl_hideout.glb");
+        // `SOF_DIAG_MAP=<glb>` points it at another map (e.g. the winter lobby).
+        let map_path = std::env::var_os("SOF_DIAG_MAP")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("assets/maps/dl_hideout/dl_hideout.glb"));
         if !map_path.is_file() {
-            println!("dl_hideout.glb not present, skipping");
+            println!("{} not present, skipping", map_path.display());
             return;
         }
-        let cpu = load_cpu_scene(&map_path, 512, false).expect("load dl_hideout.glb");
+        let t0 = std::time::Instant::now();
+        let cpu = load_cpu_scene(&map_path, 512, false).expect("load map");
+        println!("load_cpu_scene took {:.1}s", t0.elapsed().as_secs_f32());
         let total_verts: usize = cpu.primitives.iter().map(|p| match &p.vertices {
             CpuVerts::Skinned(v) => v.len(),
             CpuVerts::Static(v) => v.len(),
@@ -2195,9 +2276,15 @@ mod background_merge_tests {
             })
             .collect();
         // Head meshes may split into several face pieces, so compare the parts
-        // (node + material), not the primitive count.
+        // (node + material), not the primitive count. The face rig's generated
+        // mouth parts are not in the file (a merged prop gets no face rules).
         let parts = |c: &CpuScene| -> usize {
-            c.primitives.iter().map(|p| (p.node_name.clone(), p.mat_name.clone())).collect::<BTreeSet<_>>().len()
+            c.primitives
+                .iter()
+                .filter(|p| p.mat_name != "tongue" && p.mat_name != "mouth_interior")
+                .map(|p| (p.node_name.clone(), p.mat_name.clone()))
+                .collect::<BTreeSet<_>>()
+                .len()
         };
         let mut expected_prims = 0;
         for s in &sources {
@@ -2432,6 +2519,34 @@ mod face_pieces_real_tests {
         }
         if let Some(r) = roles("pocket", "pocket_head") {
             assert!(r.contains(&FacePrimRole::Skin) && r.contains(&FacePrimRole::Eyeball), "{r:?}");
+        }
+    }
+
+    /// Diagnostic: face roles of every primitive that is not plain body/props.
+    #[test]
+    #[ignore]
+    fn probe_face_roles() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut heroes: Vec<String> = std::fs::read_dir(root.join("assets/heroes"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .collect();
+        heroes.sort();
+        for hero in heroes {
+            let glb = root.join(format!("assets/heroes/{hero}/{hero}.glb"));
+            if !glb.is_file() {
+                continue;
+            }
+            let cpu = load_cpu_scene(&glb, 32, false).expect("load");
+            let mut line = Vec::new();
+            for p in &cpu.primitives {
+                if p.face_role == FacePrimRole::None && !p.mat_name.contains("teeth") && !p.mat_name.contains("eye") {
+                    continue;
+                }
+                line.push(format!("{}[{:?} t{}]", p.mat_name, p.face_role, p.indices.len() / 3));
+            }
+            eprintln!("{hero:12} {}", line.join("  "));
         }
     }
 

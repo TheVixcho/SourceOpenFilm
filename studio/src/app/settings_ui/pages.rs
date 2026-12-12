@@ -150,10 +150,7 @@ impl StudioApp {
                 let mut path = self.cfg.deadlock_dir.clone();
                 if widgets::check_row(ui, &self.i18n, &check, &mut path, true, false, |_| {}) {
                     self.cfg.deadlock_dir = path;
-                    let candidate = PathBuf::from(self.cfg.deadlock_dir.trim()).join("game/citadel/pak01_dir.vpk");
-                    if candidate.is_file() && self.cfg.vpk_mode != "cloned_mirror" {
-                        self.cfg.deadlock_vpk = candidate.display().to_string();
-                    }
+                    self.sync_game_source();
                 }
 
                 let lbl = self.i18n.t("set_lbl_active_vpk");
@@ -164,11 +161,10 @@ impl StudioApp {
                 ui_kit::hint(ui, self.i18n.t("set_clone_info"));
                 ui.add_space(space::XS);
 
+                self.draw_game_source_choice(ui, busy);
+                ui.add_space(space::XS);
+
                 ui.horizontal_wrapped(|ui| {
-                    let clone = Btn::accent(self.i18n.t("set_btn_clone")).icon(Icon::Sync);
-                    if ui.add_enabled(!busy, clone).clicked() {
-                        self.clone_deadlock_vpks();
-                    }
                     let maps = Btn::secondary(self.i18n.t("sources_clone_maps")).icon(Icon::Public);
                     if ui.add_enabled(!busy, maps).clicked() {
                         self.clone_deadlock_maps();
@@ -178,9 +174,8 @@ impl StudioApp {
                         let del = Btn::danger(self.i18n.t("set_btn_delete_mirror")).icon(Icon::Delete);
                         if ui.add_enabled(!busy, del).clicked() {
                             let _ = fs::remove_dir_all(&mirror_dir);
-                            self.cfg.deadlock_vpk = mirror_dir.join("game/citadel/pak01_dir.vpk").display().to_string();
-                            self.cfg.vpk_mode = "cloned_mirror".to_string();
-                            self.save_config();
+                            // Back to reading the install in place (read only).
+                            self.sync_game_source();
                             self.refresh_workspace();
                         }
                     }
@@ -216,6 +211,12 @@ impl StudioApp {
                     ("blender", "Blender", self.i18n.t("tools_blender_role"), self.i18n.t("tools_blender_where")),
                     ("ffmpeg", "ffmpeg", self.i18n.t("tools_ffmpeg_role"), self.i18n.t("tools_ffmpeg_where")),
                 ];
+                let ctx = ui.ctx().clone();
+                self.ensure_tools_checked(&ctx);
+                self.draw_install_missing(ui, &ctx);
+                let kinds = [Some(crate::tools::Tool::Source2Viewer), None, Some(crate::tools::Tool::Ffmpeg)];
+                let views = kinds.map(|t| t.map(|t| self.tool_view(t)));
+                let mut tool_action = None;
                 for (k, (id, name, role, hint)) in roles.iter().enumerate() {
                     let (tone, status, ready) = widgets::tool_check_status(&self.i18n, &statuses[k]);
                     let check = Check { id, name, role, hint, tone, status, ready };
@@ -233,6 +234,11 @@ impl StudioApp {
                                 open_s2v = true;
                             }
                         }
+                        if let (Some(v), Some(t)) = (&views[k], kinds[k]) {
+                            if let Some(a) = crate::app::tools_ui::draw_tool_install(ui, &self.i18n, v) {
+                                tool_action = Some((t, a));
+                            }
+                        }
                     });
                     if open_s2v {
                         let _ = fs::create_dir_all(&s2v_dir);
@@ -241,6 +247,11 @@ impl StudioApp {
                     if k + 1 < roles.len() {
                         ui.add_space(space::XS);
                     }
+                }
+                ui.add_space(space::XS);
+                self.draw_python_row(ui, &ctx);
+                if let Some((t, a)) = tool_action {
+                    self.apply_tool_action(t, a, &ctx);
                 }
             },
         );

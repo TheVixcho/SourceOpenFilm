@@ -37,30 +37,41 @@ impl StudioApp {
         self.root().join("vpk_mirror")
     }
 
-    /// Whether a VPK clone exists. Reading game data is only allowed through it.
+    /// Whether a VPK clone exists (`vpk_mirror/`).
     pub(crate) fn has_clone(&self) -> bool {
-        self.mirror_dir().join("game/citadel/pak01_dir.vpk").is_file()
+        crate::game_source::clone_game_dir(&self.root()).is_some()
     }
 
-    /// Enforce the hard safety rule: when a clone exists the app must read only
-    /// from the clone, never from the game's original files. Call after any
-    /// change that could affect the clone or config.
-    pub(crate) fn enforce_clone_only(&mut self) {
-        if self.has_clone() {
-            let clone_vpk = self.mirror_dir().join("game/citadel/pak01_dir.vpk");
-            let clone_vpk = if clone_vpk.is_file() {
-                clone_vpk
-            } else {
-                // Fall back to any pak01_dir.vpk found under the mirror.
-                self.mirror_dir().join("game/citadel/pak01_dir.vpk")
-            };
-            let clone_str = clone_vpk.display().to_string();
-            if self.cfg.vpk_mode != "cloned_mirror" || self.cfg.deadlock_vpk != clone_str {
-                self.cfg.vpk_mode = "cloned_mirror".to_string();
-                self.cfg.deadlock_vpk = clone_str;
-                self.save_config();
-            }
+    /// Whether game files can be read: from the clone, or else straight from
+    /// the game's install (read only).
+    pub(crate) fn has_game_data(&self) -> bool {
+        crate::game_source::base_vpk(&self.root()).is_some()
+    }
+
+    /// Point every reader at the source the user chose (`game_source`: the
+    /// install read in place, or the clone) and keep the config in step
+    /// (`vpk_mode` "direct_game" / "cloned_mirror"). Call after the Deadlock
+    /// folder, the choice or the clone changes.
+    pub(crate) fn sync_game_source(&mut self) {
+        let root = self.root();
+        crate::game_source::set_install_dir(Path::new(self.cfg.deadlock_dir.trim()));
+        crate::game_source::set_preference(crate::game_source::Preference::parse(&self.cfg.game_source));
+        let mode = if crate::game_source::using_clone(&root) { "cloned_mirror" } else { "direct_game" };
+        let Some(vpk) = crate::game_source::base_vpk(&root) else { return };
+        let vpk = vpk.display().to_string();
+        if self.cfg.vpk_mode != mode || self.cfg.deadlock_vpk != vpk {
+            self.cfg.vpk_mode = mode.to_string();
+            self.cfg.deadlock_vpk = vpk;
+            self.save_config();
         }
+    }
+
+    /// The user picked where to read the game files from.
+    pub(crate) fn set_game_source(&mut self, pref: crate::game_source::Preference) {
+        self.cfg.game_source = pref.as_str().to_string();
+        self.save_config();
+        self.sync_game_source();
+        self.refresh_workspace();
     }
 
     pub(crate) fn save_config(&self) {

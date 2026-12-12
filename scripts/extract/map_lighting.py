@@ -424,8 +424,11 @@ def export_env_maps(cli: Path, map_vpk: Path, slug: str, ents: list[dict], light
     return {"dir": "cubemaps", "slices": len(slices), "maps": maps} if maps else None
 
 
-def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ents_text: str) -> Path | None:
-    """Decompile the lighting textures into `dest_dir/lighting/` and write `<slug>.map_lighting.json`."""
+def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ents_text: str,
+                        out_name: str | None = None) -> Path | None:
+    """Decompile the lighting textures into `dest_dir/lighting/` and write `<out_name or slug>.map_lighting.json`.
+
+    `slug` is the map's name inside the VPK; `out_name` the asset name when it was extracted under another one."""
     ents = parse_vents(ents_text)
     light_dir = dest_dir / "lighting"
     tmp = dest_dir / "_lighting_tmp"
@@ -480,7 +483,7 @@ def export_map_lighting(cli: Path, map_vpk: Path, slug: str, dest_dir: Path, ent
         "sky": export_sky(cli, map_vpk, ents, light_dir),
         "env_maps": export_env_maps(cli, map_vpk, slug, ents, light_dir),
     }
-    out = dest_dir / f"{slug}.map_lighting.json"
+    out = dest_dir / f"{out_name or slug}.map_lighting.json"
     out.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     return out
 

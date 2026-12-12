@@ -16,7 +16,13 @@ pub(super) struct NprMaterial {
     pub(super) rim_mask: f32,
     /// `F_SOLID_COLOR_OUTLINE`: (`g_vSolidOutlineTint` sRGB, `TextureNprOutlineMask1`).
     pub(super) outline: Option<([f32; 3], f32)>,
+    /// `F_DISABLE_NPR_OUTLINE`: the material has no outline at all.
+    pub(super) outline_disabled: bool,
 }
+
+/// `g_vOutlineBrightColor` / `g_vOutlineDarkColor` of the game's NPR defaults (sRGB):
+/// the outline of NPR materials that do not set their own tint.
+pub(super) const DEFAULT_OUTLINE: [f32; 3] = [0.039216, 0.003922, 0.003922];
 
 fn vec3(v: Option<&serde_json::Value>, default: [f32; 3]) -> [f32; 3] {
     v.and_then(|v| v.as_array())
@@ -50,6 +56,7 @@ pub(super) fn parse_npr_materials(txt: &str) -> HashMap<String, NprMaterial> {
                 albedo_csb: vec3(val.get("albedo_csb"), [1.0; 3]),
                 rim_mask: val.get("rim_mask").and_then(|v| v.as_f64()).unwrap_or(1.0) as f32,
                 outline,
+                outline_disabled: val.get("outline_disabled").and_then(|v| v.as_bool()).unwrap_or(false),
             },
         );
     }
@@ -85,6 +92,13 @@ mod tests {
         let smoke = m["hazev2_headsmoke"];
         assert_eq!(smoke.rim_mask, 0.0);
         assert!(smoke.outline.is_none());
+        assert!(!smoke.outline_disabled);
+    }
+
+    #[test]
+    fn disabled_outline_is_read_from_the_sidecar() {
+        let m = parse_npr_materials(r#"{"glow": {"transmissive": [0, 0, 0], "outline_disabled": true}}"#);
+        assert!(m["glow"].outline_disabled && m["glow"].outline.is_none());
     }
 
     #[test]

@@ -53,6 +53,7 @@ impl StudioApp {
             check_tool_status(&self.cfg.source2viewer_cli, &root),
             check_tool_status(&self.cfg.blender, &root),
             check_tool_status(&self.cfg.ffmpeg, &root),
+            crate::app::tools_ui::python_status(&root),
         ]
         .iter()
         .filter(|s| !s.is_ready())
@@ -315,7 +316,7 @@ impl StudioApp {
         let s = path.to_string_lossy().replace('\\', "/").to_lowercase();
         match cat {
             LibCategory::All => true,
-            LibCategory::Heroes => s.contains("/heroes/"),
+            LibCategory::Heroes | LibCategory::Roster => s.contains("/heroes/"),
             LibCategory::Maps => s.contains("/maps/"),
             LibCategory::Props => {
                 s.contains("/props/")
@@ -349,6 +350,8 @@ impl StudioApp {
             ui_kit::property_row(ui, &self.i18n.t("src_clone_status"), |ui| {
                 if self.has_clone() {
                     ui_kit::badge(ui, &self.i18n.t("sources_clone_ok"), Tone::Success);
+                } else if self.has_game_data() {
+                    ui_kit::badge(ui, &self.i18n.t("sources_reading_install"), Tone::Success);
                 } else {
                     ui_kit::badge(ui, &self.i18n.t("sources_clone_missing"), Tone::Warning);
                 }
@@ -392,6 +395,7 @@ impl StudioApp {
                         .clicked()
                 {
                     let _ = fs::remove_dir_all(self.mirror_dir());
+                    self.sync_game_source();
                     self.refresh_workspace();
                 }
             });

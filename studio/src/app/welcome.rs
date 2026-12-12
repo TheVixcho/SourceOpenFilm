@@ -23,6 +23,8 @@ impl StudioApp {
         } else {
             default_source2viewer_path(&root).display().to_string()
         };
+        // What the program installed itself wins over a guess.
+        self.adopt_bundled_tools(false);
         self.save_config();
     }
 
@@ -34,8 +36,7 @@ impl StudioApp {
     pub(crate) fn draw_welcome(&mut self, ui: &mut egui::Ui, _ctx: &egui::Context, busy: bool) {
         let root = self.root();
         let missing = self.missing_tools_count();
-        let cloned = self.has_clone();
-        let setup_done = missing == 0 && cloned;
+        let setup_done = missing == 0 && self.has_game_data();
 
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             egui::Frame::none()
@@ -163,6 +164,12 @@ impl StudioApp {
                     ),
                     ("ffmpeg", "ffmpeg", self.i18n.t("tools_ffmpeg_role"), self.i18n.t("tools_ffmpeg_where")),
                 ];
+                let ctx = ui.ctx().clone();
+                self.ensure_tools_checked(&ctx);
+                self.draw_install_missing(ui, &ctx);
+                let kinds = [None, Some(crate::tools::Tool::Source2Viewer), Some(crate::tools::Tool::Ffmpeg)];
+                let views = kinds.map(|t| t.map(|t| self.tool_view(t)));
+                let mut tool_action = None;
                 let mut changed = false;
                 for (k, (id, name, role, hint)) in tools.iter().enumerate() {
                     let (tone, status, ready) = widgets::tool_check_status(&self.i18n, &statuses[k]);
@@ -172,7 +179,17 @@ impl StudioApp {
                         1 => &mut self.cfg.source2viewer_cli,
                         _ => &mut self.cfg.ffmpeg,
                     };
-                    changed |= widgets::check_row(ui, &self.i18n, &check, path, false, true, |_| {});
+                    changed |= widgets::check_row(ui, &self.i18n, &check, path, false, true, |ui| {
+                        if let (Some(v), Some(t)) = (&views[k], kinds[k]) {
+                            if let Some(a) = crate::app::tools_ui::draw_tool_install(ui, &self.i18n, v) {
+                                tool_action = Some((t, a));
+                            }
+                        }
+                    });
+                }
+                self.draw_python_row(ui, &ctx);
+                if let Some((t, a)) = tool_action {
+                    self.apply_tool_action(t, a, &ctx);
                 }
                 if changed {
                     self.save_config();
@@ -194,47 +211,29 @@ impl StudioApp {
     fn home_game_row(&mut self, ui: &mut egui::Ui, busy: bool) {
         let dir = PathBuf::from(self.cfg.deadlock_dir.trim());
         let valid = dir.join("game/citadel/pak01_dir.vpk").is_file() || dir.join("citadel/pak01_dir.vpk").is_file();
-        let cloned = self.has_clone();
+        let cloned = crate::game_source::using_clone(&self.root());
         let (tone, status) = if cloned {
             (Tone::Success, self.i18n.t("wel_game_cloned"))
         } else if valid {
-            (Tone::Accent, self.i18n.t("tools_status_ok"))
+            // Read straight from the install (read only); a copy is optional.
+            (Tone::Success, self.i18n.t("wel_game_direct"))
         } else {
             (Tone::Warning, self.i18n.t("tools_status_missing"))
         };
         let name = self.i18n.t("wel_game_title");
         let hint = self.i18n.t("wel_game_hint");
-        let role = if cloned { String::new() } else { self.i18n.t("wel_game_role") };
-        let check = Check { id: "game", name: &name, role: &role, hint: &hint, tone, status, ready: cloned };
-        let clone_lbl = self.i18n.t("gate_clone_btn");
-        let cloning_lbl = self.i18n.t("status_cloning_vpk");
-        let mut clone = false;
+        let role = if cloned || valid { String::new() } else { self.i18n.t("wel_game_role") };
+        let check = Check { id: "game", name: &name, role: &role, hint: &hint, tone, status, ready: cloned || valid };
         let mut path = self.cfg.deadlock_dir.clone();
-        let changed = widgets::check_row(ui, &self.i18n, &check, &mut path, true, true, |ui| {
-            if cloned {
-                return;
-            }
-            ui.add_space(space::XS);
-            ui.horizontal(|ui| {
-                let b = Btn::accent(clone_lbl).icon(Icon::ContentCopy);
-                if ui.add_enabled(!busy && valid, b).clicked() {
-                    clone = true;
-                }
-                if busy {
-                    ui.add(egui::Spinner::new().size(size::ICON).color(theme::ACCENT_BLUE()));
-                    ui.label(theme::muted(cloning_lbl));
-                }
-            });
-        });
+        let changed = widgets::check_row(ui, &self.i18n, &check, &mut path, true, true, |_| {});
         if changed {
             self.cfg.deadlock_dir = path;
             self.save_config();
+            self.sync_game_source();
         }
-        if !cloned && busy {
-            self.draw_inline_progress(ui);
-        }
-        if clone {
-            self.clone_deadlock_vpks();
+        if valid || self.has_clone() {
+            ui.add_space(space::SM);
+            self.draw_game_source_choice(ui, busy);
         }
     }
 }

@@ -46,7 +46,10 @@ version.json
 # Local machine paths (use config/paths.example.json as template)
 config/paths.json
 
-# Downloaded Source2Viewer-CLI binaries (Linux & Windows)
+# Tools the program downloads itself from their official releases
+# (Source2Viewer-CLI, ffmpeg, Python; Linux & Windows)
+tools/*
+!tools/source2viewer/
 tools/source2viewer/*
 !tools/source2viewer/.gitkeep
 

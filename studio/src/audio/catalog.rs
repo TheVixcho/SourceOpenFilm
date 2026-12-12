@@ -128,8 +128,9 @@ pub fn classify(vpk_path: &str, heroes: &HashMap<String, String>) -> Option<Soun
     Some(SoundEntry { vpk_path: p.to_string(), group, owner, name })
 }
 
+/// The base package to read: the clone, else the game's install (read only).
 pub fn base_vpk(root: &Path) -> PathBuf {
-    root.join("vpk_mirror/game/citadel/pak01_dir.vpk")
+    crate::game_source::base_vpk(root).unwrap_or_else(|| root.join("vpk_mirror/game/citadel/pak01_dir.vpk"))
 }
 
 fn index_cache(root: &Path) -> PathBuf {
@@ -150,7 +151,7 @@ fn mtime_secs(p: &Path) -> u64 {
 pub fn load_index(root: &Path, cli: &Path) -> Result<Vec<String>, String> {
     let vpk = base_vpk(root);
     if !vpk.is_file() {
-        return Err("Clone the Deadlock VPK first (vpk_mirror/).".into());
+        return Err("No Deadlock game files: set your Deadlock folder (Home or Settings → Paths).".into());
     }
     let stamp = mtime_secs(&vpk).to_string();
     let cache = index_cache(root);

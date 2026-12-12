@@ -238,6 +238,10 @@ impl StudioApp {
                     return;
                 }
                 if let Some(lib_glb) = self.library_preview_glb.clone() {
+                    if let Some(g) = self.draw_library_outfits(ui, &lib_glb) {
+                        self.select_library_glb(g);
+                        return;
+                    }
                     if self.draw_library_looks(ui, &lib_glb) {
                         self.request_paint_load(lib_glb);
                         self.page = WorkspacePage::Composition;

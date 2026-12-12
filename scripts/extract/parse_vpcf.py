@@ -8,21 +8,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import game_source  # noqa: E402
+
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "paths.json"
 
 
 def enforce_clone_only(cfg: dict, root: Path) -> None:
-    """Hard safety rule: never read the game's original VPKs directly."""
-    mirror_vpk = root / "vpk_mirror" / "game" / "citadel" / "pak01_dir.vpk"
-    if mirror_vpk.is_file():
-        cfg["deadlock_vpk"] = str(mirror_vpk)
-        cfg["vpk_mode"] = "cloned_mirror"
-    vpk = Path(cfg.get("deadlock_vpk", ""))
-    if any(part.lower() == "steamapps" for part in vpk.parts):
-        raise SystemExit(
-            "Safety block: refusing to read the game's original VPK. "
-            "Clone the Deadlock VPK first (vpk_mirror/)."
-        )
+    """Read from the clone when it exists, else the install in place (read only)."""
+    game_source.resolve(cfg, root)
 
 
 def load_config() -> dict:

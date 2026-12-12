@@ -28,6 +28,8 @@ mod dopesheet_ui;
 mod library_ui;
 mod panels_ui;
 mod pose_ui;
+mod smooth;
+mod smooth_ui;
 mod widgets;
 
 pub use dopesheet_ui::draw_animator_timeline;
@@ -206,6 +208,14 @@ pub enum AnimatorTimelineDrag {
     },
 }
 
+/// Keys hidden under the one being dragged. They come back when it moves on;
+/// dropping replaces them.
+#[derive(Clone, Debug, Default)]
+pub struct KeyStash {
+    facial: Option<FacialPose>,
+    bones: HashMap<String, BonePoseDelta>,
+}
+
 #[derive(Clone, Debug, Default)]
 struct UndoSnapshot {
     bone_keyframes: HashMap<String, BTreeMap<i32, BonePoseDelta>>,
@@ -275,6 +285,7 @@ pub struct AnimatorState {
     pub show_paste_json: bool,
     pub paste_json_buf: String,
     pub timeline_drag: AnimatorTimelineDrag,
+    pub key_stash: KeyStash,
     pub selected_key: Option<SelectedAnimatorKey>,
     pub status_banner: Option<(String, bool)>,
     /// Animator backdrop: `None` (studio void), `SolidColor` (flat `bg_color`),
@@ -332,6 +343,7 @@ impl Default for AnimatorState {
             show_paste_json: false,
             paste_json_buf: String::new(),
             timeline_drag: AnimatorTimelineDrag::None,
+            key_stash: KeyStash::default(),
             selected_key: None,
             status_banner: None,
             bg_kind: BackgroundKind::None,
@@ -456,18 +468,39 @@ impl AnimatorState {
         removed
     }
 
+    /// Move the facial key and every bone key at `from` to `to` (one drag step).
     pub fn move_all_keys_on_frame(&mut self, from: i32, to: i32) {
+        self.move_keys_step(from, to, true, true, None);
+    }
+
+    pub fn move_facial_key_step(&mut self, from: i32, to: i32) {
+        self.move_keys_step(from, to, true, false, None);
+    }
+
+    pub fn move_bone_key_step(&mut self, bone: &str, from: i32, to: i32) {
+        self.move_keys_step(from, to, false, false, Some(bone));
+    }
+
+    /// One drag step: put back what the key was covering at `from`, then lift it
+    /// to `to`, remembering whatever it lands on.
+    fn move_keys_step(&mut self, from: i32, to: i32, facial: bool, all_bones: bool, bone: Option<&str>) {
+        use crate::editor::lift_entry;
         if from == to {
             return;
         }
-        if let Some(fp) = self.facial_keyframes.remove(&from) {
-            self.facial_keyframes.insert(to, fp);
+        let mut back = std::mem::take(&mut self.key_stash);
+        let mut hidden = KeyStash::default();
+        if facial {
+            hidden.facial = lift_entry(&mut self.facial_keyframes, from, to, back.facial.take());
         }
-        for tr in self.bone_keyframes.values_mut() {
-            if let Some(kd) = tr.remove(&from) {
-                tr.insert(to, kd);
+        for (name, tr) in self.bone_keyframes.iter_mut() {
+            if all_bones || bone == Some(name.as_str()) {
+                if let Some(d) = lift_entry(tr, from, to, back.bones.remove(name)) {
+                    hidden.bones.insert(name.clone(), d);
+                }
             }
         }
+        self.key_stash = hidden;
     }
 
     pub fn to_custom_animation(&self) -> CustomAnimation {
@@ -1687,6 +1720,39 @@ mod animator_tests {
             builtins.iter().any(|e| e.anim.name.to_lowercase().contains("dance")),
             "default pack must include dance animations"
         );
+    }
+
+    #[test]
+    fn dragging_a_key_over_another_keeps_it() {
+        let pose = |x: f32| BonePoseDelta { rot_deg: [x, 0.0, 0.0], ..Default::default() };
+        let mut st = AnimatorState::default();
+        let tr = st.bone_keyframes.entry("head".to_string()).or_default();
+        tr.insert(1, pose(1.0));
+        tr.insert(30, pose(30.0));
+        st.facial_keyframes.insert(1, FacialPose::default());
+        st.facial_keyframes.insert(30, FacialPose::default());
+
+        // Drag frame 1 -> 30 -> 45 -> 60, one step per pointer move.
+        for (a, b) in [(1, 30), (30, 45), (45, 60)] {
+            st.move_all_keys_on_frame(a, b);
+            if b == 30 {
+                assert_eq!(st.bone_keyframes["head"][&30].rot_deg[0], 1.0);
+            }
+        }
+        st.key_stash = KeyStash::default(); // drop
+        let tr = &st.bone_keyframes["head"];
+        assert_eq!(tr.keys().copied().collect::<Vec<_>>(), vec![30, 60]);
+        assert_eq!(tr[&30].rot_deg[0], 30.0);
+        assert_eq!(tr[&60].rot_deg[0], 1.0);
+        assert_eq!(st.facial_keyframes.keys().copied().collect::<Vec<_>>(), vec![30, 60]);
+
+        // Single bone key: drop on top of another replaces it.
+        let tr = st.bone_keyframes.get_mut("head").unwrap();
+        tr.insert(10, pose(10.0));
+        st.move_bone_key_step("head", 10, 30);
+        st.key_stash = KeyStash::default();
+        assert_eq!(st.bone_keyframes["head"][&30].rot_deg[0], 10.0);
+        assert_eq!(st.bone_keyframes["head"].len(), 2);
     }
 
     #[test]

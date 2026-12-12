@@ -6,7 +6,25 @@ use theme::{size, space};
 use ui_kit::{Btn, Section, Tab, Tone};
 
 /// Patch notes: version, title key, item keys (newest first).
-const PATCH_NOTES: [(&str, &str, &[&str]); 3] = [
+const PATCH_NOTES: [(&str, &str, &[&str]); 4] = [
+    (
+        "v0.2.1",
+        "pn_v021_title",
+        &[
+            "pn_v021_item1",
+            "pn_v021_item2",
+            "pn_v021_item3",
+            "pn_v021_item4",
+            "pn_v021_item5",
+            "pn_v021_item6",
+            "pn_v021_item7",
+            "pn_v021_item8",
+            "pn_v021_item9",
+            "pn_v021_item10",
+            "pn_v021_item11",
+            "pn_v021_item12",
+        ],
+    ),
     (
         "v0.2.0",
         "pn_v020_title",

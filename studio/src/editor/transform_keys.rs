@@ -127,15 +127,12 @@ impl super::EditorState {
         self.active_keys_mut().map(|k| k.remove(&frame).is_some()).unwrap_or(false)
     }
 
-    pub(super) fn move_active_transform_key(&mut self, from: i32, to: i32) {
+    /// Move a key; `back` returns to `from`, and what it lands on is returned.
+    pub(super) fn move_active_transform_key(&mut self, from: i32, to: i32, back: Option<TransformKey>) -> Option<TransformKey> {
         if from == to {
-            return;
+            return None;
         }
-        if let Some(keys) = self.active_keys_mut() {
-            if let Some(k) = keys.remove(&from) {
-                keys.insert(to, k);
-            }
-        }
+        self.active_keys_mut().and_then(|keys| super::lift_entry(keys, from, to, back))
     }
 
     /// True when the active model was moved away from its keyed path at the

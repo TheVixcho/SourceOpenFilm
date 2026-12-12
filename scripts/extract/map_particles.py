@@ -62,7 +62,7 @@ def studio(v: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------- content and entities
 
 def install_root() -> Path:
-    """The folder holding game/citadel/pak01_dir.vpk: the repo's read-only VPK mirror."""
+    """The folder holding game/citadel/pak01_dir.vpk (the clone or the install, both read only)."""
     paths = REPO / "config" / "paths.json"
     if paths.is_file():
         vpk = json.loads(paths.read_text()).get("deadlock_vpk")

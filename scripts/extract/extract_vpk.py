@@ -14,6 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from map_parallax import finish_parallax, parallax_recipe  # noqa: E402
+import game_source  # noqa: E402
+from bodygroups import export_bodygroups  # noqa: E402
 
 CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "paths.json"
 
@@ -53,19 +55,10 @@ def load_config() -> dict:
 
 
 def enforce_clone_only(cfg: dict, root: Path) -> None:
-    """Hard safety rule: never read the game's original VPKs. When a clone
-    exists (vpk_mirror/), force reads through it and refuse any path that points
-    inside a Steam install (steamapps)."""
-    mirror_vpk = root / "vpk_mirror" / "game" / "citadel" / "pak01_dir.vpk"
-    if mirror_vpk.is_file():
-        cfg["deadlock_vpk"] = str(mirror_vpk)
-        cfg["vpk_mode"] = "cloned_mirror"
-    vpk = Path(cfg.get("deadlock_vpk", ""))
-    if any(part.lower() == "steamapps" for part in vpk.parts):
-        raise SystemExit(
-            "Safety block: refusing to read the game's original VPK. "
-            "Clone the Deadlock VPK first (vpk_mirror/)."
-        )
+    """Read from the clone (vpk_mirror/) when it exists, else from the game's
+    install in place. Both are read only (game_source.py); outputs are checked
+    by ensure_safe_output, which refuses anything under steamapps."""
+    game_source.resolve(cfg, root)
 
 
 def ensure_safe_output(path: Path, project_root: Path) -> Path:
@@ -443,7 +436,8 @@ def extract_asset(
         return 1
 
     if is_map_vpk:
-        sky_vmat, _ = export_map_fx_json(cli, input_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+        map_slug = Path(internal_path).stem  # the map's own name, whatever the asset is saved as
+        sky_vmat, _ = export_map_fx_json(cli, input_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json", map_slug)
         export_map_extras(
             cli=cli,
             deadlock_vpk=deadlock_vpk,
@@ -453,9 +447,17 @@ def extract_asset(
             gltf_path=primary_glb,
             raw_dir=raw_dir,
             sky_vmat=sky_vmat,
+            map_slug=map_slug,
         )
 
     elif cat != "animations":
+        if ".vmdl" in internal_path:
+            emit_progress(0.955, "Reading bodygroups...")
+            try:
+                export_bodygroups(cli, input_vpk, deadlock_vpk.parent, internal_path, raw_dir,
+                                  dest_dir / f"{asset_name}.bodygroups.json")
+            except Exception as exc:  # optional sidecar: never fail the extraction for it
+                print(f"Bodygroups skipped: {exc}", file=sys.stderr)
         emit_progress(0.97, "Reading NPR material parameters...")
         try:
             export_npr_materials(cli, npr_vpks or deadlock_vpk, primary_glb, dest_dir, asset_name, raw_dir, internal_path)
@@ -565,8 +567,12 @@ def _map_light_entry(cls: str, kv: dict, pos: list[float]) -> dict | None:
     return entry
 
 
-def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) -> tuple[str | None, dict | None]:
-    """Extract numeric light, fog, sky reference, and particle descriptors from default_ents."""
+def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path,
+                       map_slug: str | None = None) -> tuple[str | None, dict | None]:
+    """Extract numeric light, fog, sky reference, and particle descriptors from default_ents.
+
+    `map_slug` is the map's name inside the VPK when the asset is saved under another one
+    (a variant such as `dl_hideout_winter` reads `maps/dl_hideout/...`)."""
     vents_dir = raw_dir / "_vents_tmp"
     if vents_dir.exists():
         shutil.rmtree(vents_dir)
@@ -594,14 +600,14 @@ def export_map_fx_json(cli: Path, map_vpk: Path, raw_dir: Path, out_json: Path) 
             import map_lighting
 
             slug = out_json.name.split(".map_fx.json")[0]
-            map_lighting.export_map_lighting(cli, map_vpk, slug, out_json.parent, txt)
+            map_lighting.export_map_lighting(cli, map_vpk, map_slug or slug, out_json.parent, txt, out_name=slug)
         except Exception as exc:  # keep the legacy extraction working
             print(f"map lighting skipped: {exc}", file=sys.stderr)
         # The map's particle effects, baked by the vendored Deadlock Bridge simulator.
         try:
             import map_particles
 
-            map_particles.bake_map(slug, out_json.parent / f"{slug}.map_particles.json", 30.0,
+            map_particles.bake_map(map_slug or slug, out_json.parent / f"{slug}.map_particles.json", 30.0,
                                    lambda m: print(m, file=sys.stderr))
         except Exception as exc:  # the studio falls back to the map_fx emitters
             print(f"map particles skipped: {exc}", file=sys.stderr)
@@ -782,6 +788,7 @@ def export_map_extras(
     gltf_path: Path,
     raw_dir: Path,
     sky_vmat: str | None = None,
+    map_slug: str | None = None,
 ) -> None:
     """Extract map lightmaps, cubemap skybox, and missing VMAT overlay/glass/emissive layers."""
     extras_tmp = raw_dir / "_extras_tmp"
@@ -793,8 +800,8 @@ def export_map_extras(
         # 1. Baked Lightmaps from map VPK (converted to fast 2048x2048 LDR PNGs)
         lm_dir = extras_tmp / "lm"
         lm_filter = ",".join([
-            f"maps/{asset_name}/lightmaps/directional_irradiance_sh2_dc.vtex_c",
-            f"maps/{asset_name}/lightmaps/direct_light_shadows.vtex_c",
+            f"maps/{map_slug or asset_name}/lightmaps/directional_irradiance_sh2_dc.vtex_c",
+            f"maps/{map_slug or asset_name}/lightmaps/direct_light_shadows.vtex_c",
         ])
         subprocess.run(
             [str(cli), "-i", str(map_vpk), "-f", lm_filter, "-d", "--texture_decode_flags", "ForceLDR", "-o", str(lm_dir)],
@@ -1040,6 +1047,8 @@ def parse_npr_vmat(kv: dict[str, str]) -> dict | None:
         rec["rim_mask"] = round(rim, 4)
     else:
         rec["_tex_rim_mask"] = rim_tex
+    if kv.get("F_DISABLE_NPR_OUTLINE") == "1":
+        rec["outline_disabled"] = True
     if kv.get("F_SOLID_COLOR_OUTLINE") == "1":
         tint = _parse_kv_vector(kv.get("g_vSolidOutlineTint")) or [0.1, 0.1, 0.1]
         rec["outline_tint"] = [round(c, 4) for c in tint[:3]]
@@ -1217,12 +1226,16 @@ def refresh_map_extras(cfg: dict, glb_path_str: str) -> int:
         return 1
     asset_name = glb_path.stem
     dest_dir = glb_path.parent
-    map_vpk = deadlock_vpk.parent / "maps" / f"{asset_name}.vpk"
+    # A variant saved under another name (`dl_hideout_winter`) still reads its VPK's own name.
+    map_slug = asset_name
+    while not (deadlock_vpk.parent / "maps" / f"{map_slug}.vpk").is_file() and "_" in map_slug:
+        map_slug = map_slug.rsplit("_", 1)[0]
+    map_vpk = deadlock_vpk.parent / "maps" / f"{map_slug}.vpk"
     if not map_vpk.is_file():
         print(f"Map VPK not found: {map_vpk}", file=sys.stderr)
         return 1
     raw_dir = ensure_safe_output(project_root / "assets" / "_raw" / f"_refresh_{asset_name}", project_root)
-    sky_vmat, _ = export_map_fx_json(cli, map_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json")
+    sky_vmat, _ = export_map_fx_json(cli, map_vpk, raw_dir, dest_dir / f"{asset_name}.map_fx.json", map_slug)
     export_map_extras(
         cli=cli,
         deadlock_vpk=deadlock_vpk,
@@ -1232,6 +1245,7 @@ def refresh_map_extras(cfg: dict, glb_path_str: str) -> int:
         gltf_path=glb_path,
         raw_dir=raw_dir,
         sky_vmat=sky_vmat,
+        map_slug=map_slug,
     )
     if raw_dir.exists():
         shutil.rmtree(raw_dir, ignore_errors=True)

@@ -11,8 +11,13 @@
 //! converts back to the studio's model space (x, y up, z forward) at the end.
 //!
 //! Approximations versus handkeys.py: an eye's lid opening is measured once
-//! per eye (not per 3° bin), and the generated mouth "bag" regions are empty
-//! (the bag is extra geometry this loader does not build).
+//! per eye (not per 3° bin), and the regions of a generated mouth bag (spec
+//! `open`, keys.py's `open_mouth`) are empty: that bag is not built yet. The
+//! generated tongue, the dark interior and `_mid` keys are (`mouth.rs`).
+
+mod extras;
+mod head_split;
+mod mouth;
 
 use glam::{Quat, Vec3};
 use serde_json::Value;
@@ -581,19 +586,7 @@ impl<'s> Face<'s> {
                 let si = side_idx(s);
                 if self.is_painted(si) {
                     // Painted lid: squash the patch across (handkeys.py painted_lid).
-                    let Some([ru, rv, ..]) = self.painted else { return vec![Vec3::ZERO; n] };
-                    let (_, across) = self.painted_axes(si);
-                    let f = num(o, "close", 0.0);
-                    let upper = o.get("part").and_then(|v| v.as_str()).unwrap_or("upper") == "upper";
-                    return (0..n)
-                        .map(|i| {
-                            let Some((a, b)) = self.painted_uv(si, self.p[i]) else { return Vec3::ZERO };
-                            let rho = ((a / ru).powi(2) + (b / rv).powi(2)).sqrt();
-                            let fade = 1.0 - smoothstep(1.0, 1.9, rho);
-                            let dv = if upper { -f * (b + rv) } else { f * (rv - b) } * fade * w[i] * t;
-                            Vec3::new(across.x * dv, 0.0, across.y * dv)
-                        })
-                        .collect();
+                    return self.painted_lid(si, o, &w, t);
                 }
                 let (Some((c, _)), Some(f)) = (self.eye_c[si], self.lids[si]) else { return vec![Vec3::ZERO; n] };
                 let close = num(o, "close", 0.0);
@@ -624,10 +617,23 @@ impl<'s> Face<'s> {
             });
             match found {
                 Some(f) => f,
-                None => return vec![Vec3::ZERO; n],
+                None => {
+                    // A painted eye's look, for combos that take it back
+                    // (eyeBlink{S}_eyeLookUp{S}).
+                    for s in 0..2 {
+                        if self.is_painted(s) && self.eye_c[s].is_some() {
+                            if let Some((_, d)) = self.painted_look(s).into_iter().find(|(k, _)| k == name) {
+                                return d.into_iter().map(|v| v * t).collect();
+                            }
+                        }
+                    }
+                    return vec![Vec3::ZERO; n];
+                }
             }
         };
         let mut out = vec![Vec3::ZERO; n];
+        // Painted lids with "surface" are summed apart, then slid along the skin together.
+        let mut lids: [Option<Vec<Vec3>>; 2] = [None, None];
         for o in ops.as_array().cloned().unwrap_or_default() {
             let parts: Vec<Vec<Vec3>> = if let Some(s) = side {
                 vec![self.op(&o, Some(s), s == 'R', t)]
@@ -636,7 +642,25 @@ impl<'s> Face<'s> {
             } else {
                 vec![self.op(&o, None, false, t)]
             };
+            let surface_eye = (o.get("lid").is_some() && o.get("surface").and_then(|v| v.as_bool()).unwrap_or(false))
+                .then(|| o.get("eye").and_then(|v| v.as_str()).map(|e| sub(e, side)))
+                .flatten()
+                .and_then(|e| e.chars().last())
+                .map(side_idx)
+                .filter(|&e| self.is_painted(e));
             for d in parts {
+                let acc = match surface_eye {
+                    Some(e) => lids[e].get_or_insert_with(|| vec![Vec3::ZERO; n]),
+                    None => &mut out,
+                };
+                for i in 0..n {
+                    acc[i] += d[i];
+                }
+            }
+        }
+        for (e, d) in lids.iter_mut().enumerate() {
+            if let Some(d) = d {
+                self.painted_surface(e, d);
                 for i in 0..n {
                     out[i] += d[i];
                 }
@@ -666,9 +690,38 @@ fn vec2(v: &Value) -> Option<(f32, f32)> {
     Some((a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32))
 }
 
+/// Pseudo key holding the head's rest reshape (spec `rest`, `rest_iris`):
+/// added to the mesh itself, never driven.
+pub const REST_KEY: &str = "__rest";
+
+/// Everything the face rules build for a head.
+pub struct FaceRig {
+    /// Per ARKit key (and `_mid` / combo correctives), a delta per input vertex.
+    pub keys: FaceKeys,
+    /// A generated tongue (spec `tongue`): model-space vertices, triangles and
+    /// its own deltas per key.
+    pub tongue: Option<(Vec<[f32; 3]>, Vec<[u32; 3]>, FaceKeys)>,
+    /// Per input triangle: 0 as it is, [`PAINT_INTERIOR`] or [`PAINT_TONGUE`].
+    pub tri_paint: Vec<u8>,
+}
+
+/// `tri_paint`: the dark mouth interior (spec `bag`).
+pub const PAINT_INTERIOR: u8 = 1;
+/// `tri_paint`: the game's own tongue piece in tongue colour (spec `tongue_piece`).
+pub const PAINT_TONGUE: u8 = 2;
+/// Linear base colours of the generated parts (deadlockrigs tongue_mesh.py).
+pub const INTERIOR_COLOR: [f32; 4] = [0.09, 0.025, 0.03, 1.0];
+pub const TONGUE_COLOR: [f32; 4] = [0.3, 0.05, 0.055, 1.0];
+
 /// Build every ARKit key for a head from its face spec. Returns `None` when the
 /// head has no usable skin.
+#[cfg(test)]
 pub fn build_face_keys(spec: &Value, mesh: &HeadMesh, painted: Option<[f32; 5]>) -> Option<FaceKeys> {
+    build_face_rig(spec, mesh, painted).map(|r| r.keys)
+}
+
+/// [`build_face_keys`] plus the generated mouth parts.
+pub fn build_face_rig(spec: &Value, mesh: &HeadMesh, painted: Option<[f32; 5]>) -> Option<FaceRig> {
     let nv = mesh.pos.len();
     if nv == 0 || mesh.tris.len() < 3 {
         return None;
@@ -845,29 +898,67 @@ pub fn build_face_keys(spec: &Value, mesh: &HeadMesh, painted: Option<[f32; 5]>)
         cache: HashMap::new(),
     };
 
-    let mut out: FaceKeys = Vec::new();
-    for name in face.key_names() {
+    // Spec "rest": reshape the head's rest first; keys are built on it.
+    let mut rest = face.rest_ops();
+    let mut keys: Vec<(String, Vec<Vec3>)> = face.key_names().into_iter().map(|name| {
         let d = face.key(&name, 1.0);
-        let per_vertex: Vec<[f32; 3]> = weld_of.iter().map(|&w| from_b(d[w as usize]).to_array()).collect();
-        out.push((name, per_vertex));
-    }
-    // Eye looks: turn each eyeball about its centre (the eyes config gives the angles).
-    for (s, side) in [(0usize, "Left"), (1, "Right")] {
-        let (Some((c, _)), Some(m)) = (face.eye_c[s], face.ball[s].clone()) else { continue };
-        let f = face.lids[s].unwrap_or(LidFrame { g: gaze0, m: axis0, u: Vec3::Z, hi: 20.0, lo: -20.0 });
-        let sx = if s == 0 { 1.0 } else { -1.0 };
-        for (key, axis, deg) in [
-            ("eyeLookUp", f.m, -num(eyes_cfg, "up", 12.0)),
-            ("eyeLookDown", f.m, num(eyes_cfg, "down", 14.0)),
-            ("eyeLookIn", f.u, -sx * num(eyes_cfg, "in", 18.0)),
-            ("eyeLookOut", f.u, sx * num(eyes_cfg, "out", 18.0)),
-        ] {
-            let q = Quat::from_axis_angle(axis.normalize_or_zero(), deg.to_radians());
-            let d: Vec<Vec3> = (0..face.nw()).map(|i| if m[i] { c + q * (face.p[i] - c) - face.p[i] } else { Vec3::ZERO }).collect();
-            out.push((format!("{key}{side}"), weld_of.iter().map(|&w| from_b(d[w as usize]).to_array()).collect()));
+        (name, d)
+    }).collect();
+    face.mid_keys(&mut keys);
+    let wtris: Vec<[u32; 3]> = mesh
+        .tris
+        .chunks_exact(3)
+        .map(|t| [weld_of[t[0] as usize], weld_of[t[1] as usize], weld_of[t[2] as usize]])
+        .collect();
+    face.hold(&mut keys);
+    face.stick(&mut keys, &wtris);
+    if let Some(rides) = spec.get("ride").and_then(|v| v.as_array()) {
+        for cfg in rides {
+            face.ride(&mut keys, cfg);
         }
     }
-    Some(out)
+    // Eye looks, combos and iris sizes (added to a key of the same name).
+    for (name, d) in face.eye_keys(&mut rest) {
+        match keys.iter_mut().find(|(k, _)| *k == name) {
+            Some((_, v)) => v.iter_mut().zip(&d).for_each(|(a, b)| *a += *b),
+            None => keys.push((name, d)),
+        }
+    }
+    let tongue = spec.get("tongue").and_then(|cfg| {
+        for k in ["tongueOut", "tongueOut_mid"] {
+            if !keys.iter().any(|(n, _)| n == k) {
+                keys.push((k.to_string(), vec![Vec3::ZERO; nw]));
+            }
+        }
+        let t = face.tongue(cfg, &keys, &wtris)?;
+        let pos = t.co.iter().map(|v| from_b(*v).to_array()).collect();
+        let tk = t.keys.iter().map(|(n, d)| (n.clone(), d.iter().map(|v| from_b(*v).to_array()).collect())).collect();
+        Some((pos, t.tris, tk))
+    });
+    // Faces painted the mouth interior / tongue colour.
+    let mut tri_paint = vec![0u8; wtris.len()];
+    if let Some(cfg) = spec.get("bag") {
+        let bag = face.bag(cfg, &wtris);
+        for (t, paint) in wtris.iter().zip(tri_paint.iter_mut()) {
+            if t.iter().all(|&v| bag[v as usize] > 0) && t.iter().any(|&v| bag[v as usize] == 2) {
+                *paint = PAINT_INTERIOR;
+            }
+        }
+    }
+    if let Some(r) = spec.get("tongue_piece") {
+        let w = face.region(r, None, false);
+        for (t, paint) in wtris.iter().zip(tri_paint.iter_mut()) {
+            if t.iter().all(|&v| w[v as usize] > 0.5) {
+                *paint = PAINT_TONGUE;
+            }
+        }
+    }
+    let to_studio = |d: &[Vec3]| -> Vec<[f32; 3]> { weld_of.iter().map(|&w| from_b(d[w as usize]).to_array()).collect() };
+    let mut out: FaceKeys = keys.iter().map(|(name, d)| (name.clone(), to_studio(d))).collect();
+    if rest.iter().any(|v| v.abs().max_element() > 1e-7) {
+        out.push((REST_KEY.to_string(), to_studio(&rest)));
+    }
+    Some(FaceRig { keys: out, tongue, tri_paint })
 }
 
 #[cfg(test)]
@@ -939,6 +1030,8 @@ pub fn rig_data_dir(start: &std::path::Path) -> Option<std::path::PathBuf> {
 pub struct FaceSpec {
     pub rules: Value,
     pub painted: Option<[f32; 5]>,
+    /// heroes.json `split.Head`: which faces are the head.
+    pub split: Option<head_split::HeadSplit>,
 }
 
 /// The face rule file for a hero model (`.../vampirebat.glb` → `faces/mina.json`),
@@ -964,7 +1057,7 @@ pub fn face_spec_for(glb: &std::path::Path) -> Option<FaceSpec> {
         let v: Vec<f32> = a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         (v.len() == 5).then(|| [v[0], v[1], v[2], v[3], v[4]])
     });
-    Some(FaceSpec { rules, painted })
+    Some(FaceSpec { rules, painted, split: head_split::from_entry(entry) })
 }
 
 /// Build the hero's ARKit shape keys (when deadlockrigs has face rules for
@@ -972,8 +1065,9 @@ pub fn face_spec_for(glb: &std::path::Path) -> Option<FaceSpec> {
 /// key names (empty when the model has no face rules).
 pub(super) fn attach_face_morphs(
     glb: &std::path::Path,
-    prims: &mut [super::CpuPrimitive],
+    prims: &mut Vec<super::CpuPrimitive>,
     node_names: &[String],
+    parents: &[Option<usize>],
     skin_joints: &[usize],
     head_node: usize,
     head_origin: Vec3,
@@ -987,57 +1081,224 @@ pub(super) fn attach_face_morphs(
         return Vec::new();
     };
     let hj = hj as f32;
-    // Head = visible skin-0 primitives with at least a third of their vertices on the head joint.
-    let mut members: Vec<(usize, usize)> = Vec::new(); // (prim index, first vertex in the combined mesh)
+    // Candidate primitives: visible, skinned to the main skeleton.
+    let cand: Vec<usize> = (0..prims.len())
+        .filter(|&pi| {
+            let p = &prims[pi];
+            matches!(p.vertices, CpuVerts::Skinned(ref v) if !v.is_empty()) && p.skin_idx == Some(0) && !p.default_hidden
+        })
+        .collect();
+    // Triangles of each candidate that are the head.
+    let keep: Vec<Option<Vec<bool>>> = if let Some(split) = &face_spec.split {
+        let views: Vec<head_split::PrimView> = cand
+            .iter()
+            .map(|&pi| {
+                let p = &prims[pi];
+                let CpuVerts::Skinned(ref v) = p.vertices else { unreachable!() };
+                head_split::PrimView {
+                    mat: &p.mat_name,
+                    mesh: p.node_name.split_once('.').map(|(_, m)| m).unwrap_or(&p.node_name),
+                    pos: v.iter().map(|x| Vec3::from(x.pos)).collect(),
+                    joints: v.iter().map(|x| std::array::from_fn(|k| (x.joints[k] as usize, x.weights[k]))).collect(),
+                    tris: &p.indices,
+                }
+            })
+            .collect();
+        split.pick(&views, node_names, parents, skin_joints)
+    } else {
+        // Head = primitives with at least a third of their vertices on the head joint.
+        cand.iter()
+            .map(|&pi| {
+                let p = &prims[pi];
+                let CpuVerts::Skinned(ref v) = p.vertices else { return None };
+                let on_head = v.iter().filter(|x| (0..4).any(|k| (x.joints[k] - hj).abs() < 0.5 && x.weights[k] > 0.3)).count();
+                (on_head * 3 >= v.len()).then(|| vec![true; p.indices.len() / 3])
+            })
+            .collect()
+    };
+    // Gather the head: per member, a map from its vertices to head vertices.
+    let mut members: Vec<(usize, Vec<u32>)> = Vec::new();
     let (mut pos, mut tris, mut bw, mut mat, mut bl, mut br) = (vec![], vec![], vec![], vec![], vec![], vec![]);
-    for (pi, p) in prims.iter().enumerate() {
+    // Per head vertex its (primitive, vertex); per head triangle its (member, triangle).
+    let (mut v_src, mut t_src): (Vec<(usize, usize)>, Vec<(usize, usize)>) = (vec![], vec![]);
+    for (ci, &pi) in cand.iter().enumerate() {
+        let Some(tri_keep) = &keep[ci] else { continue };
+        let p = &prims[pi];
         let CpuVerts::Skinned(ref v) = p.vertices else { continue };
-        if p.skin_idx != Some(0) || p.default_hidden || v.is_empty() {
-            continue;
+        let mut map = vec![u32::MAX; v.len()];
+        for (ti, (t, k)) in p.indices.chunks_exact(3).zip(tri_keep).enumerate() {
+            if !*k {
+                continue;
+            }
+            t_src.push((members.len(), ti));
+            for &vi in t {
+                let vi = vi as usize;
+                if map[vi] == u32::MAX {
+                    map[vi] = pos.len() as u32;
+                    v_src.push((pi, vi));
+                    let x = &v[vi];
+                    pos.push(Vec3::from(x.pos));
+                    bw.push(
+                        (0..4)
+                            .filter(|&k| x.weights[k] > 0.0)
+                            .filter_map(|k| skin_joints.get(x.joints[k] as usize).and_then(|&n| node_names.get(n)).map(|nm| (nm.clone(), x.weights[k])))
+                            .collect::<Vec<_>>(),
+                    );
+                    mat.push(p.mat_name.clone());
+                    let eye = p.face_role == FacePrimRole::Eyeball;
+                    bl.push(eye && x.pos[0] > head_origin.x);
+                    br.push(eye && x.pos[0] <= head_origin.x);
+                }
+                tris.push(map[vi]);
+            }
         }
-        let on_head = v.iter().filter(|x| (0..4).any(|k| (x.joints[k] - hj).abs() < 0.5 && x.weights[k] > 0.3)).count();
-        if on_head * 3 < v.len() {
-            continue;
-        }
-        let base = pos.len();
-        members.push((pi, base));
-        for x in v {
-            pos.push(Vec3::from(x.pos));
-            bw.push(
-                (0..4)
-                    .filter(|&k| x.weights[k] > 0.0)
-                    .filter_map(|k| skin_joints.get(x.joints[k] as usize).and_then(|&n| node_names.get(n)).map(|nm| (nm.clone(), x.weights[k])))
-                    .collect::<Vec<_>>(),
-            );
-            mat.push(p.mat_name.clone());
-            let eye = p.face_role == FacePrimRole::Eyeball;
-            bl.push(eye && x.pos[0] > head_origin.x);
-            br.push(eye && x.pos[0] <= head_origin.x);
-        }
-        tris.extend(p.indices.iter().map(|i| i + base as u32));
+        members.push((pi, map));
     }
     if members.is_empty() {
         return Vec::new();
     }
     let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: head_origin };
-    let Some(keys) = build_face_keys(&spec, &mesh, face_spec.painted) else {
+    let Some(FaceRig { mut keys, tongue, tri_paint }) = build_face_rig(&spec, &mesh, face_spec.painted) else {
         return Vec::new();
     };
-    let names: Vec<String> = keys.iter().map(|(n, _)| n.clone()).collect();
-    for (mi, &(pi, base)) in members.iter().enumerate() {
-        let n = match &prims[pi].vertices {
-            CpuVerts::Skinned(v) => v.len(),
-            CpuVerts::Static(v) => v.len(),
-        };
-        let _ = mi;
-        let mut morph = Vec::new();
-        for (ki, (_, d)) in keys.iter().enumerate() {
-            let slice = &d[base..base + n];
-            if slice.iter().any(|v| v.iter().any(|c| c.abs() > 1e-6)) {
-                morph.push((ki as u16, slice.to_vec()));
+    // The rest reshape goes into the mesh itself.
+    if let Some(i) = keys.iter().position(|(n, _)| n == REST_KEY) {
+        let (_, rest) = keys.remove(i);
+        for (pi, map) in &members {
+            if let CpuVerts::Skinned(ref mut v) = prims[*pi].vertices {
+                for (x, &h) in v.iter_mut().zip(map) {
+                    if h != u32::MAX {
+                        let d = rest[h as usize];
+                        x.pos = [x.pos[0] + d[0], x.pos[1] + d[1], x.pos[2] + d[2]];
+                    }
+                }
             }
         }
-        prims[pi].face_morph = morph;
+    }
+    let names: Vec<String> = keys.iter().map(|(n, _)| n.clone()).collect();
+    for (pi, map) in &members {
+        let mut morph = Vec::new();
+        for (ki, (_, d)) in keys.iter().enumerate() {
+            let slice: Vec<[f32; 3]> = map.iter().map(|&h| if h == u32::MAX { [0.0; 3] } else { d[h as usize] }).collect();
+            if slice.iter().any(|v| v.iter().any(|c| c.abs() > 1e-6)) {
+                morph.push((ki as u16, slice));
+            }
+        }
+        prims[*pi].face_morph = morph;
+    }
+    // Painted faces move to a plain-coloured copy of their primitive.
+    for (mi, (pi, _)) in members.iter().enumerate() {
+        for (paint, color, name) in [(PAINT_INTERIOR, INTERIOR_COLOR, "mouth_interior"), (PAINT_TONGUE, TONGUE_COLOR, "tongue")] {
+            let painted: std::collections::HashSet<usize> =
+                t_src.iter().zip(&tri_paint).filter(|(s, &p)| s.0 == mi && p == paint).map(|(s, _)| s.1).collect();
+            if painted.is_empty() {
+                continue;
+            }
+            let src = &mut prims[*pi];
+            let (mut keep, mut moved) = (Vec::new(), Vec::new());
+            for (ti, t) in src.indices.chunks_exact(3).enumerate() {
+                if painted.contains(&ti) { &mut moved } else { &mut keep }.extend_from_slice(t);
+            }
+            src.indices = keep;
+            let mut part = plain_copy(src, name, color);
+            part.indices = moved;
+            prims.push(part);
+        }
+    }
+    if let Some((tco, ttris, tkeys)) = tongue {
+        if let Some(part) = generated_primitive(prims, &members, &pos, &v_src, &names, "tongue", TONGUE_COLOR, super::FacePrimRole::MouthInner, true, &tco, &ttris, &tkeys) {
+            prims.push(part);
+        }
     }
     names
+}
+
+/// A copy of `src` drawn in a plain colour (no textures): the generated
+/// mouth interior and tongue (deadlockrigs tongue_mesh.py's materials).
+fn plain_copy(src: &super::CpuPrimitive, name: &str, color: [f32; 4]) -> super::CpuPrimitive {
+    let mut p = src.clone();
+    p.mat_name = name.to_string();
+    p.tex_name = None;
+    p.base_color = color;
+    p.img_idx = None;
+    p.orm_img_idx = None;
+    p.normal_img_idx = None;
+    p.emissive_img_idx = None;
+    p.world_overlay_img_idx = None;
+    p.emissive_overlay_img_idx = None;
+    p.emissive_factor = [0.0; 3];
+    p.is_npr = false;
+    p.is_glass = false;
+    p.alpha_mode = 0;
+    p.vertex_color_strength = 0.0;
+    p.roughness_factor = 0.6;
+    p.metallic_factor = 0.0;
+    p.face_role = super::FacePrimRole::MouthInner;
+    p
+}
+
+/// A generated mouth part (tongue, teeth) as a primitive of the head's skin: each
+/// vertex skinned like the nearest head vertex, so it rides the same bones.
+/// `orient` turns the faces outwards from the part's middle (one closed blob).
+#[allow(clippy::too_many_arguments)]
+fn generated_primitive(
+    prims: &[super::CpuPrimitive],
+    members: &[(usize, Vec<u32>)],
+    head_pos: &[Vec3],
+    v_src: &[(usize, usize)],
+    names: &[String],
+    name: &str,
+    color: [f32; 4],
+    role: super::FacePrimRole,
+    orient: bool,
+    tco: &[[f32; 3]],
+    ttris: &[[u32; 3]],
+    tkeys: &FaceKeys,
+) -> Option<super::CpuPrimitive> {
+    use super::CpuVerts;
+    let base = members.iter().map(|m| m.0).max_by_key(|&pi| match &prims[pi].vertices {
+        CpuVerts::Skinned(v) => v.len(),
+        _ => 0,
+    })?;
+    let co: Vec<Vec3> = tco.iter().map(|v| Vec3::from(*v)).collect();
+    // Face outwards, away from the tongue's middle.
+    let mid = co.iter().copied().sum::<Vec3>() / co.len() as f32;
+    let fnorm = |t: &[u32; 3]| (co[t[1] as usize] - co[t[0] as usize]).cross(co[t[2] as usize] - co[t[0] as usize]);
+    let out: f32 = ttris.iter().map(|t| ((co[t[0] as usize] + co[t[1] as usize] + co[t[2] as usize]) / 3.0 - mid).dot(fnorm(t))).sum();
+    let tris: Vec<[u32; 3]> = if orient && out < 0.0 { ttris.iter().map(|t| [t[0], t[2], t[1]]).collect() } else { ttris.to_vec() };
+    let mut nrm = vec![Vec3::ZERO; co.len()];
+    for t in &tris {
+        let f = fnorm(t);
+        for &i in t {
+            nrm[i as usize] += f;
+        }
+    }
+    let mut verts = Vec::with_capacity(co.len());
+    for (i, &c) in co.iter().enumerate() {
+        let near = (0..head_pos.len()).min_by(|&a, &b| (head_pos[a] - c).length_squared().total_cmp(&(head_pos[b] - c).length_squared()))?;
+        let (spi, svi) = v_src[near];
+        let CpuVerts::Skinned(ref sv) = prims[spi].vertices else { return None };
+        let s = &sv[svi];
+        verts.push(super::Vertex {
+            pos: c.to_array(),
+            normal: nrm[i].normalize_or_zero().to_array(),
+            uv: [0.0; 2],
+            joints: s.joints,
+            weights: s.weights,
+            color: [1.0; 4],
+        });
+    }
+    let mut part = plain_copy(&prims[base], name, color);
+    part.face_role = role;
+    part.vertices = CpuVerts::Skinned(verts);
+    part.indices = tris.iter().flatten().copied().collect();
+    part.default_hidden = false;
+    part.face_morph = tkeys
+        .iter()
+        .filter_map(|(n, d)| {
+            let ki = names.iter().position(|x| x == n)?;
+            d.iter().any(|v| v.iter().any(|c| c.abs() > 1e-6)).then(|| (ki as u16, d.clone()))
+        })
+        .collect();
+    Some(part)
 }
