@@ -1,0 +1,13 @@
+{
+  "name": "sourceopenfilm-site",
+  "private": true,
+  "description": "Static website for SourceOpenFilm. No backend: the page is plain HTML, Tailwind CSS and a little JavaScript.",
+  "scripts": {
+    "build": "tailwindcss -i src/input.css -o style.css --minify",
+    "watch": "tailwindcss -i src/input.css -o style.css --watch",
+    "serve": "python3 -m http.server 8080"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.0.0"
+  }
+}

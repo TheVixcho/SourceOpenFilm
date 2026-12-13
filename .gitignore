@@ -65,3 +65,7 @@ __pycache__/
 .DS_Store
 Thumbs.db
 
+
+# Website
+site/node_modules/
+site/fonts/deadlock/

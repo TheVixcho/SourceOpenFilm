@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="meta_title">SourceOpenFilm: open-source cinematics for Deadlock</title>
+  <meta name="description" content="A free, community-made film studio for Deadlock. Pose heroes, animate faces, light the scene, grade the shot and export. Built with Rust." data-i18n-content="meta_desc">
+  <meta name="theme-color" content="#07110c">
+  <meta property="og:title" content="SourceOpenFilm">
+  <meta property="og:image" content="img/hero-winter.webp">
+  <link rel="icon" href="img/logo.png" type="image/png">
+  <link rel="preload" href="fonts/jost-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="img/hero-winter.webp" as="image">
+  <script>document.documentElement.classList.add("js")</script>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="progress" class="fixed inset-x-0 top-0 z-[60] h-[3px] origin-left scale-x-0 bg-gold" aria-hidden="true"></div>
+
+  <header id="header" class="sticky top-0 z-50 border-b border-transparent bg-paper/95 transition-[background-color,border-color,box-shadow] duration-300">
+    <div class="wrap grid grid-cols-[1fr_auto_1fr] items-center gap-4 py-3.5">
+      <a href="#top" class="flex items-center gap-2.5 justify-self-start font-display text-[16px] tracking-widest">
+        <img src="img/logo.png" alt="" width="32" height="32" class="size-8 rounded-sm bg-black p-1">
+        SourceOpenFilm
+      </a>
+      <div class="flex items-center justify-self-center gap-1 rounded-sm border border-line bg-surface p-1 text-[12px]" role="group" aria-label="Language" data-i18n-aria="lang_label">
+        <button type="button" data-lang="en" class="rounded-sm px-3 py-1 font-display text-[12px] tracking-widest hover:text-gold-soft aria-pressed:bg-gold aria-pressed:text-paper" aria-pressed="true">EN</button>
+        <button type="button" data-lang="es" class="rounded-sm px-3 py-1 font-display text-[12px] tracking-widest hover:text-gold-soft aria-pressed:bg-gold aria-pressed:text-paper" aria-pressed="false">ES</button>
+        <button type="button" data-lang="pt" class="rounded-sm px-3 py-1 font-display text-[12px] tracking-widest hover:text-gold-soft aria-pressed:bg-gold aria-pressed:text-paper" aria-pressed="false">PT</button>
+      </div>
+      <div class="flex items-center justify-end gap-2">
+        <a href="https://github.com/TheVixcho/SourceOpenFilm" target="_blank" rel="noopener" class="tb-btn tb-ghost"><svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg><span class="hidden md:inline" data-i18n="cm_github">GitHub</span></a>
+        <a href="https://ko-fi.com/vixcho" target="_blank" rel="noopener" class="tb-btn tb-glass" aria-label="Donate on Ko-fi" data-i18n-aria="btn_kofi"><svg viewBox="0 0 24 24" class="size-4" fill="currentColor" aria-hidden="true"><path d="M4 8h13v5.5A5.5 5.5 0 0 1 11.5 19h-2A5.5 5.5 0 0 1 4 13.5V8Zm13 1.5h1.25a2.75 2.75 0 0 1 0 5.5H16.6c.25-.48.4-.98.4-1.5V13h1.25a1.25 1.25 0 0 0 0-2.5H17v-1ZM3 20.5h15V22H3v-1.5ZM8.2 2.5c.9 1 .9 2 0 3l-1.1-.9c.4-.5.4-.9 0-1.2l1.1-.9Zm3.6 0c.9 1 .9 2 0 3l-1.1-.9c.4-.5.4-.9 0-1.2l1.1-.9Z"/></svg><span data-i18n="btn_donate">Donate</span></a>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <!-- Hero -->
+    <section class="wrap relative isolate pt-16 pb-16 text-center md:pt-24" id="hero">
+      <div class="hero-bg" aria-hidden="true"></div>
+      <div class="hero-glow" aria-hidden="true"></div>
+      <h1 id="wordmark" class="noisy relative whitespace-nowrap font-display font-bold leading-none tracking-[0.06em]">SourceOpenFilm</h1>
+      <div class="mx-auto mt-8 flex flex-col items-center gap-7">
+        <p class="mx-auto max-w-[36ch] font-serif text-base font-semibold leading-snug" data-i18n="hero_line">The open-source film studio for Deadlock, made by the community.</p>
+        <div class="flex flex-col items-center gap-3">
+          <div class="hero-btns mx-auto grid max-w-[34rem] gap-3 sm:grid-cols-2">
+            <a id="dl-primary" href="https://github.com/TheVixcho/SourceOpenFilm/releases/latest" class="btn btn-fill">
+              <svg viewBox="0 0 24 24" class="size-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+              <span id="dl-primary-label" data-i18n="btn_download">Download</span>
+            </a>
+            <a href="https://github.com/TheVixcho/SourceOpenFilm" target="_blank" rel="noopener" class="btn btn-ghost"><svg viewBox="0 0 24 24" class="size-5" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg><span data-i18n="btn_github">View on GitHub</span></a>
+          </div>
+          <p class="sticker mt-3" data-i18n="hero_meta">Version 0.2.1. Linux and Windows.</p>
+        </div>
+      </div>
+      <div id="hero-frame" class="cards"><figure style="--x:68%"><img src="img/hero-winter.webp" width="2000" height="1125" alt="Mina next to a snowman in the winter lobby." data-i18n-alt="g_winter" fetchpriority="high" id="hero-img"></figure><figure style="--x:50%"><img src="img/render-glove.webp" width="2000" height="1125" alt="A white-haired hero with a spiked glove in a library." data-i18n-alt="g_glove" loading="lazy"></figure><figure style="--x:45%"><img src="img/render-bookworm.webp" width="2000" height="1125" alt="Bookworm reading a giant open book." data-i18n-alt="g_bookworm" loading="lazy"></figure><figure style="--x:0%"><img src="img/render-duo.webp" width="2000" height="1125" alt="Two heroes at a bar, one carrying a suitcase." data-i18n-alt="g_duo" loading="lazy"></figure><figure style="--x:62%"><img src="img/render-dance.webp" width="2000" height="1125" alt="Two heroes dancing in a green-lit room." data-i18n-alt="g_dance" loading="lazy"></figure><figure style="--x:35%"><img src="img/render-library.webp" width="2000" height="1125" alt="A hero in the shelves of a library." data-i18n-alt="g_library" loading="lazy"></figure></div>
+    </section>
+
+
+    <!-- Information: the title opens it (one at a time) -->
+    <section class="wrap band mt-20 md:mt-28" aria-label="Main" data-i18n-aria="nav_menu">
+      <div class="acc">
+      <details id="features" name="sections" class="acc-item">
+        <summary data-i18n="nav_features">Features</summary>
+        <div class="acc-body">
+      <div class="mt-10 grid gap-x-5 gap-y-12 md:mt-14 md:grid-cols-2 xl:gap-x-8 xl:gap-y-16">
+        <figure>
+          <div class="reveal reveal-media overflow-hidden rounded-sm border border-line"><img src="img/app-roster.webp" width="1348" height="712" loading="lazy" alt="The Roster page listing Deadlock heroes with their portraits." data-i18n-alt="ft_roster_alt" class="w-full"></div>
+          <figcaption class="reveal mt-4 font-display text-base font-medium tracking-tight" data-i18n="ft_roster">Roster</figcaption>
+        </figure>
+        <figure>
+          <div class="reveal reveal-media overflow-hidden rounded-sm border border-line"><img src="img/app-maps.webp" width="1348" height="712" loading="lazy" alt="The map library with the Hideout lobby, the winter Hideout and Midtown." data-i18n-alt="ft_maps_alt" class="w-full"></div>
+          <figcaption class="reveal mt-4 font-display text-base font-medium tracking-tight" data-i18n="ft_maps">Maps</figcaption>
+        </figure>
+        <figure>
+          <div class="reveal reveal-media overflow-hidden rounded-sm border border-line"><img src="img/app-color.webp" width="1348" height="712" loading="lazy" alt="The Color page with grading wheels, curves and a preview of the shot." data-i18n-alt="ft_color_alt" class="w-full"></div>
+          <figcaption class="reveal mt-4 font-display text-base font-medium tracking-tight" data-i18n="ft_color">Color grading</figcaption>
+        </figure>
+        <figure>
+          <div class="reveal reveal-media overflow-hidden rounded-sm border border-line"><img src="img/app-composition.webp" width="1348" height="712" loading="lazy" alt="The Composition page painting a hero's texture in 3D." data-i18n-alt="ft_composition_alt" class="w-full"></div>
+          <figcaption class="reveal mt-4 font-display text-base font-medium tracking-tight" data-i18n="ft_composition">Textures and mods</figcaption>
+        </figure>
+      </div>
+      <div data-stagger class="mt-16 grid gap-x-10 gap-y-12 md:mt-20 md:grid-cols-2 xl:grid-cols-3"><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg1">Heroes, maps and sounds</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg1_1">Every hero, prop, map and VFX, read straight from your game files. Deadlock is never modified.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg1_2">A roster with portraits, and every hero imported in one click.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg1_3">More than 95,000 game sounds and voice lines, searchable by hero.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg1_4">Skin mods (.vpk or .zip) open as characters of their own.</span></li></ul></div><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg2">Animation</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg2_1">A multi-track timeline with clips and bone, face, camera and light keyframes.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg2_2">A face editor with 13 control pins, mirrored posing and lip sync.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg2_3">12 built-in animations and dances, every key editable.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg2_4">A dope sheet with smoothing, and animations you can share as .sofanim.json.</span></li></ul></div><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg3">Light and color</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg3_1">Deadlock's illustrated look, ported from the game's own shaders.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg3_2">SSAO, bloom, exposure and the game's filmic tonemapper.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg3_3">A Color page with wheels, curves, an HSL qualifier, LUTs and grain.</span></li></ul></div><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg4">Mods</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg4_1">Paint textures in 3D, tint them or replace them.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg4_2">Pack everything into one pak01_dir.vpk, ready for Deadlock Mod Manager.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg4_3">Edit an imported skin: its original files are kept, with your changes on top.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg4_4">Skins modelled in Blender, on the hero's own skeleton (early).</span></li></ul></div><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg5">Scenes</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg5_1">Drag heroes, props and VFX from the Library into any map.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg5_2">The Background Builder merges props into one reusable set.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg5_3">The Hideout loads with its NPCs, props and lights ready.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg5_4">Audio tracks with waveforms, mixed into the export.</span></li></ul></div><div><h3 class="font-display text-[24px] text-gold-soft" data-i18n="fg6">Export</h3><ul class="mt-5 space-y-3 leading-snug text-ink/90"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg6_1">PNG, JPG, MP4, WebM and MOV through ffmpeg.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg6_2">Import from and export to Blender, plus Cycles snapshots.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="fg6_3">Each project saved as a single .sofedit.json file.</span></li></ul></div></div>
+        </div>
+      </details>
+      <details id="specs" name="sections" class="acc-item">
+        <summary data-i18n="nav_specs">Built with</summary>
+        <div class="acc-body">
+        <dl data-stagger class="mx-auto grid max-w-[62rem] gap-3 sm:grid-cols-2 lg:grid-cols-4"><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_lang">Language</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_lang_v">Rust 2021</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_ui">Interface</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_ui_v">egui and eframe</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_render">Rendering</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_render_v">OpenGL 3.3</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_tools">Tools</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_tools_v">Source2Viewer-CLI, Blender and ffmpeg</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_os">Platforms</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_os_v">Linux and Windows, 64-bit</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_license">License</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_license_v">GPL-3.0-or-later</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_ui_lang">App languages</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_ui_lang_v">English and Spanish</dd></div><div class="spec-tile"><dt class="text-[13px] text-mute" data-i18n="spec_game">Your game files</dt><dd class="mt-1.5 text-[17px] font-semibold leading-snug" data-i18n="spec_game_v">Read-only. Deadlock is never modified.</dd></div></dl>
+        </div>
+      </details>
+      <details id="download" name="sections" class="acc-item">
+        <summary data-i18n="nav_download">Download</summary>
+        <div class="acc-body">
+        <div data-stagger class="mx-auto grid max-w-[46rem] gap-3 md:grid-cols-2">
+          <a data-os="linux" href="https://github.com/TheVixcho/SourceOpenFilm/releases/latest/download/SourceOpenFilm-linux-x64.tar.gz" class="cm-card dl-card">
+            <span class="cm-icon"><svg viewBox="0 0 24 24" class="size-6" aria-hidden="true"><path fill="currentColor" d="M12 2c-2.2 0-3.6 1.8-3.6 4.2 0 1.4-.6 2.6-1.5 3.8C5.6 11.7 4.5 13.6 4.5 16c0 1 .3 1.9.8 2.6L4 20.5c-.3.5 0 1 .6 1h4c.5 0 .9-.3 1-.8h4.8c.1.5.5.8 1 .8h4c.6 0 .9-.5.6-1l-1.3-1.9c.5-.7.8-1.6.8-2.6 0-2.4-1.1-4.3-2.4-6-.9-1.2-1.5-2.4-1.5-3.8C15.6 3.8 14.2 2 12 2Z"/><ellipse cx="12" cy="15.2" rx="3.4" ry="4.4" fill="rgb(0 0 0 / .55)"/><circle cx="10.6" cy="6.4" r=".9" fill="rgb(0 0 0 / .7)"/><circle cx="13.4" cy="6.4" r=".9" fill="rgb(0 0 0 / .7)"/></svg></span>
+            <span class="min-w-0 flex-1"><span class="flex items-center gap-2"><span class="font-display text-[16px] tracking-wider" data-i18n="dl_linux">Linux</span><span class="dl-yours" data-i18n="dl_yours">Your system</span></span><span class="block truncate text-[14px] text-mute" data-i18n="dl_linux_f">SourceOpenFilm-linux-x64.tar.gz</span></span>
+            <svg viewBox="0 0 24 24" class="cm-arrow size-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+          </a>
+          <a data-os="windows" href="https://github.com/TheVixcho/SourceOpenFilm/releases/latest/download/SourceOpenFilm-windows-x64-setup.exe" class="cm-card dl-card">
+            <span class="cm-icon"><svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true"><path d="M3 5.3 10.4 4.3v7.2H3V5.3Zm8.4-1.1L21 3v8.5h-9.6V4.2ZM3 12.5h7.4v7.2L3 18.7v-6.2Zm8.4 0H21V21l-9.6-1.3v-7.2Z"/></svg></span>
+            <span class="min-w-0 flex-1"><span class="flex items-center gap-2"><span class="font-display text-[16px] tracking-wider" data-i18n="dl_windows">Windows</span><span class="dl-yours" data-i18n="dl_yours">Your system</span></span><span class="block truncate text-[14px] text-mute" data-i18n="dl_windows_f">SourceOpenFilm-windows-x64-setup.exe</span></span>
+            <svg viewBox="0 0 24 24" class="cm-arrow size-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 20h16"/></svg>
+          </a>
+        </div>
+        <p class="mt-6 text-center"><a href="https://github.com/TheVixcho/SourceOpenFilm/releases" target="_blank" rel="noopener" class="link text-[14px] text-mute" data-i18n="dl_all">All releases and source code</a></p>
+        </div>
+      </details>
+      <details id="contribute" name="sections" class="acc-item">
+        <summary data-i18n="nav_contribute">Contribute</summary>
+        <div class="acc-body">
+        <div class="grid gap-14 xl:grid-cols-2 xl:gap-16">
+          <div>
+            <h3 class="reveal font-display text-[24px] text-gold-soft" data-i18n="ct_rules">Community rules</h3>
+            <ul data-stagger class="mt-6 space-y-3 leading-snug"><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r1">Never commit Valve or Deadlock game files: no .vpk, .glb, extracted textures or vpk_mirror/.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r2">Never modify your Deadlock install. Extraction is read-only.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r3">Never commit config/paths.json. Edit config/paths.example.json only when you add a field.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r4">People design and write the core code. AI may help with research, docs, translations and tests, and you say so in the pull request.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r5">Only submit code you can explain, and test it yourself.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r6">Keep config/i18n/en.json and es.json in parity, with every {placeholder} intact.</span></li><li class="flex gap-3"><span class="mt-2 size-2 shrink-0 rounded-full bg-gold" aria-hidden="true"></span><span data-i18n="r7">Code, docs and interface strings are in English. Translations live in config/i18n/.</span></li></ul>
+          </div>
+          <div>
+            <h3 class="reveal font-display text-[24px] text-gold-soft" data-i18n="ct_steps">Open a pull request</h3>
+            <ol data-stagger class="mt-6 space-y-3 leading-snug"><li class="flex gap-4"><span class="font-display text-[24px] leading-none text-mute">1</span><span data-i18n="s1">Fork the repository and create a branch for your change.</span></li><li class="flex gap-4"><span class="font-display text-[24px] leading-none text-mute">2</span><span data-i18n="s2">Run the tests with cargo test inside studio/.</span></li><li class="flex gap-4"><span class="font-display text-[24px] leading-none text-mute">3</span><span data-i18n="s3">Check that the i18n files are in parity.</span></li><li class="flex gap-4"><span class="font-display text-[24px] leading-none text-mute">4</span><span data-i18n="s4">Open the pull request and fill in the template: summary, checks you ran, human ownership and AI use.</span></li><li class="flex gap-4"><span class="font-display text-[24px] leading-none text-mute">5</span><span data-i18n="s5">Wait for CI: i18n parity, no game files tracked, and builds for Linux and Windows.</span></li></ol>
+          </div>
+        </div>
+        <h3 class="reveal mt-20 font-display text-[24px] text-gold-soft" data-i18n="rp_title">Repository</h3>
+        <dl data-stagger class="spec-list mt-6"><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="text-mute" data-i18n="rp_repo">Source code</dt><dd><a class="link font-medium" href="https://github.com/TheVixcho/SourceOpenFilm" target="_blank" rel="noopener" >github.com/TheVixcho/SourceOpenFilm</a></dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="text-mute" data-i18n="rp_guide">Contributing guide</dt><dd><a class="link font-medium" href="https://github.com/TheVixcho/SourceOpenFilm/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener" >CONTRIBUTING.md</a></dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="text-mute" data-i18n="rp_issues">Issues</dt><dd><a class="link font-medium" href="https://github.com/TheVixcho/SourceOpenFilm/issues" target="_blank" rel="noopener" data-i18n="rp_issues_v">Report a bug or suggest a feature</a></dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="text-mute" data-i18n="rp_pr">Pull requests</dt><dd><a class="link font-medium" href="https://github.com/TheVixcho/SourceOpenFilm/pulls" target="_blank" rel="noopener" data-i18n="rp_pr_v">Review what the community sends</a></dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="text-mute" data-i18n="rp_releases">Releases</dt><dd><a class="link font-medium" href="https://github.com/TheVixcho/SourceOpenFilm/releases" target="_blank" rel="noopener" data-i18n="rp_releases_v">Every version</a></dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="font-mono text-[15px]">studio/</dt><dd data-i18n="rp_studio">The Rust app</dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="font-mono text-[15px]">scripts/</dt><dd data-i18n="rp_scripts">The Python extraction pipeline</dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="font-mono text-[15px]">config/i18n/</dt><dd data-i18n="rp_i18n">Translations</dd></div><div class="spec-row grid gap-1 py-4 md:grid-cols-[1fr_2fr] md:gap-8"><dt class="font-mono text-[15px]">docs/</dt><dd data-i18n="rp_docs">Architecture notes</dd></div></dl>
+        </div>
+      </details>
+      <details id="community" name="sections" class="acc-item">
+        <summary data-i18n="nav_community">Community</summary>
+        <div class="acc-body">
+        <div data-stagger class="mx-auto grid max-w-[60rem] gap-3 md:grid-cols-3">
+          <a href="https://discord.gg/AxJJRSh23z" target="_blank" rel="noopener" class="cm-card">
+            <span class="cm-icon"><svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true"><path d="M19.6 5.4A17 17 0 0 0 15.4 4l-.5 1a15.6 15.6 0 0 0-5.8 0l-.5-1a17 17 0 0 0-4.2 1.4C1.8 9.4 1.1 13.3 1.4 17.1a17 17 0 0 0 5.2 2.6l1.1-1.8c-.6-.2-1.2-.5-1.7-.8l.4-.3a12 12 0 0 0 11.2 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.8a17 17 0 0 0 5.2-2.6c.4-4.4-.7-8.3-3-11.7ZM8.5 14.8c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Zm7 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Z"/></svg></span>
+            <span class="min-w-0 flex-1"><span class="block font-display text-[16px] tracking-wider" data-i18n="cm_discord">Discord</span><span class="block truncate text-[14px] text-mute" data-i18n="cm_discord_n">The Cursed Apple</span></span>
+            <svg viewBox="0 0 24 24" class="cm-arrow size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+          <a href="https://github.com/TheVixcho/SourceOpenFilm" target="_blank" rel="noopener" class="cm-card">
+            <span class="cm-icon"><svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg></span>
+            <span class="min-w-0 flex-1"><span class="block font-display text-[16px] tracking-wider" data-i18n="cm_github">GitHub</span><span class="block truncate text-[14px] text-mute" data-i18n="cm_github_n">Issues and pull requests</span></span>
+            <svg viewBox="0 0 24 24" class="cm-arrow size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+          <a href="https://ko-fi.com/vixcho" target="_blank" rel="noopener" class="cm-card cm-gold">
+            <span class="cm-icon"><svg viewBox="0 0 24 24" class="size-6" fill="currentColor" aria-hidden="true"><path d="M4 8h13v5.5A5.5 5.5 0 0 1 11.5 19h-2A5.5 5.5 0 0 1 4 13.5V8Zm13 1.5h1.25a2.75 2.75 0 0 1 0 5.5H16.6c.25-.48.4-.98.4-1.5V13h1.25a1.25 1.25 0 0 0 0-2.5H17v-1ZM3 20.5h15V22H3v-1.5ZM8.2 2.5c.9 1 .9 2 0 3l-1.1-.9c.4-.5.4-.9 0-1.2l1.1-.9Zm3.6 0c.9 1 .9 2 0 3l-1.1-.9c.4-.5.4-.9 0-1.2l1.1-.9Z"/></svg></span>
+            <span class="min-w-0 flex-1"><span class="block font-display text-[16px] tracking-wider" data-i18n="btn_kofi">Donate on Ko-fi</span><span class="block truncate text-[14px] text-mute" data-i18n="btn_kofi_n">Keeps the project alive</span></span>
+            <svg viewBox="0 0 24 24" class="cm-arrow size-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7M8 7h9v9"/></svg>
+          </a>
+        </div>
+        </div>
+      </details>
+      </div>
+    </section>
+
+    <!-- Gallery -->
+    <section class="wrap pt-28 md:pt-40" aria-labelledby="g-title">
+      <h2 id="g-title" class="reveal text-center font-display" data-i18n="g_title">Made with SourceOpenFilm</h2>
+      <div class="mt-10 grid grid-cols-2 gap-3 md:mt-14 md:grid-cols-6 md:gap-4 xl:gap-5">
+        <div class="reveal reveal-media overflow-hidden rounded-sm col-span-2 md:col-span-4 md:row-span-2"><img src="img/render-library.webp" width="2000" height="1125" loading="lazy" alt="A hero in the shelves of a library." data-i18n-alt="g_library" class="h-full w-full object-cover"></div>
+        <div class="reveal reveal-media overflow-hidden rounded-sm md:col-span-2"><img src="img/render-bookworm.webp" width="2000" height="1125" loading="lazy" alt="Bookworm reading a giant open book." data-i18n-alt="g_bookworm" class="h-full w-full object-cover"></div>
+        <div class="reveal reveal-media overflow-hidden rounded-sm md:col-span-2"><img src="img/render-holliday.webp" width="2000" height="1125" loading="lazy" alt="Holliday aiming a revolver." data-i18n-alt="g_holliday" class="h-full w-full object-cover"></div>
+        <div class="reveal reveal-media overflow-hidden rounded-sm md:col-span-2"><img src="img/render-duo.webp" width="2000" height="1125" loading="lazy" alt="Two heroes at a bar, one carrying a suitcase." data-i18n-alt="g_duo" class="h-full w-full object-cover"></div>
+        <div class="reveal reveal-media overflow-hidden rounded-sm md:col-span-2"><img src="img/render-hideout.webp" width="2000" height="1125" loading="lazy" alt="The winter Hideout lobby, with snow, toy houses and holiday lights." data-i18n-alt="g_hideout" class="h-full w-full object-cover"></div>
+        <div class="reveal reveal-media overflow-hidden rounded-sm col-span-2 md:col-span-2"><img src="img/render-dance.webp" width="2000" height="1125" loading="lazy" alt="Two heroes dancing in a green-lit room." data-i18n-alt="g_dance" class="h-full w-full object-cover"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-line">
+    <div class="wrap py-14">
+      <nav class="grid gap-10 sm:grid-cols-3" aria-label="Footer">
+        <div>
+          <p class="font-display text-[12px] text-gold" data-i18n="fn_project">Project</p>
+          <ul class="mt-4 space-y-2.5 text-mute"><li><a class="link" href="#features" data-i18n="nav_features">Features</a></li><li><a class="link" href="#specs" data-i18n="nav_specs">Built with</a></li><li><a class="link" href="#download" data-i18n="nav_download">Download</a></li></ul>
+        </div>
+        <div>
+          <p class="font-display text-[12px] text-gold" data-i18n="nav_contribute">Contribute</p>
+          <ul class="mt-4 space-y-2.5 text-mute"><li><a class="link" href="#contribute" data-i18n="ct_rules">Community rules</a></li><li><a class="link" href="https://github.com/TheVixcho/SourceOpenFilm/pulls" target="_blank" rel="noopener" data-i18n="rp_pr">Pull requests</a></li><li><a class="link" href="https://github.com/TheVixcho/SourceOpenFilm/issues" target="_blank" rel="noopener" data-i18n="rp_issues">Issues</a></li></ul>
+        </div>
+        <div>
+          <p class="font-display text-[12px] text-gold" data-i18n="nav_community">Community</p>
+          <ul class="mt-4 space-y-2.5 text-mute"><li><a class="link" href="https://discord.gg/AxJJRSh23z" target="_blank" rel="noopener" data-i18n="cm_discord">Discord</a></li><li><a class="link" href="https://github.com/TheVixcho/SourceOpenFilm" target="_blank" rel="noopener" data-i18n="cm_github">GitHub</a></li><li><a class="link" href="https://ko-fi.com/vixcho" target="_blank" rel="noopener" data-i18n="btn_kofi">Donate on Ko-fi</a></li></ul>
+        </div>
+      </nav>
+      <div class="mt-14 flex flex-col gap-3 border-t border-line pt-8 text-[14px] text-mute">
+        <p data-i18n="foot_license">Free software under the GPL-3.0-or-later license.</p>
+        <p class="max-w-[80ch]" data-i18n="foot_legal">SourceOpenFilm is a fan project. It is not affiliated with or endorsed by Valve. Deadlock and Source Filmmaker are trademarks of Valve Corporation.</p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
