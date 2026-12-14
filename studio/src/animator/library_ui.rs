@@ -1,5 +1,5 @@
-//! Animator "Saved & Share" tab: animation metadata, share / import actions
-//! and the list of saved `.sofanim.json` animations.
+//! Animator Animations tool (clips by source: game, included, own) and Save &
+//! share tool (metadata, share / import actions).
 
 use super::widgets::plabel;
 use super::*;
@@ -10,8 +10,101 @@ pub(super) fn draw_library_subtab(
     ui: &mut egui::Ui,
     st: &mut AnimatorState,
     i18n: &I18n,
+    vp_anims: &[(String, f32)],
     saved_anims: &[SavedAnimEntry],
 ) -> AnimatorAction {
+    let mut action = AnimatorAction::None;
+    let game: Vec<&(String, f32)> = vp_anims.iter().filter(|(n, _)| !n.starts_with("custom/")).collect();
+    let included = saved_anims.iter().filter(|e| e.is_builtin).count();
+    let counts = [game.len(), included, saved_anims.len() - included];
+    source_chips(ui, &mut st.lib_source, i18n, Some(counts));
+    ui.add_space(space::SM);
+    ui_kit::search_field(ui, &mut st.library_search, &i18n.t("ed_anim_search"));
+    ui.add_space(space::XS);
+    let q = st.library_search.trim().to_lowercase();
+
+    if st.lib_source == AnimSource::Game {
+        game_clip_list(ui, st, i18n, &game, &q);
+        return action;
+    }
+
+    let builtin = st.lib_source == AnimSource::Included;
+    let entries: Vec<&SavedAnimEntry> = saved_anims
+        .iter()
+        .filter(|e| e.is_builtin == builtin)
+        .filter(|e| {
+            let a = &e.anim;
+            q.is_empty()
+                || a.name.to_lowercase().contains(&q)
+                || a.author.to_lowercase().contains(&q)
+                || a.target_hero.to_lowercase().contains(&q)
+                || a.tags.iter().any(|t| t.to_lowercase().contains(&q))
+        })
+        .collect();
+    if entries.is_empty() {
+        let body = if !q.is_empty() {
+            "lib_no_matches_body"
+        } else if builtin {
+            "anim_included_empty"
+        } else {
+            "anim_mine_empty"
+        };
+        ui_kit::empty_state(ui, Icon::VideoLibrary, &i18n.t("an_saved_empty_title"), &i18n.t(body));
+        return action;
+    }
+    egui::ScrollArea::vertical().id_salt("an_saved_list").auto_shrink([false, false]).show(ui, |ui| {
+        for entry in entries {
+            let a = saved_anim_row(ui, st, i18n, entry);
+            if !matches!(a, AnimatorAction::None) {
+                action = a;
+            }
+        }
+    });
+    action
+}
+
+/// The loaded model's own clips: the picked one is the base pose.
+fn game_clip_list(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n, clips: &[&(String, f32)], q: &str) {
+    if clips.is_empty() {
+        ui_kit::empty_state(ui, Icon::Animation, &i18n.t("an_no_model_title"), &i18n.t("an_empty_model"));
+        return;
+    }
+    ui_kit::hint(ui, i18n.t("an_game_clips_hint"));
+    ui.add_space(space::XS);
+    let rest = i18n.t("an_rest_pose");
+    // `None` is the rest pose.
+    let mut rows: Vec<(Option<&str>, f32)> = vec![(None, 0.0)];
+    rows.extend(
+        clips.iter().filter(|(n, _)| q.is_empty() || n.to_lowercase().contains(q)).map(|(n, d)| (Some(n.as_str()), *d)),
+    );
+    let mut picked: Option<Option<String>> = None;
+    egui::ScrollArea::vertical().id_salt("an_game_list").auto_shrink([false, false]).show_rows(
+        ui,
+        size::ROW,
+        rows.len(),
+        |ui, range| {
+            for &(name, dur) in &rows[range] {
+                let short = name.map(|n| n.rsplit('/').next().unwrap_or(n)).unwrap_or(&rest);
+                let selected = st.base_anim.as_deref() == name;
+                let resp = ui_kit::list_row(ui, ("an_game_row", name), selected, |ui, _| {
+                    ui.add(icons::image(ui.ctx(), Icon::Animation, size::ICON, theme::TEXT_MUTED()));
+                    ui.add(egui::Label::new(theme::strong(short)).truncate().selectable(false));
+                    if name.is_some() {
+                        ui.add(egui::Label::new(theme::caption(format!("{dur:.1} s"))).selectable(false));
+                    }
+                });
+                if resp.clicked() {
+                    picked = Some(name.map(str::to_string));
+                }
+            }
+        },
+    );
+    if let Some(p) = picked {
+        st.base_anim = p;
+    }
+}
+
+pub(super) fn draw_share_subtab(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) -> AnimatorAction {
     let mut action = AnimatorAction::None;
 
     let meta_title = i18n.t("an_meta_heading");
@@ -48,41 +141,22 @@ pub(super) fn draw_library_subtab(
         });
 
         ui.add_space(space::XS);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(space::XS, space::XS);
-            if ui
-                .add(Btn::secondary(i18n.t("an_send_editor")).icon(Icon::Movie).size(BtnSize::Sm))
-                .clicked()
-            {
-                action = AnimatorAction::SendToEditorAsClip(st.to_custom_animation());
-            }
-            if ui
-                .add(Btn::ghost(i18n.t("an_copy_share_json")).icon(Icon::Share).size(BtnSize::Sm))
-                .clicked()
-            {
-                action = AnimatorAction::CopyShareJson(st.to_custom_animation());
-            }
-            if ui
-                .add(Btn::ghost(i18n.t("an_import_file")).icon(Icon::Download).size(BtnSize::Sm))
-                .clicked()
-            {
-                action = AnimatorAction::ImportFile;
-            }
-            if ui
-                .add(
-                    Btn::ghost(i18n.t("an_paste_json"))
-                        .icon(Icon::ContentCopy)
-                        .size(BtnSize::Sm)
-                        .selected(st.show_paste_json),
-                )
-                .clicked()
-            {
-                st.show_paste_json = !st.show_paste_json;
-            }
-            if ui_kit::icon_button_sm(ui, Icon::FolderOpen, &i18n.t("an_open_folder")).clicked() {
-                action = AnimatorAction::OpenAnimsFolder;
-            }
-        });
+        if ui.add(Btn::primary(i18n.t("an_send_editor")).icon(Icon::Movie).fill_width()).clicked() {
+            action = AnimatorAction::SendToEditorAsClip(st.to_custom_animation());
+        }
+        if ui.add(Btn::secondary(i18n.t("an_copy_share_json")).icon(Icon::Share).fill_width()).clicked() {
+            action = AnimatorAction::CopyShareJson(st.to_custom_animation());
+        }
+        if ui.add(Btn::secondary(i18n.t("an_import_file")).icon(Icon::Download).fill_width()).clicked() {
+            action = AnimatorAction::ImportFile;
+        }
+        let paste = Btn::secondary(i18n.t("an_paste_json")).icon(Icon::ContentCopy).fill_width();
+        if ui.add(paste.selected(st.show_paste_json)).clicked() {
+            st.show_paste_json = !st.show_paste_json;
+        }
+        if ui.add(Btn::ghost(i18n.t("an_open_folder")).icon(Icon::FolderOpen).fill_width()).clicked() {
+            action = AnimatorAction::OpenAnimsFolder;
+        }
 
         if st.show_paste_json {
             ui.add_space(space::XS);
@@ -111,36 +185,6 @@ pub(super) fn draw_library_subtab(
             });
         }
     });
-
-    let list_title = i18n.t("an_saved_list_heading");
-    ui_kit::Section::new("an_lib_list", &list_title)
-        .icon(Icon::VideoLibrary)
-        .subtitle(saved_anims.len().to_string())
-        .show(ui, |ui| {
-            if saved_anims.is_empty() {
-                ui_kit::empty_state(ui, Icon::VideoLibrary, &i18n.t("an_saved_empty_title"), &i18n.t("an_saved_empty"));
-                return;
-            }
-            ui_kit::search_field(ui, &mut st.library_search, &i18n.t("ed_anim_search"));
-            ui.add_space(space::XS);
-
-            let q = st.library_search.trim().to_lowercase();
-            for entry in saved_anims {
-                let a = &entry.anim;
-                if !q.is_empty()
-                    && !a.name.to_lowercase().contains(&q)
-                    && !a.author.to_lowercase().contains(&q)
-                    && !a.target_hero.to_lowercase().contains(&q)
-                    && !a.tags.iter().any(|t| t.to_lowercase().contains(&q))
-                {
-                    continue;
-                }
-                let a_act = saved_anim_row(ui, st, i18n, entry);
-                if !matches!(a_act, AnimatorAction::None) {
-                    action = a_act;
-                }
-            }
-        });
 
     action
 }
@@ -192,9 +236,6 @@ fn saved_anim_row(
                 ui.add_space(space::SM);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = space::XS;
-                    if entry.is_builtin {
-                        ui_kit::badge(ui, &i18n.t("an_badge_default"), Tone::Neutral);
-                    }
                     ui.add(egui::Label::new(theme::strong(&a.name)).truncate());
                 });
                 ui.add(egui::Label::new(theme::caption(&caption)).truncate());
@@ -234,7 +275,13 @@ fn saved_anim_row(
             });
             if ui_kit::icon_button_sm(ui, Icon::Tune, &i18n.t("an_btn_edit")).clicked() {
                 st.load_custom_animation(a);
-                st.set_banner(i18n.tf("an_msg_loaded", "name", &a.name), false);
+                if entry.is_builtin {
+                    // Saved as a copy, so the bundled clip is never shadowed.
+                    st.anim_name = crate::animator::sanitize_anim_stem(&format!("my_{}", a.name));
+                    st.set_banner(i18n.tf("an_base_program_loaded", "name", &a.name), false);
+                } else {
+                    st.set_banner(i18n.tf("an_msg_loaded", "name", &a.name), false);
+                }
             }
             if ui_kit::icon_button_sm(ui, Icon::Movie, &i18n.t("an_btn_use_clip")).clicked() {
                 action = AnimatorAction::SendToEditorAsClip(a.clone());

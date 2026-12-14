@@ -1,9 +1,8 @@
 //! Installing and updating a tool: download the latest official release, check
 //! it, unpack it beside the old one and swap them, then record what was installed.
 
-use super::fetch;
 use super::release::{parse_release, Os, Release};
-use super::{dir, Tool};
+use super::{blender, dir, fetch, trim, Tool};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::Path;
@@ -49,7 +48,11 @@ pub fn installed(root: &Path, tool: Tool) -> Option<Installed> {
 /// The latest official release of `tool` for this system.
 pub fn check_latest(tool: Tool) -> Result<Release, String> {
     let os = Os::current().ok_or("no prebuilt tools for this system: install it by hand")?;
-    let json = fetch::get_json(&format!("https://api.github.com/repos/{}/releases/latest", tool.repo()))?;
+    let repo = match tool {
+        Tool::Blender => return blender::latest(os),
+        _ => tool.source().trim_start_matches("github.com/"),
+    };
+    let json = fetch::get_json(&format!("https://api.github.com/repos/{repo}/releases/latest"))?;
     parse_release(tool, os, &json)
 }
 
@@ -61,7 +64,8 @@ pub fn install(root: &Path, tool: Tool, rel: &Release, on: &mut dyn FnMut(Stage,
     if crate::game_source::is_under_steamapps(&tools_dir) {
         return Err("refusing to install under steamapps".into());
     }
-    let staging = tools_dir.join(".staging");
+    // One folder per tool: two installs can run at the same time.
+    let staging = tools_dir.join(".staging").join(tool.dir_name());
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     let result = (|| {
@@ -96,6 +100,7 @@ pub fn install(root: &Path, tool: Tool, rel: &Release, on: &mut dyn FnMut(Stage,
             on(Stage::Packages, 0.0);
             pip_install(root, &dest.join(tool.exe_rel(os)))?;
         }
+        trim::apply(root, tool, &dest);
         let rec = Installed {
             tag: rel.tag.clone(),
             label: rel.label.clone(),
@@ -106,6 +111,7 @@ pub fn install(root: &Path, tool: Tool, rel: &Release, on: &mut dyn FnMut(Stage,
         fs::write(dest.join(VERSION_FILE), serde_json::to_string_pretty(&rec).unwrap_or_default()).map_err(|e| e.to_string())
     })();
     let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_dir(tools_dir.join(".staging")); // only when empty
     result
 }
 
@@ -203,7 +209,7 @@ mod tests {
         let _ = fs::remove_dir_all(&t);
     }
 
-    /// Real downloads of the three tools into a temp project, then each is run.
+    /// Real downloads of every tool into a temp project, then each is run.
     /// `cargo test real_install -- --ignored --nocapture`.
     #[test]
     #[ignore]

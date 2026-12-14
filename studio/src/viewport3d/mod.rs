@@ -43,6 +43,12 @@ mod gpu_upload;
 pub mod face_arkit;
 pub(crate) mod face_keys;
 mod face_pieces;
+pub mod cloth_sim;
+mod follow;
+mod hero_blend;
+mod donor_teeth;
+mod face_marks;
+pub(crate) use face_marks::FaceMarks;
 pub mod ik;
 mod npr_material;
 mod paint_gpu;
@@ -54,6 +60,7 @@ mod skeletal_anim;
 pub use facial_rig::*;
 pub use hideout_env::*;
 pub use paint_gpu::{CaptureRequest, PaintRequest};
+pub use cloth_sim::{ClothPreset, ClothSettings};
 pub use particles::{scan_local_particles, LocalParticleAsset, ParticleEmitter};
 pub use skeletal_anim::{eval_bone_delta, eval_bone_delta_eased, eval_facial_pose};
 
@@ -598,6 +605,9 @@ pub struct LoadedAnim {
     pub duration: f32,
     gltf_anim_idx: Option<usize>,
     channels: Option<Vec<AnimChannel>>,
+    /// `Some` for a clip compiled from a `.sofanim.json`: the index of its base
+    /// clip (if any). `None` for clips that come with their own baked bones.
+    sofanim: Option<Option<usize>>,
     /// Optional facial expression track for custom `.sofanim.json` clips: `(keyframes, easing, fps)`.
     facial_track: Option<(BTreeMap<i32, FacialPose>, AnimEasing, f32)>,
 }
@@ -656,6 +666,9 @@ struct CpuScene {
     node_by_name: HashMap<String, usize>,
     topo_order: Vec<usize>,
     skins: Vec<SkinData>,
+    /// Cloth and props outside the body hierarchy (see `follow`).
+    followers: Vec<follow::Follower>,
+    grips: Vec<follow::Grip>,
     animations: Vec<LoadedAnim>,
     anim_by_name: HashMap<String, usize>,
     anim_source: Option<LazyAnimSource>,
@@ -777,6 +790,9 @@ struct GpuScene {
     node_by_name: HashMap<String, usize>,
     /// IK-able arms / legs found in the skeleton (see `ik::find_limbs`).
     ik_limbs: Vec<ik::Limb>,
+    /// Cloth and props outside the body hierarchy (see `follow`).
+    followers: Vec<follow::Follower>,
+    grips: Vec<follow::Grip>,
     topo_order: Vec<usize>,
     skins: Vec<SkinData>,
     animations: Vec<LoadedAnim>,
@@ -950,6 +966,8 @@ pub struct ViewportSettings {
     pub active_channel_id: Option<u64>,
     /// Per-frame render states for every channel in the Editor.
     pub editor_channels: Vec<ChannelRenderState>,
+    /// Cloth physics of the single model (Animator → Physics).
+    pub cloth: ClothSettings,
     /// Color page grade (baked 3D LUT + spatial FX), applied as the final post stage.
     pub color_grade: Option<Arc<crate::color::BakedGrade>>,
     /// Apply `color_grade` this frame (Color page + Export only, never the Editor).
@@ -1033,6 +1051,9 @@ pub(crate) fn override_tex(
     cache.get(path).map(|(_, _, t)| *t)
 }
 
+/// `cloth_sims` key of the single (non-channel) scene.
+const SINGLE_CLOTH_KEY: u64 = u64::MAX;
+
 /// Per-frame render state for one persistent model channel in the Editor.
 #[derive(Clone, Debug)]
 pub struct ChannelRenderState {
@@ -1058,6 +1079,8 @@ pub struct ChannelRenderState {
     /// This model's texture look (texture file name -> edited image), on top
     /// of the global overrides: a Composition preset or the working draft.
     pub tex_overrides: HashMap<String, PathBuf>,
+    /// Cloth physics of this model.
+    pub cloth: ClothSettings,
 }
 
 /// Joint positions of one IK limb of the active channel (model space) and the
@@ -1173,6 +1196,7 @@ impl Default for ViewportSettings {
             use_editor_channels: false,
             active_channel_id: None,
             editor_channels: Vec::new(),
+            cloth: ClothSettings::default(),
             color_grade: None,
             color_grade_active: false,
             color_wipe: 0.0,
@@ -1285,6 +1309,9 @@ pub struct ViewportRenderer {
     /// World-space bone positions (in character-local coordinates relative to bounds_center).
     last_bone_local_offsets: HashMap<String, Vec3>,
     created_at: std::time::Instant,
+    /// Cloth simulation per model instance: Editor channel id, or
+    /// `SINGLE_CLOTH_KEY` for the single scene.
+    cloth_sims: HashMap<u64, cloth_sim::ClothSim>,
     /// Color page 3D LUT texture and the bake generation it holds.
     color_lut_tex: Option<glow::NativeTexture>,
     color_lut_gen: u64,
@@ -1435,6 +1462,7 @@ impl ViewportRenderer {
                 last_projected_lights: Vec::new(),
                 last_bone_local_offsets: HashMap::new(),
                 created_at: std::time::Instant::now(),
+                cloth_sims: HashMap::new(),
                 color_lut_tex: None,
                 color_lut_gen: 0,
                 settings,
@@ -1602,6 +1630,24 @@ impl ViewportRenderer {
         self.scene.as_ref()
     }
 
+    /// Cloth joints of the active model (0 = nothing to simulate).
+    pub fn cloth_joint_count(&self) -> usize {
+        self.active_scene_ref().map_or(0, |s| cloth_sim::cloth_joint_count(&s.nodes))
+    }
+
+    /// Cloth joints of an Editor channel's model.
+    pub fn channel_cloth_joint_count(&self, id: u64) -> usize {
+        self.editor_channel_scenes
+            .get(&id)
+            .and_then(|e| e.scene.as_ref())
+            .map_or(0, |s| cloth_sim::cloth_joint_count(&s.nodes))
+    }
+
+    /// Drop the cloth state so the next frame starts from the carried pose.
+    pub fn reset_cloth(&mut self) {
+        self.cloth_sims.clear();
+    }
+
     pub fn request_merge_animations(&mut self, glb_path: PathBuf) {
         self.pending_merge_anims = Some(glb_path);
     }
@@ -1734,16 +1780,31 @@ impl ViewportRenderer {
     /// eyes/nose dead-center in the Face Editor regardless of hero height or proportions.
     pub fn face_focus_offset(&self) -> Option<(Vec3, f32)> {
         let s = self.active_scene_ref()?;
+        let face_bone = s
+            .skins
+            .first()
+            .and_then(|k| k.joints.get(usize::try_from(s.face_cal.head_joint_idx).ok()?))
+            .map(|&n| s.nodes[n].name.as_str())
+            .unwrap_or("head");
         let head_off = self
             .last_bone_local_offsets
-            .get("head")
+            .get(face_bone)
             .copied()
             .unwrap_or(s.face_cal.head_origin - s.bounds_center);
-        let mid_y = (s.face_cal.eye_y() + s.face_cal.mouth_pos.y) * 0.5;
-        let front_z = s.face_cal.nose_pos.z * 0.45;
-        let focus = head_off + Vec3::new(0.0, mid_y, front_z);
-        let dist = (0.58 * s.face_cal.face_scale.clamp(0.75, 1.45)).clamp(0.46, 0.88);
-        Some((focus, dist))
+        // Heads with authored landmarks are framed by their own face size (a rat
+        // snout or a lizard head is far bigger than a human face).
+        let (mid_y, front_z, dist) = match s.face_cal.marks {
+            Some(m) => {
+                let extent = (m.brow.y - m.jaw.y).max(m.cheek.x * 2.2);
+                ((m.brow.y + m.jaw.y) * 0.5, m.lip_up.z * 0.5, (extent * 3.8).clamp(0.46, 1.9))
+            }
+            None => (
+                (s.face_cal.eye_y() + s.face_cal.mouth_pos.y) * 0.5,
+                s.face_cal.nose_pos.z * 0.45,
+                (0.58 * s.face_cal.face_scale.clamp(0.75, 1.45)).clamp(0.46, 0.88),
+            ),
+        };
+        Some((head_off + Vec3::new(0.0, mid_y, front_z), dist))
     }
 
     /// Number of auto-hidden alternate bodygroup primitives in the loaded scene
@@ -1839,7 +1900,20 @@ mod face_calibration_tests {
             assert!(cpu.face_key_names.iter().any(|n| n == "eyeLookUpLeft"), "painted eyes look");
             // split.Head = ["hazev2_head"]: only the head carries keys.
             assert!(cpu.primitives.iter().any(|p| p.mat_name == "hazev2_head" && !p.face_morph.is_empty()));
-            assert!(cpu.primitives.iter().all(|p| p.mat_name == "hazev2_head" || p.face_morph.is_empty()));
+            assert!(cpu.primitives.iter().all(|p| matches!(p.mat_name.as_str(), "hazev2_head" | "mouth_interior" | "tongue" | "donor_teeth") || p.face_morph.is_empty()));
+            // Haze has no teeth of her own: Paige's, with the lower row on the jaw.
+            if root.join("assets/heroes/bookworm/bookworm.glb").is_file() {
+                assert!(cpu.primitives.iter().any(|p| p.mat_name == "donor_teeth" && !p.face_morph.is_empty()));
+            }
+        }
+        let abrams = root.join("assets/heroes/abrams/abrams.glb");
+        if abrams.is_file() {
+            // His keys are poses of his own face bones, teeth included.
+            let cpu = load_cpu_scene(&abrams, 64, false).expect("load abrams.glb");
+            assert!(cpu.face_cal.bone_keys);
+            let open = cpu.face_key_names.iter().position(|n| n == "jawOpen").expect("jawOpen") as u16;
+            let teeth_open = cpu.primitives.iter().any(|p| p.mat_name == "abrams_teeth" && p.face_morph.iter().any(|(k, _)| *k == open));
+            assert!(teeth_open, "his teeth open with the jaw");
         }
     }
 
@@ -1854,6 +1928,10 @@ mod face_calibration_tests {
             let glb = d.path().join(format!("{name}.glb"));
             let Some(fs) = face_keys::face_spec_for(&glb).filter(|_| glb.is_file()) else { continue };
             let cpu = load_cpu_scene(&glb, 64, false).expect("load glb");
+            // Mouthless heads (face_marks) have their mouth keys removed.
+            if !cpu.face_cal.has_mouth {
+                continue;
+            }
             let tongue = cpu.primitives.iter().find(|p| p.mat_name == "tongue" && matches!(p.vertices, CpuVerts::Skinned(ref v) if v.len() > 100));
             let interior: usize = cpu.primitives.iter().filter(|p| p.mat_name == "mouth_interior").map(|p| p.indices.len() / 3).sum();
             let mids = cpu.face_key_names.iter().filter(|n| n.ends_with("_mid")).count();
@@ -1943,9 +2021,9 @@ mod face_calibration_tests {
             assert!((cpu.face_cal.eye_y() - 0.074).abs() < 0.010, "chess eye_y={}", cpu.face_cal.eye_y());
             assert!((cpu.face_cal.brow_y - 0.098).abs() < 0.012, "chess brow_y={}", cpu.face_cal.brow_y);
             assert!((cpu.face_cal.mouth_pos.y - (-0.016)).abs() < 0.015, "chess mouth_y={}", cpu.face_cal.mouth_pos.y);
-            // Verify Deadlock PBR maps: ORM AO/Roughness/Metallic, emissive, and alpha blend on glasses!
+            // Verify Deadlock PBR maps: ORM AO/Roughness/Metallic, emissive, and the glasses' additive blend!
             assert!(cpu.primitives.iter().any(|p| p.mat_name == "chessmaster_head" && p.orm_img_idx.is_some()));
-            assert!(cpu.primitives.iter().any(|p| p.mat_name == "chessmaster_glasses" && p.alpha_mode == 2 && p.emissive_img_idx.is_some()));
+            assert!(cpu.primitives.iter().any(|p| p.mat_name == "chessmaster_glasses" && p.alpha_mode == 3 && p.emissive_img_idx.is_some()));
         }
 
         let haze_path = root.join("assets/heroes/haze/haze.glb");
@@ -2281,7 +2359,7 @@ mod background_merge_tests {
         let parts = |c: &CpuScene| -> usize {
             c.primitives
                 .iter()
-                .filter(|p| p.mat_name != "tongue" && p.mat_name != "mouth_interior")
+                .filter(|p| !matches!(p.mat_name.as_str(), "tongue" | "mouth_interior" | "donor_teeth"))
                 .map(|p| (p.node_name.clone(), p.mat_name.clone()))
                 .collect::<BTreeSet<_>>()
                 .len()
@@ -2626,7 +2704,7 @@ mod face_keys_real_tests {
             }
             tris.extend(p.indices.iter().map(|i| i + base));
         }
-        let mesh = face_keys::HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: origin };
+        let mesh = face_keys::HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: origin, bones: &Default::default(), morphs: &Default::default(), bag_side: &[] };
         let keys = face_keys::build_face_keys(&spec, &mesh, fs.painted)?;
         Some((pos.iter().map(|p| *p - origin).collect(), keys))
     }

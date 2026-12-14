@@ -2,9 +2,11 @@
 //! export capture queue, settings/auto-updater, and cross-platform tool discovery.
 
 pub(crate) mod animator_page;
+pub(crate) mod animator_physics;
 pub(crate) mod asset_library;
 pub(crate) mod audio_browser;
 pub(crate) mod background_builder;
+pub(crate) mod blender_prompt;
 pub(crate) mod color_page;
 pub(crate) mod composition_page;
 pub(crate) mod dev_shot;
@@ -21,11 +23,13 @@ pub(crate) mod model_modal;
 pub(crate) mod model_sections_panel;
 pub(crate) mod model_paint;
 pub(crate) mod model_view;
+pub(crate) mod preload;
 pub(crate) mod blend_skin_ui;
 pub(crate) mod game_source_ui;
 pub(crate) mod wardrobe;
 pub(crate) mod settings_ui;
 pub(crate) mod skin_import;
+pub(crate) mod splash;
 pub(crate) mod system_tools;
 pub(crate) mod roster_import;
 pub(crate) mod tools_ui;

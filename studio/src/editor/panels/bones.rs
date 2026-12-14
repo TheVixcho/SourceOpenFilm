@@ -12,12 +12,10 @@ pub(super) fn draw(
     limb_poses: &[crate::viewport3d::LimbPose],
 ) {
     crate::editor::ik_panel::draw_ik_panel(ui, ed, limb_poses, i18n);
-    ui.add_space(space::SM);
-    if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut ed.face_rig, i18n) {
+    if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, "ed_face_rig", &mut ed.face_rig, i18n) {
         let f = ed.current_frame.round() as i32;
         ed.facial_keyframes.insert(f, p);
     }
-    ui.add_space(space::SM);
     bone_list_section(ui, ed, i18n, bones);
     if let Some(bone) = ed.selected_bone.clone() {
         bone_pose_section(ui, ed, i18n, &bone);
@@ -28,9 +26,8 @@ fn bone_list_section(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, bones
     Section::new("ed_bones_list", &i18n.t("pnl_bones"))
         .icon(Icon::Skeleton)
         .subtitle(bones.len().to_string())
+        .help(i18n.t("pnl_bone_help"))
         .show(ui, |ui| {
-            ui_kit::hint(ui, i18n.t("pnl_bone_help"));
-            ui.add_space(space::XS);
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::splat(space::XS);
                 for (g, key) in [

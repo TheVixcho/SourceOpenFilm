@@ -1,5 +1,5 @@
 //! Editor → Character: model channels, transform (+ movement keys), model &
-//! look, parts and animations.
+//! look, and parts.
 
 use super::*;
 use crate::ui_kit::{Btn, Section, Tab, Variant};
@@ -9,10 +9,7 @@ pub(super) struct CharacterCtx<'a> {
     pub local_glbs: &'a [PathBuf],
     pub local_maps: &'a [PathBuf],
     pub scenes: &'a [PathBuf],
-    pub vp_anims: &'a [(String, f32)],
     pub part_groups: &'a [ScenePartGroup],
-    pub fps: u32,
-    pub busy: bool,
 }
 
 pub(super) fn draw(
@@ -21,7 +18,6 @@ pub(super) fn draw(
     i18n: &I18n,
     cx: &CharacterCtx,
     preview_glb: &mut Option<PathBuf>,
-    import_source_glb: &mut Option<PathBuf>,
     selected_scene: &mut Option<PathBuf>,
     action: &mut EditorAction,
 ) {
@@ -29,7 +25,6 @@ pub(super) fn draw(
     transform_section(ui, ed, i18n, action);
     model_section(ui, ed, i18n, cx, preview_glb, selected_scene, action);
     parts_section(ui, ed, i18n, cx.part_groups);
-    animations_section(ui, ed, i18n, cx, import_source_glb, action);
 }
 
 // ── Channels ─────────────────────────────────────────────────────────────────
@@ -40,6 +35,7 @@ fn channels_section(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, action
     Section::new("ed_channels", &i18n.t("ed_channels_heading"))
         .icon(Icon::Layers)
         .subtitle(n.to_string())
+        .help(i18n.t("ed_channels_hint"))
         .show_with_actions(
             ui,
             |ui| {
@@ -52,8 +48,6 @@ fn channels_section(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, action
                 for i in 0..n {
                     channel_row(ui, ed, i18n, i, n, action);
                 }
-                ui.add_space(space::XS);
-                ui_kit::hint(ui, i18n.t("ed_channels_hint"));
             },
         );
     if add {
@@ -148,7 +142,9 @@ fn transform_section(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, actio
         ed.char_scale = 1.0;
     }
     if toggle_move {
-        ed.move_model_mode = !ed.move_model_mode;
+        use crate::editor::bone_pose::ViewportTool;
+        let next = if move_on { ViewportTool::Camera } else { ViewportTool::Move };
+        ed.set_viewport_tool(next);
     }
     if place {
         *action = EditorAction::PlaceActiveAtCamera;
@@ -167,6 +163,7 @@ fn transform_keys(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n) {
     ui.add_space(space::SM);
     ui.horizontal(|ui| {
         ui.label(theme::overline(i18n.t("ed_xform_heading")));
+        ui_kit::help_inline(ui, &i18n.t("pnl_xform_hint"));
         let n = ed.active_transform_key_count();
         if n > 0 {
             ui_kit::badge(ui, &n.to_string(), ui_kit::Tone::Neutral);
@@ -227,8 +224,6 @@ fn transform_keys(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n) {
         .on_hover_text(i18n.t("ed_xform_autokey_tip"));
     if ed.active_transform_unkeyed_change() && !ed.auto_key_transform {
         ui_kit::callout(ui, ui_kit::Tone::Warning, Icon::Warning, i18n.t("ed_xform_unkeyed"));
-    } else {
-        ui_kit::hint(ui, i18n.t("pnl_xform_hint"));
     }
 }
 
@@ -412,65 +407,4 @@ fn parts_list(
                 });
         });
     }
-}
-
-// ── Animations ───────────────────────────────────────────────────────────────
-
-fn animations_section(
-    ui: &mut egui::Ui,
-    ed: &mut EditorState,
-    i18n: &I18n,
-    cx: &CharacterCtx,
-    import_source_glb: &mut Option<PathBuf>,
-    action: &mut EditorAction,
-) {
-    use crate::app::skin_import::model_card_label;
-    Section::new("ed_char_anims", &i18n.t("pnl_animations"))
-        .icon(Icon::Animation)
-        .subtitle(cx.vp_anims.len().to_string())
-        .show(ui, |ui| {
-            let is_open = ed.bottom_tab == EditorBottomTab::Animations;
-            let label = i18n.t("ed_anim_browse_btn");
-            let btn = if is_open { Btn::accent(label) } else { Btn::primary(label) };
-            let btn = btn.icon(Icon::VideoLibrary).fill_width();
-            if ui.add_enabled(!cx.vp_anims.is_empty(), btn).clicked() {
-                ed.bottom_tab = if is_open {
-                    ed.preview_anim = None;
-                    EditorBottomTab::Timeline
-                } else {
-                    EditorBottomTab::Animations
-                };
-            }
-            if let Some(pick) = ed.clip_picker_anim.clone() {
-                let short = pick.rsplit('/').next().unwrap_or(&pick).to_string();
-                ui_kit::property_row(ui, &i18n.t("pnl_anim_picked"), |ui| {
-                    ui.add(egui::Label::new(theme::strong(short)).truncate());
-                });
-                let b = Btn::secondary(i18n.t("pnl_add_clip")).icon(Icon::Add).fill_width();
-                if ui.add(b).clicked() {
-                    let dur = cx.vp_anims.iter().find(|(n, _)| *n == pick).map(|(_, d)| *d).unwrap_or(1.5);
-                    ed.add_clip(pick.clone(), dur, cx.fps);
-                }
-            }
-            ui.add_space(space::XS);
-            let b = Btn::secondary(i18n.t("pnl_import_anim")).icon(Icon::UploadFile).fill_width();
-            if ui.add_enabled(!cx.busy, b).clicked() {
-                *action = EditorAction::ImportCustomAnim;
-            }
-            if !cx.local_glbs.is_empty() {
-                ui.add_space(space::XS);
-                let cur_src = import_source_glb.as_ref().map(|p| model_card_label(p)).unwrap_or_default();
-                ui_kit::prop_combo(ui, "ed_import_local_glb", &i18n.t("pnl_anim_from_model"), cur_src, |ui| {
-                    for g in cx.local_glbs {
-                        ui.selectable_value(import_source_glb, Some(g.clone()), model_card_label(g));
-                    }
-                });
-                if let Some(src) = import_source_glb.clone() {
-                    let b = Btn::secondary(i18n.t("ed_btn_import_local_glb")).icon(Icon::Download).fill_width();
-                    if ui.add_enabled(!cx.busy, b).clicked() {
-                        *action = EditorAction::ImportLocalGlb(src);
-                    }
-                }
-            }
-        });
 }

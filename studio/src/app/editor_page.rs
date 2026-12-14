@@ -33,7 +33,15 @@ impl StudioApp {
             .map(|r| (r.character_center(), r.scene_part_groups(), r.active_channel_materials(), r.active_limb_poses()))
             .unwrap_or_else(|| (glam::Vec3::new(0.0, 1.0, 0.0), Vec::new(), Vec::new(), Vec::new()));
 
+        let active_id = self.editor.channels.get(self.editor.active_channel).map(|c| c.id);
+        let cloth_joints = self
+            .viewport_renderer
+            .as_ref()
+            .and_then(|r| r.lock().ok())
+            .and_then(|r| active_id.map(|id| r.channel_cloth_joint_count(id)));
         let mut actions: Vec<EditorAction> = Vec::new();
+        editor::handle_rail_shortcuts(ui.ctx(), &mut self.editor);
+        editor::bone_pose::handle_viewport_tool_shortcuts(ui.ctx(), &mut self.editor);
 
         // 1. Tool rail — full height, far left.
         egui::SidePanel::left("ed_tool_rail")
@@ -49,6 +57,11 @@ impl StudioApp {
                     inp.busy,
                 ));
             });
+
+        // A clip preview only lives while its list is on screen.
+        if !(self.editor.tool_panel_open && self.editor.sub_tab == editor::EditorSubTab::Animations) {
+            self.editor.preview_anim = None;
+        }
 
         // 2. Tool panel — full height, resizable, foldable.
         if self.editor.tool_panel_open {
@@ -83,6 +96,7 @@ impl StudioApp {
                             self.render_fps,
                             inp.busy,
                             &limb_poses,
+                            cloth_joints,
                         ));
                     }
                 });
@@ -105,7 +119,6 @@ impl StudioApp {
                     actions.push(draw_editor_bottom_panel(
                         ui,
                         &mut self.editor,
-                        inp.vp_anims,
                         &vp_particles,
                         &self.i18n,
                         self.render_fps,
@@ -149,7 +162,7 @@ impl StudioApp {
             }
             EditorAction::ImportCustomAnim => {
                 if let Some(file) = rfd::FileDialog::new()
-                    .add_filter("Animations", &["sofanim.json", "json", "glb", "gltf", "fbx", "blend"])
+                    .add_filter("Animations", &["sofanim.json", "json", "bvh", "glb", "gltf", "fbx", "blend"])
                     .pick_file()
                 {
                     self.import_custom_animation_file(file);
@@ -268,6 +281,21 @@ impl StudioApp {
             }
             EditorAction::DropSound(drop, frame, lane) => {
                 self.drop_sound_on_timeline(drop, frame, lane);
+            }
+            EditorAction::RestartCloth => {
+                if let Some(mut r) = self.viewport_renderer.as_ref().and_then(|r| r.lock().ok()) {
+                    r.reset_cloth();
+                }
+            }
+            EditorAction::SaveClothDefault => {
+                if let Some(ch) = self.editor.channels.get(self.editor.active_channel) {
+                    if let Some(glb) = ch.glb.as_deref() {
+                        match crate::viewport3d::cloth_sim::save_profile(glb, &ch.cloth) {
+                            Ok(p) => Self::push_log(&self.state, format!("Cloth default saved: {}", p.display())),
+                            Err(e) => Self::push_log(&self.state, e),
+                        }
+                    }
+                }
             }
             EditorAction::PlaceInLobby(env_origin) => {
                 self.editor.env_pos = env_origin;

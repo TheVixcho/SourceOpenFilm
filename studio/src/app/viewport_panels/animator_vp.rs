@@ -181,7 +181,7 @@ impl StudioApp {
                                 is_facial_bone(&pb.name)
                                     || self.animator.selected_bone.as_deref() == Some(pb.name.as_str())
                             }
-                            AnimatorSubTab::Pose | AnimatorSubTab::Library => {
+                            _ => {
                                 let grp = self.animator.active_body_part.unwrap_or(AnimatorBoneGroup::All);
                                 matches_animator_bone_group(&pb.name, grp)
                                     || self.animator.selected_bone.as_deref() == Some(pb.name.as_str())

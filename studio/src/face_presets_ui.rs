@@ -1,11 +1,13 @@
 //! Face rig panel shared by the Animator and the Editor: deadlockrigs'
 //! expression and viseme presets plus the 52 ARKit channels, all mapped onto
 //! the studio face deformer (`viewport3d::face_arkit`). The caller keys the
-//! returned `FacialPose` at the current frame.
+//! returned `FacialPose` at the current frame. Built from `ui_kit` so it looks
+//! like every other inspector section.
 
 use crate::i18n::I18n;
-use crate::icons::{self, Icon};
-use crate::theme;
+use crate::icons::Icon;
+use crate::theme::{self, space};
+use crate::ui_kit::{self, Btn, Section};
 use crate::viewport3d::face_arkit::{self, ArkitWeights};
 use crate::viewport3d::FacialPose;
 use eframe::egui;
@@ -16,93 +18,103 @@ pub struct FaceRigUi {
     pub intensity: f32,
     /// Current ARKit channel values shown by the sliders.
     pub weights: ArkitWeights,
-    pub show_channels: bool,
     /// Last preset applied (highlighted).
     pub last_preset: Option<String>,
 }
 
 impl Default for FaceRigUi {
     fn default() -> Self {
-        Self { intensity: 1.0, weights: ArkitWeights::new(), show_channels: false, last_preset: None }
+        Self { intensity: 1.0, weights: ArkitWeights::new(), last_preset: None }
     }
 }
 
-/// Draw the panel. Returns the pose to key when the user applied a preset or moved a channel.
-pub fn draw_face_rig(ui: &mut egui::Ui, st: &mut FaceRigUi, i18n: &I18n) -> Option<FacialPose> {
-    let ctx = ui.ctx().clone();
-    let mut out = None;
-    theme::card_frame().show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.add(icons::image(&ctx, Icon::Face, 16.0, theme::ACCENT_AMBER()));
-            ui.strong(egui::RichText::new(i18n.t("face_rig_heading")).color(theme::ACCENT_AMBER()));
-        });
-        ui.label(egui::RichText::new(i18n.t("face_rig_help")).small().color(theme::TEXT_MUTED()));
-        ui.horizontal(|ui| {
-            ui.label(i18n.t("face_intensity"));
-            ui.add(egui::Slider::new(&mut st.intensity, 0.1..=1.0).max_decimals(2));
-        });
-
-        let mut apply = |st: &mut FaceRigUi, key: &str, w: &ArkitWeights| {
-            st.weights = face_arkit::scaled(w, st.intensity);
-            st.last_preset = Some(key.to_string());
-            out = Some(face_arkit::to_facial_pose(&st.weights));
-        };
-
-        ui.label(egui::RichText::new(i18n.t("face_expressions")).small().strong().color(theme::ACCENT_BLUE()));
-        ui.horizontal_wrapped(|ui| {
-            for (key, w) in face_arkit::expressions() {
-                let on = st.last_preset.as_deref() == Some(key);
-                if ui.selectable_label(on, i18n.t(key)).clicked() {
-                    apply(st, key, &w);
-                }
+/// Wrapped row of preset chips. Returns the clicked preset.
+fn preset_chips<'a>(
+    ui: &mut egui::Ui,
+    presets: &'a [(&'a str, ArkitWeights)],
+    last: Option<&str>,
+    label: impl Fn(&str) -> String,
+    tip: Option<&str>,
+) -> Option<&'a (&'a str, ArkitWeights)> {
+    let mut hit = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = egui::Vec2::splat(space::XS);
+        for p in presets {
+            let mut r = ui_kit::chip(ui, last == Some(p.0), &label(p.0));
+            if let Some(t) = tip {
+                r = r.on_hover_text(t);
             }
-        });
-        ui.label(egui::RichText::new(i18n.t("face_visemes")).small().strong().color(theme::ACCENT_BLUE()));
-        ui.horizontal_wrapped(|ui| {
-            for (label, w) in face_arkit::visemes() {
-                let on = st.last_preset.as_deref() == Some(label);
-                if ui.selectable_label(on, label).on_hover_text(i18n.t("face_viseme_tip")).clicked() {
-                    apply(st, label, &w);
-                }
+            if r.clicked() {
+                hit = Some(p);
             }
-        });
-
-        egui::CollapsingHeader::new(i18n.t("face_channels"))
-            .id_salt("face_rig_channels")
-            .open(Some(st.show_channels))
-            .show(ui, |ui| {
-                let mut changed = false;
-                for (gkey, chans) in face_arkit::groups() {
-                    ui.label(egui::RichText::new(i18n.t(gkey)).small().strong().color(theme::ACCENT_BLUE()));
-                    for ch in chans {
-                        let mut v = st.weights.get(ch).copied().unwrap_or(0.0);
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new(ch).monospace());
-                            if ui.add(egui::Slider::new(&mut v, 0.0..=1.0).max_decimals(2)).changed() {
-                                changed = true;
-                            }
-                        });
-                        if v > 0.0 {
-                            st.weights.insert(ch.to_string(), v);
-                        } else {
-                            st.weights.remove(ch);
-                        }
-                    }
-                }
-                if changed {
-                    st.last_preset = None;
-                    out = Some(face_arkit::to_facial_pose(&st.weights));
-                }
-            })
-            .header_response
-            .clicked()
-            .then(|| st.show_channels = !st.show_channels);
-
-        if ui.add(icons::button(&ctx, Icon::Refresh, &i18n.t("face_neutral"))).clicked() {
-            st.weights.clear();
-            st.last_preset = None;
-            out = Some(FacialPose::default());
         }
     });
+    hit
+}
+
+/// Draw the face rig as a collapsible section (`id` keeps its open state).
+/// Returns the pose to key when the user applied a preset or moved a channel.
+pub fn draw_face_rig(ui: &mut egui::Ui, id: &str, st: &mut FaceRigUi, i18n: &I18n) -> Option<FacialPose> {
+    let mut out = None;
+    let mut neutral = false;
+    Section::new(id, &i18n.t("face_rig_heading"))
+        .icon(Icon::Face)
+        .help(i18n.t("face_rig_help"))
+        .show_with_actions(
+            ui,
+            |ui| {
+                let b = Btn::ghost(i18n.t("face_neutral")).icon(Icon::RestartAlt).size(ui_kit::BtnSize::Sm);
+                neutral = ui.add(b).clicked();
+            },
+            |ui| {
+                ui_kit::prop_slider(ui, &i18n.t("face_intensity"), &mut st.intensity, 0.1..=1.0);
+
+                ui.add_space(space::XS);
+                ui.label(theme::overline(i18n.t("face_expressions")));
+                let expressions = face_arkit::expressions();
+                let last = st.last_preset.clone();
+                let hit = preset_chips(ui, &expressions, last.as_deref(), |k| i18n.t(k), None);
+                ui.add_space(space::SM);
+                ui.label(theme::overline(i18n.t("face_visemes")));
+                let visemes = face_arkit::visemes();
+                let tip = i18n.t("face_viseme_tip");
+                let hit = hit.or(preset_chips(ui, &visemes, last.as_deref(), |k| k.to_string(), Some(&tip)));
+                if let Some((key, w)) = hit {
+                    st.weights = face_arkit::scaled(w, st.intensity);
+                    st.last_preset = Some(key.to_string());
+                    out = Some(face_arkit::to_facial_pose(&st.weights));
+                }
+
+                ui.add_space(space::SM);
+                Section::new((id, "channels"), &i18n.t("face_channels"))
+                    .icon(Icon::Tune)
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        let mut changed = false;
+                        for (gkey, chans) in face_arkit::groups() {
+                            ui.add_space(space::XS);
+                            ui.label(theme::overline(i18n.t(gkey)));
+                            for ch in chans {
+                                let mut v = st.weights.get(ch).copied().unwrap_or(0.0);
+                                changed |= ui_kit::prop_slider(ui, ch, &mut v, 0.0..=1.0).changed();
+                                if v > 0.0 {
+                                    st.weights.insert(ch.to_string(), v);
+                                } else {
+                                    st.weights.remove(ch);
+                                }
+                            }
+                        }
+                        if changed {
+                            st.last_preset = None;
+                            out = Some(face_arkit::to_facial_pose(&st.weights));
+                        }
+                    });
+            },
+        );
+    if neutral {
+        st.weights.clear();
+        st.last_preset = None;
+        out = Some(FacialPose::default());
+    }
     out
 }

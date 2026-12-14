@@ -261,10 +261,23 @@ pub(crate) fn default_tool_binary(name: &str) -> String {
     } else {
         let usr = PathBuf::from("/usr/bin").join(name);
         if usr.is_file() {
-            usr.display().to_string()
-        } else {
-            name.to_string()
+            return usr.display().to_string();
         }
+        // Not on the PATH: a Flatpak or Snap Blender.
+        if name == "blender" && !check_tool_status(name, Path::new(".")).is_ready() {
+            let exports = "flatpak/exports/bin/org.blender.Blender";
+            let found = [
+                PathBuf::from("/var/lib").join(exports),
+                user_home_dir().join(".local/share").join(exports),
+                PathBuf::from("/snap/bin/blender"),
+            ]
+            .into_iter()
+            .find(|p| p.is_file());
+            if let Some(p) = found {
+                return p.display().to_string();
+            }
+        }
+        name.to_string()
     }
 }
 
@@ -444,8 +457,11 @@ pub(crate) fn load_paths_config() -> PathsConfig {
         source2viewer_cli: default_source2viewer_path(&root)
             .display()
             .to_string(),
-        blender: default_tool_binary("blender"),
-        ffmpeg: default_tool_binary("ffmpeg"),
+        // Copies under tools/ (shipped with a release or installed) come first.
+        blender: crate::tools::exe(&root, crate::tools::Tool::Blender)
+            .map_or_else(|| default_tool_binary("blender"), |p| p.display().to_string()),
+        ffmpeg: crate::tools::exe(&root, crate::tools::Tool::Ffmpeg)
+            .map_or_else(|| default_tool_binary("ffmpeg"), |p| p.display().to_string()),
         default_fps: 30,
         default_render_engine: "BLENDER_EEVEE".to_string(),
         language: "en".to_string(),

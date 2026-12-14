@@ -73,14 +73,10 @@ pub fn timecode(ui: &mut Ui, frame: i32, total: i32, fps: u32) -> egui::Response
     let f0 = (frame - 1).max(0);
     let secs = f0 / fps;
     let text = format!("{frame:>4} / {total}  ·  {:02}:{:02}:{:02}", secs / 60, secs % 60, f0 % fps);
-    egui::Frame::none()
-        .fill(theme::BG_INPUT())
-        .rounding(radius::MD)
-        .inner_margin(egui::Margin::symmetric(space::SM, space::XXS))
-        .show(ui, |ui| {
-            ui.set_min_height(size::CONTROL_SM - space::XXS * 2.0);
-            ui.centered_and_justified(|ui| ui.label(egui::RichText::new(text).font(theme::font_mono_compact()).color(theme::TEXT_PRIMARY())))
-                .inner
-        })
-        .inner
+    let galley = ui.painter().layout_no_wrap(text, theme::font_mono_compact(), theme::TEXT_PRIMARY());
+    let box_size = egui::vec2(galley.size().x + space::SM * 2.0, size::CONTROL_SM);
+    let (rect, response) = ui.allocate_exact_size(box_size, egui::Sense::hover());
+    ui.painter().rect_filled(rect, radius::MD, theme::BG_INPUT());
+    ui.painter().galley(rect.center() - galley.size() * 0.5, galley, theme::TEXT_PRIMARY());
+    response
 }

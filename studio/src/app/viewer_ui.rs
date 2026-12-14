@@ -51,7 +51,6 @@ impl StudioApp {
         let root = self.root();
         [
             check_tool_status(&self.cfg.source2viewer_cli, &root),
-            check_tool_status(&self.cfg.blender, &root),
             check_tool_status(&self.cfg.ffmpeg, &root),
             crate::app::tools_ui::python_status(&root),
         ]
@@ -162,7 +161,8 @@ impl StudioApp {
         let blender_status = check_tool_status(&self.cfg.blender, &root);
         let ffmpeg_status = check_tool_status(&self.cfg.ffmpeg, &root);
 
-        let missing_count = [&s2v_status, &blender_status, &ffmpeg_status]
+        // Blender is optional and never counts as missing.
+        let missing_count = [&s2v_status, &ffmpeg_status]
             .iter()
             .filter(|s| !s.is_ready())
             .count();
@@ -207,6 +207,9 @@ impl StudioApp {
             editable.then_some(&mut self.cfg.blender),
             None,
         );
+        if !blender_status.is_ready() && ui.add(ui_kit::Btn::secondary(self.i18n.t("tm_install_blender")).icon(Icon::Download)).clicked() {
+            self.tools_ui.set_blender_prompt(true);
+        }
         Self::tool_block(
             ui,
             &self.i18n,

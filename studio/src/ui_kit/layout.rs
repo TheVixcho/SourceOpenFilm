@@ -24,13 +24,15 @@ pub fn section_header(ui: &mut Ui, icon: Option<Icon>, title: &str) {
 }
 
 /// Collapsible inspector section: chevron + title row, body below, hairline on
-/// top. Open state persists per `id_salt`.
+/// top. Open state persists per `id_salt`. Help text goes behind a `?` icon in
+/// the header (`.help(..)`) instead of a paragraph in the body.
 pub struct Section<'a> {
     id_salt: egui::Id,
     title: &'a str,
     icon: Option<Icon>,
     default_open: bool,
     subtitle: Option<String>,
+    help: Option<String>,
 }
 
 impl<'a> Section<'a> {
@@ -41,6 +43,7 @@ impl<'a> Section<'a> {
             icon: None,
             default_open: true,
             subtitle: None,
+            help: None,
         }
     }
     pub fn icon(mut self, icon: Icon) -> Self {
@@ -54,6 +57,11 @@ impl<'a> Section<'a> {
     /// Short muted text on the right of the header (count, state).
     pub fn subtitle(mut self, s: impl Into<String>) -> Self {
         self.subtitle = Some(s.into());
+        self
+    }
+    /// How-to text shown when hovering the `?` icon after the title.
+    pub fn help(mut self, s: impl Into<String>) -> Self {
+        self.help = Some(s.into());
         self
     }
 
@@ -88,15 +96,16 @@ impl<'a> Section<'a> {
             x += size::ICON + space::SM;
         }
         let g = ui.painter().layout_no_wrap(self.title.to_string(), theme::font_strong(), theme::TEXT_PRIMARY());
-        let title_right = x + g.size().x;
+        let mut text_right = x + g.size().x;
         ui.painter().galley(egui::pos2(x, row.center().y - g.size().y * 0.5), g, theme::TEXT_PRIMARY());
         if let Some(sub) = &self.subtitle {
             let sg = ui.painter().layout_no_wrap(sub.clone(), theme::font_caption(), theme::TEXT_MUTED());
-            ui.painter().galley(
-                egui::pos2(title_right + space::SM, row.center().y - sg.size().y * 0.5),
-                sg,
-                theme::TEXT_MUTED(),
-            );
+            let sx = text_right + space::SM;
+            text_right = sx + sg.size().x;
+            ui.painter().galley(egui::pos2(sx, row.center().y - sg.size().y * 0.5), sg, theme::TEXT_MUTED());
+        }
+        if let Some(help) = &self.help {
+            help_icon(ui, id.with("help"), egui::pos2(text_right + space::SM, row.center().y), help);
         }
         // Header actions, right-aligned, drawn on top of the row.
         let actions_rect = Rect::from_min_max(egui::pos2(row.center().x, row.top()), row.max);
@@ -123,6 +132,28 @@ impl<'a> Section<'a> {
     pub fn show<R>(self, ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
         self.show_with_actions(ui, |_| {}, body)
     }
+}
+
+/// Small `?` icon whose tooltip carries `text`. `left_center` is the middle of
+/// its left edge. Clicking it does nothing (so it never toggles a parent row).
+pub fn help_icon(ui: &mut Ui, id: egui::Id, left_center: egui::Pos2, text: &str) -> egui::Response {
+    let r = Rect::from_min_size(
+        egui::pos2(left_center.x, left_center.y - size::ICON * 0.5),
+        Vec2::splat(size::ICON),
+    );
+    let resp = ui.interact(r.expand(space::XXS), id, Sense::click());
+    let tint = if resp.hovered() { theme::TEXT_PRIMARY() } else { theme::TEXT_FAINT() };
+    icons::image(ui.ctx(), Icon::Help, size::ICON, tint).paint_at(ui, r);
+    resp.on_hover_ui(|ui| {
+        ui.set_max_width(size::SIDE_PANEL_NARROW);
+        ui.label(text);
+    })
+}
+
+/// Inline `?` icon (takes its own space in the current layout).
+pub fn help_inline(ui: &mut Ui, text: &str) -> egui::Response {
+    let (id, r) = ui.allocate_space(Vec2::splat(size::ICON));
+    help_icon(ui, id, r.left_center(), text)
 }
 
 /// Raised card around `add`.

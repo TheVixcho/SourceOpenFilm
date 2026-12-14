@@ -889,6 +889,9 @@ impl StudioApp {
     /// Writes `renders/mods/<name>/<name>.blend`: the hero's armature and
     /// materials with the edited meshes (`scripts/blender/import_mod_mesh.py`).
     pub(crate) fn run_model_blend_export(&mut self, root: &Path) {
+        if !self.require_blender() {
+            return;
+        }
         let me = &mut self.model_editor;
         let (Some(mesh), Some(glb)) = (me.mesh.as_ref(), me.glb.clone()) else { return };
         let ToolStatus::Ready(blender) = check_tool_status(&self.cfg.blender, root) else {

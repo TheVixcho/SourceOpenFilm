@@ -142,6 +142,26 @@ jobs:
             (cd dist && 7z a -tzip "../out/${PKG}.zip" "${PKG}")
           fi
 
+      # What users download carries Python and ffmpeg (trimmed; see
+      # packaging/bundle_tools.py). The plain archives stay small: they are what
+      # the built-in Auto-Updater downloads, and it never touches tools/.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Add bundled tools (${{ matrix.platform }})
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          PKG="SourceOpenFilm-${{ matrix.platform }}"
+          mkdir -p dist-full
+          cp -r "dist/${PKG}" dist-full/
+          python packaging/bundle_tools.py --stage "dist-full/${PKG}" --download
+          if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
+            tar -C dist-full -czf "out/${PKG}-full.tar.gz" "${PKG}"
+          fi
+
       # Windows: an installer is the download for users. The zip is still
       # built and published because the built-in Auto-Updater downloads it.
       - name: Build Windows installer (Inno Setup)
@@ -153,7 +173,7 @@ jobs:
             choco install innosetup -y --no-progress
           }
           $ver = (Select-String -Path studio/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
-          $stage = (Resolve-Path "dist/SourceOpenFilm-${{ matrix.platform }}").Path
+          $stage = (Resolve-Path "dist-full/SourceOpenFilm-${{ matrix.platform }}").Path
           $out = (Resolve-Path "out").Path
           & $iscc "/DAppVersion=$ver" "/DStageDir=$stage" "/DOutDir=$out" packaging/windows/sourceopenfilm.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -166,6 +186,7 @@ jobs:
           path: |
             out/SourceOpenFilm-${{ matrix.platform }}.${{ matrix.archive_ext }}
             out/SourceOpenFilm-${{ matrix.platform }}-setup.exe
+            out/SourceOpenFilm-${{ matrix.platform }}-full.tar.gz
           if-no-files-found: error
           retention-days: 14
 
@@ -234,11 +255,10 @@ jobs:
             echo
             echo "## Downloads (x64)"
             echo "- **Windows x64:** \`SourceOpenFilm-windows-x64-setup.exe\` (installer; no admin rights needed)"
-            echo "- **Linux x64:** \`SourceOpenFilm-linux-x64.tar.gz\`"
-            echo "- \`SourceOpenFilm-windows-x64.zip\` is used by the built-in Auto-Updater; you do not need to download it."
+            echo "- **Linux x64:** \`SourceOpenFilm-linux-x64-full.tar.gz\`"
+            echo "- \`SourceOpenFilm-windows-x64.zip\` and \`SourceOpenFilm-linux-x64.tar.gz\` (without tools) are used by the built-in Auto-Updater; you do not need to download them."
             echo
-            echo "**Windows:** run the installer, then place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` in the install folder (\`%LOCALAPPDATA%\\Programs\\SourceOpenFilm\` by default)."
-            echo "**Linux:** extract the archive, place \`Source2Viewer-CLI\` inside \`tools/source2viewer/\` and run \`sourceopenfilm\`."
+            echo "The installer and the \`-full\` archive include Python and ffmpeg. On the first start press **Install** next to Source2Viewer-CLI (and Blender, if you want it) on Home."
           } > release_notes.md
 
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
@@ -246,7 +266,7 @@ jobs:
           echo "name=${NAME}" >> "$GITHUB_OUTPUT"
           echo "prerelease=${PRERELEASE}" >> "$GITHUB_OUTPUT"
           cat release_notes.md
-          (cd artifacts && sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip SourceOpenFilm-windows-x64-setup.exe > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          (cd artifacts && sha256sum SourceOpenFilm-linux-x64.tar.gz SourceOpenFilm-windows-x64.zip SourceOpenFilm-windows-x64-setup.exe SourceOpenFilm-linux-x64-full.tar.gz > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
       - name: Publish on GitHub
         uses: softprops/action-gh-release@v2
@@ -260,6 +280,7 @@ jobs:
           make_latest: ${{ steps.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
           files: |
             artifacts/SourceOpenFilm-linux-x64.tar.gz
+            artifacts/SourceOpenFilm-linux-x64-full.tar.gz
             artifacts/SourceOpenFilm-windows-x64-setup.exe
             artifacts/SourceOpenFilm-windows-x64.zip
             artifacts/SHA256SUMS.txt

@@ -1,7 +1,9 @@
-//! Animator page: workspace tab strip, the inspector side panel, the 3D
-//! viewport, the dopesheet bottom panel, and the handling of `AnimatorAction`s.
+//! Animator page, laid out like the Editor: workspace tabs (+ name and Save) on
+//! top, tool rail and tool panel on the left, 3D viewport, dopesheet below, and
+//! the handling of `AnimatorAction`s.
 
 use crate::theme::{radius, size, space};
+use crate::ui_kit::{Btn, BtnSize};
 use crate::*;
 
 impl StudioApp {
@@ -197,6 +199,66 @@ impl StudioApp {
         }
     }
 
+    /// Tool rail: same behaviour as the Editor's (clicking the open tool folds
+    /// the panel). `true` = the Face tool was just opened on a loaded model.
+    fn draw_animator_tool_rail(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut focus_face = false;
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = space::XXS;
+            ui.add_space(space::XS);
+            for (tool, icon, key) in ANIMATOR_TOOLS {
+                let current = self.animator.sub_tab == tool;
+                if editor::rail_button(ui, icon, &self.i18n.t(key), current && self.an_panel_open).clicked() {
+                    if current {
+                        self.an_panel_open = !self.an_panel_open;
+                        continue;
+                    }
+                    self.animator.sub_tab = tool;
+                    self.an_panel_open = true;
+                    if tool == AnimatorSubTab::Facial {
+                        self.animator.category = viewport3d::CustomAnimCategory::Facial;
+                        self.animator.show_face_pins = true;
+                        focus_face = self.animator.model_glb.is_some();
+                    }
+                }
+            }
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+                ui.add_space(space::XS);
+                let (icon, key) = if self.an_panel_open {
+                    (Icon::LeftPanelClose, "rail_hide_panel")
+                } else {
+                    (Icon::LeftPanelOpen, "rail_show_panel")
+                };
+                if editor::rail_button(ui, icon, &self.i18n.t(key), false).clicked() {
+                    self.an_panel_open = !self.an_panel_open;
+                }
+            });
+        });
+        focus_face
+    }
+
+    /// Animation name, New and Save, drawn right to left. `true` = Save.
+    fn draw_animator_save_controls(&mut self, ui: &mut egui::Ui) -> bool {
+        ui.spacing_mut().item_spacing.x = space::XS;
+        let save = Btn::primary(self.i18n.t("an_btn_save_short"))
+            .icon(Icon::Save)
+            .size(BtnSize::Sm)
+            .tooltip(self.i18n.t("an_btn_save"));
+        let save = ui.add(save).clicked();
+        if ui_kit::icon_button_sm(ui, Icon::Add, &self.i18n.t("an_btn_new_tip")).clicked() {
+            self.animator.new_blank();
+        }
+        ui.add_sized(
+            [size::INPUT_W, size::CONTROL_SM],
+            egui::TextEdit::singleline(&mut self.animator.anim_name)
+                .font(theme::font_strong())
+                .hint_text(self.i18n.t("an_ws_untitled"))
+                .vertical_align(egui::Align::Center),
+        )
+        .on_hover_text(self.i18n.t("an_name_label"));
+        save
+    }
+
     /// Draws the Animator page: workspace tabs on top, the inspector as a
     /// resizable left panel, the dopesheet as a resizable bottom panel and the
     /// 3D viewport in the remaining centre.
@@ -210,6 +272,7 @@ impl StudioApp {
     ) {
         let root = self.root();
         self.ensure_animator_tabs();
+        self.sync_animator_cloth();
 
         let (bone_basis, face_cal, alt_bodygroups) = self
             .viewport_renderer
@@ -217,6 +280,8 @@ impl StudioApp {
             .and_then(|r| r.lock().ok())
             .map(|r| (r.bone_rest_basis(), r.face_calibration(), r.alt_bodygroup_count()))
             .unwrap_or_else(|| (animator::BoneBasisMap::new(), None, 0));
+
+        let mut anim_action = AnimatorAction::None;
 
         // 1. Workspace tab strip.
         egui::TopBottomPanel::top("an_ws_tabs")
@@ -226,26 +291,65 @@ impl StudioApp {
                     .fill(theme::BG_PANEL())
                     .inner_margin(egui::Margin::symmetric(space::SM, space::XXS)),
             )
-            .show_inside(ui, |ui| self.draw_animator_tab_strip(ui));
+            .show_inside(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.draw_animator_save_controls(ui) {
+                            anim_action = AnimatorAction::SaveCurrent;
+                        }
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            self.draw_animator_tab_strip(ui);
+                        });
+                    });
+                });
+            });
 
-        // 2. Inspector (model, backdrop, Face / Pose / Library).
-        let mut anim_action = AnimatorAction::None;
-        ui_kit::side_panel("an_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
-            anim_action = draw_animator_left_panel(
-                ui,
-                &mut self.animator,
-                &self.i18n,
-                local_glbs,
-                vp_anims,
-                bone_names,
-                &bone_basis,
-                face_cal,
-                alt_bodygroups,
-                &self.saved_custom_anims,
-            );
-        });
+        // 2. Tool rail, full height.
+        egui::SidePanel::left("an_tool_rail")
+            .exact_width(editor::RAIL_W)
+            .resizable(false)
+            .frame(
+                theme::panel_frame()
+                    .inner_margin(egui::Margin::symmetric(0.0, space::XS))
+                    .stroke(egui::Stroke::new(1.0_f32, theme::BORDER_SUBTLE())),
+            )
+            .show_inside(ui, |ui| {
+                if self.draw_animator_tool_rail(ui) {
+                    anim_action = AnimatorAction::FocusFace;
+                }
+            });
 
-        // 3. Dopesheet under the viewport; drag its top edge to resize.
+        // 3. Panel of the selected tool.
+        if self.an_panel_open {
+            ui_kit::side_panel("an_inspector", egui::panel::Side::Left).show_inside(ui, |ui| {
+                if let Some(&(_, icon, key)) = ANIMATOR_TOOLS.iter().find(|t| t.0 == self.animator.sub_tab) {
+                    if editor::panel_header(ui, icon, &self.i18n.t(key), &self.i18n.t("rail_hide_panel")) {
+                        self.an_panel_open = false;
+                    }
+                }
+                if self.animator.sub_tab == AnimatorSubTab::Physics {
+                    self.draw_animator_physics(ui);
+                    return;
+                }
+                let a = draw_animator_left_panel(
+                    ui,
+                    &mut self.animator,
+                    &self.i18n,
+                    local_glbs,
+                    vp_anims,
+                    bone_names,
+                    &bone_basis,
+                    face_cal,
+                    alt_bodygroups,
+                    &self.saved_custom_anims,
+                );
+                if !matches!(a, AnimatorAction::None) {
+                    anim_action = a;
+                }
+            });
+        }
+
+        // 4. Dopesheet under the viewport; drag its top edge to resize.
         let avail_h = ui.available_height();
         let tl_min = size::TOOLBAR + size::ROW * 3.0;
         let tl_max = (avail_h - size::SIDE_PANEL_MIN).max(tl_min);
@@ -259,7 +363,7 @@ impl StudioApp {
                 tl_action = draw_animator_timeline(ui, &mut self.animator, &self.i18n);
             });
 
-        // 4. Viewport: everything that is left.
+        // 5. Viewport: everything that is left.
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(theme::BG_DARK()))
             .show_inside(ui, |ui| {
@@ -380,7 +484,6 @@ impl StudioApp {
                     let clip_name = anim.clip_name();
                     let dur = anim.duration_secs();
                     self.editor.add_clip(clip_name.clone(), dur, self.render_fps);
-                    self.editor.bottom_tab = editor::EditorBottomTab::Timeline;
                     self.page = WorkspacePage::Editor;
                     self.state.lock().unwrap().status = self.i18n.tf("an_msg_added_clip", "name", &clip_name);
                 }
@@ -420,9 +523,6 @@ impl StudioApp {
             }
             AnimatorAction::FocusFace => {
                 self.focus_camera_on_face();
-            }
-            AnimatorAction::FocusBody => {
-                self.focus_camera_on_body();
             }
             AnimatorAction::PickBackdropImage => {
                 if let Some(img) = rfd::FileDialog::new()

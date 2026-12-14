@@ -50,7 +50,7 @@ fn label_of(tool: Tool, tag: &str, release_name: &str, asset: &str) -> String {
     match tool {
         Tool::Python => asset.strip_prefix("cpython-").and_then(|r| r.split('+').next()).unwrap_or(tag).to_string(),
         Tool::Ffmpeg => release_name.split_once('(').and_then(|(_, r)| r.split_once(')')).map_or(tag, |(d, _)| d).to_string(),
-        Tool::Source2Viewer => tag.to_string(),
+        Tool::Source2Viewer | Tool::Blender => tag.to_string(),
     }
 }
 
@@ -68,6 +68,8 @@ fn wanted(tool: Tool, os: Os, name: &str) -> bool {
             };
             name.starts_with(&format!("cpython-{PYTHON_LINE}.")) && name.ends_with(tail)
         }
+        // Not released on GitHub (see `tools::blender`).
+        (Tool::Blender, _) => false,
     }
 }
 

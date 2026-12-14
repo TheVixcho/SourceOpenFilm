@@ -2,7 +2,7 @@
 //! track-header column, and vertically scrollable rows — one per model channel
 //! (resizable / foldable) plus Environment, Camera and Particles — with
 //! selectable / draggable clips, Bone / Camera / Light / Transform keyframes
-//! and FX lanes. Also the live Animation Browser tab.
+//! and FX lanes.
 
 use super::effects::{FxClip, FxDrag, FxDragMode, FxKind, FxSel, FxTarget};
 use super::timeline_header::{draw_header_corner, draw_track_headers, HEADER_W};
@@ -11,36 +11,18 @@ use super::timeline_view::{follow_frame, layout_tracks, tick_step, track_height,
 use super::*;
 use crate::theme::{radius, size, space};
 
-mod anim_browser;
-use anim_browser::draw_editor_anim_browser;
-
 /// Height of the sticky frame ruler.
 const RULER_H: f32 = size::CONTROL_SM;
 
 pub fn draw_editor_bottom_panel(
     ui: &mut egui::Ui,
     ed: &mut EditorState,
-    vp_anims: &[(String, f32)],
-    particles: &[ParticleEmitter],
-    i18n: &I18n,
-    fps: u32,
-) -> EditorAction {
-    match ed.bottom_tab {
-        EditorBottomTab::Timeline => draw_editor_timeline(ui, ed, vp_anims.len(), particles, i18n, fps),
-        EditorBottomTab::Animations => draw_editor_anim_browser(ui, ed, vp_anims, i18n, fps),
-    }
-}
-
-pub fn draw_editor_timeline(
-    ui: &mut egui::Ui,
-    ed: &mut EditorState,
-    anim_count: usize,
     particles: &[ParticleEmitter],
     i18n: &I18n,
     fps: u32,
 ) -> EditorAction {
     handle_timeline_shortcuts(ui, ed);
-    draw_timeline_toolbar(ui, ed, anim_count, i18n, fps);
+    draw_timeline_toolbar(ui, ed, i18n, fps);
     if ed.selected_clip_idx.is_some_and(|i| i < ed.clips.len()) {
         ui.add_space(space::XXS);
         draw_clip_strip(ui, ed, i18n);

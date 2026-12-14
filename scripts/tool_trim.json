@@ -1,0 +1,41 @@
+{
+  "_comment": "What is deleted from the tools after they are unpacked, because SourceOpenFilm never uses it. Read by the in-app installer (studio/src/tools/trim.rs) and by packaging/bundle_tools.py. Paths are relative to the tool's folder; * matches within one name, ** any number of folders; matching is case sensitive. Blender is left as released: it cannot be cut down safely without building it from source.",
+  "ffmpeg": [
+    "bin/ffplay",
+    "bin/ffplay.exe",
+    "bin/ffprobe",
+    "bin/ffprobe.exe",
+    "doc",
+    "man"
+  ],
+  "python": [
+    "include",
+    "share",
+    "tcl",
+    "lib/tcl*",
+    "lib/tk*",
+    "lib/itcl*",
+    "lib/thread2*",
+    "lib/thread3*",
+    "lib/libtcl*",
+    "lib/libtk*",
+    "lib/python3.*/test",
+    "lib/python3.*/tkinter",
+    "lib/python3.*/idlelib",
+    "lib/python3.*/turtledemo",
+    "lib/python3.*/ensurepip",
+    "lib/python3.*/lib-dynload/_tkinter*",
+    "lib/python3.*/lib-dynload/_test*",
+    "Lib/test",
+    "Lib/tkinter",
+    "Lib/idlelib",
+    "Lib/turtledemo",
+    "Lib/ensurepip",
+    "DLLs/tcl*",
+    "DLLs/tk*",
+    "DLLs/_tkinter*",
+    "DLLs/_test*",
+    "**/__pycache__",
+    "**/site-packages/numpy/**/tests"
+  ]
+}

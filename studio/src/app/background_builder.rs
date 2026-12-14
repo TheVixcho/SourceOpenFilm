@@ -96,6 +96,7 @@ impl StudioApp {
                     fx: viewport3d::ModelFx::default(),
                     all_anims: false,
                     ik_keys: Default::default(),
+                    cloth: Default::default(),
                 })
                 .collect();
         }

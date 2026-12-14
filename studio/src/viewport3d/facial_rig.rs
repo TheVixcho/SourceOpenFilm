@@ -107,6 +107,22 @@ impl FacialPose {
         }
     }
 
+    /// The same face with every mouth and jaw channel at rest.
+    pub fn without_mouth(&self) -> Self {
+        Self {
+            smile: 0.0,
+            smile_l: 0.0,
+            smile_r: 0.0,
+            mouth_open: 0.0,
+            mouth_pucker: 0.0,
+            mouth_shift: 0.0,
+            jaw_shift: 0.0,
+            upper_lip_up: 0.0,
+            lower_lip_dn: 0.0,
+            ..*self
+        }
+    }
+
     pub fn is_neutral(&self) -> bool {
         let vals = [
             self.smile,
@@ -263,8 +279,14 @@ pub struct FaceCalibration {
     pub chin_y: f32,
     pub has_eye_bones: bool,
     pub has_jaw_bone: bool,
+    /// The shape keys already carry what the face bones do (Abrams, McGinnis).
+    pub bone_keys: bool,
     pub has_full_face_bones: bool,
     pub has_eyeball_mesh: bool,
+    /// Authored points of this head (see `face_marks`); else the pins use the estimate above.
+    pub marks: Option<super::face_marks::FaceMarks>,
+    pub has_mouth: bool,
+    pub has_eyes: bool,
 }
 
 impl Default for FaceCalibration {
@@ -284,8 +306,12 @@ impl Default for FaceCalibration {
             chin_y: -0.082,
             has_eye_bones: false,
             has_jaw_bone: false,
+            bone_keys: false,
             has_full_face_bones: false,
             has_eyeball_mesh: false,
+            marks: None,
+            has_mouth: true,
+            has_eyes: true,
         }
     }
 }
@@ -303,13 +329,37 @@ impl FaceCalibration {
         (self.eye_l.z + self.eye_r.z) * 0.5
     }
 
+    /// Take the authored landmarks: they also drive the camera framing and the
+    /// mouth of the jaw-less deform.
+    pub fn set_marks(&mut self, m: super::face_marks::FaceMarks) {
+        self.mouth_pos = Vec3::new(0.0, (m.lip_up.y + m.lip_lo.y) * 0.5, m.lip_up.z.max(m.lip_lo.z));
+        self.mouth_half_w = m.corner.x;
+        self.chin_y = m.jaw.y;
+        self.brow_y = m.brow.y;
+        self.marks = Some(m);
+    }
+
     pub fn with_offset(mut self, off: FaceCalOffset) -> Self {
         self.eye_l.y += off.eye_dy;
         self.eye_r.y += off.eye_dy;
         self.brow_y += off.brow_dy;
         self.mouth_pos.y += off.mouth_dy;
         self.chin_y += off.mouth_dy * 0.6;
-        self.mouth_half_w = (self.mouth_half_w * off.mouth_w_scale.clamp(0.5, 1.8)).clamp(0.018, 0.068);
+        let w_scale = off.mouth_w_scale.clamp(0.5, 1.8);
+        if let Some(m) = self.marks.as_mut() {
+            m.lid.y += off.eye_dy;
+            m.lid_right.y += off.eye_dy;
+            m.brow.y += off.brow_dy;
+            m.brow_mid.y += off.brow_dy;
+            m.corner.y += off.mouth_dy;
+            m.corner.x *= w_scale;
+            m.lip_up.y += off.mouth_dy;
+            m.lip_lo.y += off.mouth_dy;
+            m.jaw.y += off.mouth_dy * 0.6;
+            self.mouth_half_w = m.corner.x;
+        } else {
+            self.mouth_half_w = (self.mouth_half_w * w_scale).clamp(0.018, 0.068);
+        }
         self
     }
 }

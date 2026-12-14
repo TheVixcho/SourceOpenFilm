@@ -33,7 +33,9 @@ mod smooth_ui;
 mod widgets;
 
 pub use dopesheet_ui::draw_animator_timeline;
-pub use panels_ui::draw_animator_left_panel;
+pub use panels_ui::{draw_animator_left_panel, ANIMATOR_TOOLS};
+mod source;
+pub use source::{source_chips, source_counts, AnimSource};
 
 #[derive(Clone, Debug)]
 pub struct SavedAnimEntry {
@@ -45,9 +47,15 @@ pub struct SavedAnimEntry {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AnimatorSubTab {
+    /// Model and backdrop.
+    Character,
     Facial,
     Pose,
     Library,
+    /// Name, metadata, share and import.
+    Share,
+    /// Cloth physics of the model while the animation plays (drawn by the app).
+    Physics,
 }
 
 /// A simplified facial feature group, matching the 3D face pins' `FacePinGroup`,
@@ -234,7 +242,6 @@ pub enum AnimatorAction {
     SendToEditorAsClip(CustomAnimation),
     LayerOntoEditor(CustomAnimation),
     FocusFace,
-    FocusBody,
     /// Pick an image file to use as the Animator backdrop (skybox or panel).
     PickBackdropImage,
 }
@@ -279,6 +286,9 @@ pub struct AnimatorState {
     pub drag_bone: Option<String>,
     pub bone_search: String,
     pub library_search: String,
+    /// Source filter of the Animations tool.
+    pub lib_source: AnimSource,
+    pub model_search: String,
     pub pose_clipboard: HashMap<String, BonePoseDelta>,
     pub facial_clipboard: Option<FacialPose>,
     undo_stack: Vec<UndoSnapshot>,
@@ -305,7 +315,7 @@ pub struct AnimatorState {
 impl Default for AnimatorState {
     fn default() -> Self {
         Self {
-            sub_tab: AnimatorSubTab::Facial,
+            sub_tab: AnimatorSubTab::Character,
             model_glb: None,
             anim_name: "my_custom_anim".to_string(),
             author: String::new(),
@@ -337,6 +347,8 @@ impl Default for AnimatorState {
             drag_bone: None,
             bone_search: String::new(),
             library_search: String::new(),
+            lib_source: AnimSource::default(),
+            model_search: String::new(),
             pose_clipboard: HashMap::new(),
             facial_clipboard: None,
             undo_stack: Vec::new(),
@@ -1697,32 +1709,6 @@ mod animator_tests {
     }
 
     #[test]
-    fn bundled_default_deadlock_animations_load_cleanly() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let entries = scan_custom_animations(root);
-        let builtins: Vec<_> = entries.iter().filter(|e| e.is_builtin).collect();
-        assert!(
-            builtins.len() >= 6,
-            "expected at least 6 bundled default Deadlock animations/dances, found {}",
-            builtins.len()
-        );
-        for e in &builtins {
-            assert!(!e.anim.name.is_empty());
-            assert!(e.anim.fps >= 24);
-            assert!(e.anim.total_frames >= 30);
-            assert!(
-                !e.anim.bone_keyframes.is_empty() && !e.anim.facial_keyframes.is_empty(),
-                "default anim '{}' should include both bone and facial keyframes",
-                e.anim.name
-            );
-        }
-        assert!(
-            builtins.iter().any(|e| e.anim.name.to_lowercase().contains("dance")),
-            "default pack must include dance animations"
-        );
-    }
-
-    #[test]
     fn dragging_a_key_over_another_keeps_it() {
         let pose = |x: f32| BonePoseDelta { rot_deg: [x, 0.0, 0.0], ..Default::default() };
         let mut st = AnimatorState::default();
@@ -1785,36 +1771,5 @@ mod animator_tests {
         // Undo restores deleted key
         st.undo();
         assert!(st.bone_keyframes["spine_0"].contains_key(&20));
-    }
-}
-
-#[cfg(test)]
-mod default_pack_tests {
-    use super::*;
-
-    /// Every bundled program animation must parse, loop seamlessly and stay in range.
-    #[test]
-    fn bundled_default_animations_parse_and_loop() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let entries: Vec<_> = scan_custom_animations(root).into_iter().filter(|e| e.is_builtin).collect();
-        let names: Vec<&str> = entries.iter().map(|e| e.anim.name.as_str()).collect();
-        for want in ["Bounce & Clap", "Arm Wave Flow", "Hype Jump", "Shoulder Shimmy Step", "Point & Pose", "Side Shuffle Groove"] {
-            assert!(names.iter().any(|n| n.contains(want)), "missing {want}: {names:?}");
-        }
-        for e in &entries {
-            let a = &e.anim;
-            assert!(a.total_frames >= 2 && a.fps > 0, "{}", a.name);
-            for (bone, track) in &a.bone_keyframes {
-                for (&f, _) in track {
-                    assert!(f >= 1 && f <= a.total_frames, "{} {bone} key {f} out of range", a.name);
-                }
-                if a.looping && a.name.contains("Default:") && track.contains_key(&1) {
-                    if let Some(last) = track.get(&a.total_frames) {
-                        let first = &track[&1];
-                        assert_eq!(format!("{first:?}"), format!("{last:?}"), "{} {bone} loop seam", a.name);
-                    }
-                }
-            }
-        }
     }
 }

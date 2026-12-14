@@ -34,7 +34,7 @@ pub mod audio_track;
 mod vfx_panel;
 
 pub use left_panel::{draw_editor_tool_panel, draw_model_parts_ui};
-pub use tool_rail::{draw_tool_panel_header, draw_tool_rail, RAIL_W};
+pub use tool_rail::{draw_tool_panel_header, draw_tool_rail, handle_rail_shortcuts, panel_header, rail_button, RAIL_W};
 pub use timeline_ui::draw_editor_bottom_panel;
 use left_panel::matches_anim_category;
 
@@ -150,26 +150,22 @@ pub enum EditorSubTab {
     /// Video-editor style asset browser (thumbnail grid, drag & drop).
     Library,
     Character,
+    Animations,
     Bones,
     Shaders,
     Lights,
     Environment,
     Camera,
     Effects,
+    /// Cloth physics of the active model.
+    Physics,
     /// Game sounds / dialogue browser and the timeline's audio clips.
     Audio,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum EditorBottomTab {
-    Timeline,
-    Animations,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum AnimCategoryFilter {
     All,
-    Custom,
     IdleUi,
     Move,
     Combat,
@@ -206,11 +202,13 @@ pub enum BoneGroupFilter {
 
 pub struct EditorState {
     pub sub_tab: EditorSubTab,
-    pub bottom_tab: EditorBottomTab,
     pub bone_group: BoneGroupFilter,
     pub anim_browser_search: String,
     pub anim_browser_cat: AnimCategoryFilter,
-    /// Temporary live animation preview from the bottom Animation Browser (does not touch timeline clips).
+    pub anim_browser_source: crate::animator::AnimSource,
+    /// Clip names of the animations bundled with the program.
+    pub included_clips: std::collections::HashSet<String>,
+    /// Temporary live animation preview from the Animations tool (does not touch timeline clips).
     pub preview_anim: Option<AnimPreview>,
     pub playing: bool,
     pub current_frame: f32,
@@ -364,6 +362,8 @@ pub struct ModelChannel {
     pub texture_look: Option<String>,
     /// `texture_look` resolved to `texture file -> image` (rebuilt on change/load).
     pub texture_table: HashMap<String, PathBuf>,
+    /// Cloth physics of this model (Editor → Physics).
+    pub cloth: crate::viewport3d::ClothSettings,
 }
 
 impl ModelChannel {
@@ -371,7 +371,6 @@ impl ModelChannel {
         Self {
             id,
             name,
-            glb,
             visible: true,
             clips: Vec::new(),
             bone_keyframes: HashMap::new(),
@@ -392,6 +391,9 @@ impl ModelChannel {
             ik_keys: Default::default(),
             texture_look: None,
             texture_table: HashMap::new(),
+            // The model's default from Animator → Physics, if saved.
+            cloth: glb.as_deref().and_then(crate::viewport3d::cloth_sim::load_profile).unwrap_or_default(),
+            glb,
         }
     }
 }
@@ -400,10 +402,11 @@ impl Default for EditorState {
     fn default() -> Self {
         Self {
             sub_tab: EditorSubTab::Character,
-            bottom_tab: EditorBottomTab::Timeline,
             bone_group: BoneGroupFilter::All,
             anim_browser_search: String::new(),
             anim_browser_cat: AnimCategoryFilter::All,
+            anim_browser_source: Default::default(),
+            included_clips: Default::default(),
             preview_anim: None,
             playing: false,
             current_frame: 1.0,
@@ -764,6 +767,7 @@ impl EditorState {
                     all_anims: ch.map_entities,
                     ik_keys: ch.ik_keys.clone(),
                     tex_overrides: ch.texture_table.clone(),
+                    cloth: ch.cloth,
                 }
             })
             .collect();
@@ -1220,6 +1224,8 @@ pub struct SavedModelChannel {
     pub ik_keys: crate::viewport3d::ik::IkTracks,
     #[serde(default)]
     pub texture_look: Option<String>,
+    #[serde(default)]
+    pub cloth: crate::viewport3d::ClothSettings,
 }
 
 fn default_track_scale() -> f32 {
@@ -1339,6 +1345,7 @@ impl EditorState {
                         collapsed: ch.collapsed,
                         ik_keys: ch.ik_keys.clone(),
                         texture_look: ch.texture_look.clone(),
+                        cloth: ch.cloth,
                     }
                 } else {
                     SavedModelChannel {
@@ -1361,6 +1368,7 @@ impl EditorState {
                         collapsed: ch.collapsed,
                         ik_keys: ch.ik_keys.clone(),
                         texture_look: ch.texture_look.clone(),
+                        cloth: ch.cloth,
                     }
                 }
             })
@@ -1463,6 +1471,7 @@ impl EditorState {
                         ik_keys: sc.ik_keys.clone(),
                         texture_table: texture_looks::resolve(sc.glb.as_deref().map(std::path::Path::new), sc.texture_look.as_deref()),
                         texture_look: sc.texture_look.clone(),
+                        cloth: sc.cloth,
                     }
                 })
                 .collect();
@@ -1501,6 +1510,11 @@ impl EditorState {
                 ik_keys: Default::default(),
                 texture_look: None,
                 texture_table: HashMap::new(),
+                cloth: p
+                    .model_glb
+                    .as_deref()
+                    .and_then(|g| crate::viewport3d::cloth_sim::load_profile(std::path::Path::new(g)))
+                    .unwrap_or_default(),
             };
             self.channels = vec![ch];
             self.active_channel = usize::MAX;
@@ -1543,6 +1557,10 @@ pub enum EditorAction {
     ResetMapLights,
     /// A sound was dropped on the timeline at `(frame, audio lane)`.
     DropSound(audio_track::SoundDrop, i32, Option<u32>),
+    /// Restart the cloth simulation from the carried pose.
+    RestartCloth,
+    /// Save the active channel's cloth settings as its model's default.
+    SaveClothDefault,
 }
 
 

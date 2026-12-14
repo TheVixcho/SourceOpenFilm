@@ -322,6 +322,7 @@ impl StudioApp {
         let entries = scan_custom_animations(&root);
         let anims: Vec<viewport3d::CustomAnimation> =
             entries.iter().map(|e| e.anim.clone()).collect();
+        self.editor.included_clips = entries.iter().filter(|e| e.is_builtin).map(|e| e.anim.clip_name()).collect();
         self.saved_custom_anims = entries;
         if let Some(ref r) = self.viewport_renderer {
             if let Ok(mut guard) = r.lock() {
@@ -995,6 +996,9 @@ impl StudioApp {
     }
 
     pub(crate) fn bake_editor_to_blend(&self, blend_path: PathBuf, open_blender: bool, render_mp4: bool) {
+        if !self.require_blender() {
+            return;
+        }
         let root = self.root();
         let anim_script = root.join("scripts/blender/animations.py");
         let preview_script = root.join("addon/sourceopenfilm/open_preview.py");
@@ -1187,6 +1191,11 @@ impl StudioApp {
             .unwrap_or("")
             .to_lowercase();
 
+        if ext == "bvh" {
+            self.import_motion_capture(&anim_file);
+            return;
+        }
+
         let anim_dir = self.root().join("assets/animations");
         let _ = fs::create_dir_all(&anim_dir);
         let stored_path = if !anim_file.starts_with(&self.root()) {
@@ -1218,7 +1227,38 @@ impl StudioApp {
         }
     }
 
+    /// Retargets a `.bvh` capture onto the hero in use and saves it as an
+    /// editable Animator clip.
+    fn import_motion_capture(&mut self, file: &Path) {
+        let hero = self
+            .editor
+            .active_model_glb
+            .clone()
+            .into_iter()
+            .chain(self.library_preview_glb.clone())
+            .find(|p| p.to_string_lossy().replace('\\', "/").contains("/heroes/"));
+        let name = file.file_stem().and_then(|s| s.to_str()).unwrap_or("mocap").to_string();
+        let result = hero.ok_or_else(|| self.i18n.t("anim_mocap_needs_hero")).and_then(|glb| {
+            let text = fs::read_to_string(file).map_err(|e| e.to_string())?;
+            let skeleton = crate::retarget::TargetSkeleton::from_glb(&glb)?;
+            let anim = crate::retarget::retarget(&crate::retarget::Bvh::parse(&text)?, &skeleton, &name)?;
+            crate::animator::save_custom_animation(&self.root(), &anim)
+        });
+        let message = match result {
+            Ok(_) => {
+                self.reload_custom_animations();
+                self.i18n.tf("anim_mocap_done", "name", &name)
+            }
+            Err(e) => format!("ERROR: {e}"),
+        };
+        Self::push_log(&self.state, message.clone());
+        self.state.lock().unwrap().status = message;
+    }
+
     pub(crate) fn import_anims_into_blend(&self, blend_path: PathBuf, anim_file: PathBuf) {
+        if !self.require_blender() {
+            return;
+        }
         let root = self.root();
         let anim_script = root.join("scripts/blender/animations.py");
         let blender_bin = self.cfg.blender.clone();
@@ -1293,6 +1333,9 @@ impl StudioApp {
     }
 
     pub(crate) fn render_cycles_rt_snapshot(&self, blend_path: PathBuf) {
+        if !self.require_blender() {
+            return;
+        }
         let root = self.root();
         let anim_script = root.join("scripts/blender/animations.py");
         let blender_bin = self.cfg.blender.clone();

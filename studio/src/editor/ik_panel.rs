@@ -44,8 +44,7 @@ pub(super) fn draw_ik_panel(ui: &mut egui::Ui, ed: &mut EditorState, limbs: &[Li
     use crate::theme::{size, space};
     use crate::ui_kit::{self, Btn, Section};
     let frame = ed.current_frame.round() as i32;
-    Section::new("ed_ik_rig", &i18n.t("ik_heading")).icon(Icon::Skeleton).show(ui, |ui| {
-        ui_kit::hint(ui, i18n.t("ik_help"));
+    Section::new("ed_ik_rig", &i18n.t("ik_heading")).icon(Icon::Skeleton).help(i18n.t("ik_help")).show(ui, |ui| {
         if limbs.is_empty() {
             ui_kit::callout(ui, ui_kit::Tone::Neutral, Icon::Info, i18n.t("ik_no_limbs"));
             return;

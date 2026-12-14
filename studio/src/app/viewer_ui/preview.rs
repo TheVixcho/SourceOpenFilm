@@ -2,6 +2,7 @@
 //! header and canvas, loading / empty overlays, and the particle details
 //! section. Also the Library's inspector (preview + textures + animations).
 
+use crate::animator::{source_chips, source_counts, AnimSource};
 use super::{row_split, trunc};
 use crate::ui_kit::{self, Section, Tone};
 use crate::*;
@@ -429,6 +430,10 @@ impl StudioApp {
             let pv = settings.lock().unwrap();
             (pv.playing, pv.active_anim_name.clone())
         };
+        let counts = source_counts(&anims, &self.editor.included_clips);
+        let included = &self.editor.included_clips;
+        let source = &mut self.preview_anim_source;
+        let i18n = &self.i18n;
         let title = self.i18n.t("lib_cat_animations");
         let tip = if playing { self.i18n.t("vp_pause") } else { self.i18n.t("vp_play") };
         let mut toggle_play = false;
@@ -445,7 +450,9 @@ impl StudioApp {
                     }
                 },
                 |ui| {
-                    for (name, dur) in &anims {
+                    source_chips(ui, source, i18n, Some(counts));
+                    ui.add_space(space::XS);
+                    for (name, dur) in anims.iter().filter(|(n, _)| AnimSource::of(n, included) == *source) {
                         let short = name.rsplit('/').next().unwrap_or(name).to_string();
                         let sel = active.as_deref() == Some(name.as_str());
                         let resp = ui_kit::list_row(ui, ("lib_anim", name.as_str()), sel, |ui, _| {

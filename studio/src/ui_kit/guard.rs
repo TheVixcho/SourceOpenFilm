@@ -14,6 +14,7 @@ const UI_ROOTS: &[&str] = &[
     "color/ui.rs",
     "composition.rs",
     "render_mode_ui.rs",
+    "face_presets_ui.rs",
 ];
 
 /// Files under UI_ROOTS that are not UI (pipelines, dev harnesses).

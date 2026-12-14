@@ -343,6 +343,21 @@ impl StudioApp {
         None
     }
 
+    /// Splash preload of the game's model / effect index. True once there is
+    /// nothing left to wait for; a failure is forgotten, so the Library reports
+    /// it itself when it is opened.
+    pub(crate) fn preload_game_index(&mut self) -> bool {
+        if self.game_index().is_some() {
+            return true;
+        }
+        let mut st = self.game_catalog.index.lock().unwrap();
+        if matches!(*st, IndexState::Failed(_)) {
+            *st = IndexState::Idle;
+            return true;
+        }
+        !matches!(*st, IndexState::Loading)
+    }
+
     fn owner_label(&self, owner: &str) -> String {
         self.game_catalog.heroes.get(owner).cloned().unwrap_or_else(|| humanize(owner))
     }

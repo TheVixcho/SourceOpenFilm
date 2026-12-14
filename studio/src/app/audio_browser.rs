@@ -116,6 +116,19 @@ impl StudioApp {
         None
     }
 
+    /// Splash preload of the sound index (like `preload_game_index`).
+    pub(crate) fn preload_sound_index(&mut self) -> bool {
+        if self.sound_index().is_some() {
+            return true;
+        }
+        let mut st = self.sounds.index.lock().unwrap();
+        if matches!(*st, IndexState::Failed(_)) {
+            *st = IndexState::Idle;
+            return true;
+        }
+        !matches!(*st, IndexState::Loading)
+    }
+
     /// Extract `vpk` (if needed) and then run `intent` on the file.
     fn request_sound(&mut self, vpk: &str, intent: Intent) {
         let root = self.root();

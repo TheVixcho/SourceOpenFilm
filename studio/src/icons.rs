@@ -159,6 +159,8 @@ material_icons! {
     KeyboardArrowLeft => "keyboard_arrow_left",
     KeyboardArrowRight => "keyboard_arrow_right",
     Tips => "tips_and_updates",
+    // Drawn in-house (three wind strokes, same stroke weight); not a Material glyph.
+    Wind => "wind",
 }
 
 /// Lazily upload & cache a Material Symbol texture in egui's context memory.

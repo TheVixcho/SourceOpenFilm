@@ -1,14 +1,24 @@
-//! Animator inspector (left side panel): header with the animation name,
-//! character & backdrop section, the Face / Pose / Library tabs, and the Face
-//! tab itself (expression presets, face-part controls, head & neck,
-//! calibration, facial bones). Pose and Library live in `pose_ui` / `library_ui`.
+//! Animator tool panel (right of the Animator's tool rail): the Character tool
+//! (model and backdrop) and the Face tool (expression presets, face-part
+//! controls, head & neck, calibration, facial bones). Pose lives in `pose_ui`;
+//! Animations and Save & share in `library_ui`.
 
-use super::library_ui::draw_library_subtab;
+use super::library_ui::{draw_library_subtab, draw_share_subtab};
 use super::pose_ui::{draw_pose_subtab, draw_selected_bone_inspector};
 use super::widgets::{bone_row, lr_row, part_grid, part_header, plabel, slider_row, slider_row_ds};
 use super::*;
 use crate::theme::{size, space};
 use crate::ui_kit::{self, Btn, BtnSize, Tab, Tone};
+
+/// Animator tools in rail order: tool, icon, i18n key of the name.
+pub const ANIMATOR_TOOLS: [(AnimatorSubTab, Icon, &str); 6] = [
+    (AnimatorSubTab::Character, Icon::Groups, "an_tool_character"),
+    (AnimatorSubTab::Facial, Icon::Face, "an_tab_facial"),
+    (AnimatorSubTab::Pose, Icon::AccessibilityNew, "an_tab_pose"),
+    (AnimatorSubTab::Library, Icon::Animation, "ed_bottom_anims"),
+    (AnimatorSubTab::Physics, Icon::Wind, "ed_sub_physics"),
+    (AnimatorSubTab::Share, Icon::Share, "an_tab_share"),
+];
 
 #[allow(clippy::too_many_arguments)]
 pub fn draw_animator_left_panel(
@@ -23,123 +33,86 @@ pub fn draw_animator_left_panel(
     alt_bodygroups: usize,
     saved_anims: &[SavedAnimEntry],
 ) -> AnimatorAction {
-    let mut action = AnimatorAction::None;
-
-    // Header: editable animation name, New, Save (the page's main action).
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = space::XS;
-            if ui
-                .add(
-                    Btn::primary(i18n.t("an_btn_save_short"))
-                        .icon(Icon::Save)
-                        .size(BtnSize::Sm)
-                        .tooltip(i18n.t("an_btn_save")),
-                )
-                .clicked()
-            {
-                action = AnimatorAction::SaveCurrent;
-            }
-            if ui_kit::icon_button_sm(ui, Icon::Add, &i18n.t("an_btn_new_tip")).clicked() {
-                st.new_blank();
-            }
-            ui.add_sized(
-                [ui.available_width(), size::CONTROL_SM],
-                egui::TextEdit::singleline(&mut st.anim_name)
-                    .font(theme::font_strong())
-                    .hint_text(i18n.t("an_ws_untitled"))
-                    .vertical_align(egui::Align::Center),
-            )
-            .on_hover_text(plabel(i18n, "an_name_label"));
-        });
-    });
-
     if let Some((ref msg, is_err)) = st.status_banner {
-        ui.add_space(space::XS);
         if is_err {
             ui_kit::callout(ui, Tone::Danger, Icon::Error, msg.clone());
         } else {
             ui_kit::callout(ui, Tone::Success, Icon::CheckCircle, msg.clone());
         }
+        ui.add_space(space::XS);
     }
-    ui.add_space(space::XS);
-
-    // Character & backdrop.
-    let setup_title = i18n.t("an_sec_setup");
-    ui_kit::Section::new("an_setup", &setup_title).icon(Icon::Person).show(ui, |ui| {
-        let a = draw_setup_section(ui, st, i18n, local_glbs);
-        if !matches!(a, AnimatorAction::None) {
-            action = a;
-        }
-    });
-    ui.add_space(space::SM);
-
-    // Face | Body & Pose | Saved & Share
-    let tabs: Vec<Tab<AnimatorSubTab>> = vec![
-        Tab::new(AnimatorSubTab::Facial, Icon::Face, i18n.t("an_tab_facial")),
-        Tab::new(AnimatorSubTab::Pose, Icon::AccessibilityNew, i18n.t("an_tab_pose")),
-        Tab::new(
-            AnimatorSubTab::Library,
-            Icon::Layers,
-            format!("{} ({})", i18n.t("an_tab_library"), saved_anims.len()),
-        ),
-    ];
-    if let Some(tab) = ui_kit::tab_bar(ui, "animator_sub_tabs", st.sub_tab, &tabs) {
-        let was_facial = st.sub_tab == AnimatorSubTab::Facial;
-        st.sub_tab = tab;
-        if tab == AnimatorSubTab::Facial {
-            st.category = CustomAnimCategory::Facial;
-            st.show_face_pins = true;
-            if !was_facial && st.model_glb.is_some() {
-                action = AnimatorAction::FocusFace;
-            }
-        }
+    // Fills the panel itself (its list scrolls on its own).
+    if st.sub_tab == AnimatorSubTab::Library {
+        return draw_library_subtab(ui, st, i18n, vp_anims, saved_anims);
     }
-    ui.add_space(space::XS);
 
+    let mut action = AnimatorAction::None;
     egui::ScrollArea::vertical()
         .id_salt("animator_left_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let a = match st.sub_tab {
+            action = match st.sub_tab {
+                AnimatorSubTab::Character => draw_character_subtab(ui, st, i18n, local_glbs),
                 AnimatorSubTab::Facial => draw_facial_subtab(ui, st, i18n, bones, bone_basis, face_cal, alt_bodygroups),
-                AnimatorSubTab::Pose => draw_pose_subtab(ui, st, i18n, bones, bone_basis, vp_anims, saved_anims),
-                AnimatorSubTab::Library => draw_library_subtab(ui, st, i18n, saved_anims),
+                AnimatorSubTab::Pose => {
+                    draw_pose_subtab(ui, st, i18n, bones, bone_basis);
+                    AnimatorAction::None
+                }
+                AnimatorSubTab::Share => draw_share_subtab(ui, st, i18n),
+                AnimatorSubTab::Library | AnimatorSubTab::Physics => AnimatorAction::None,
             };
-            if !matches!(a, AnimatorAction::None) {
-                action = a;
-            }
         });
-
     action
 }
 
-/// Character picker and backdrop (none / colour / image, with image options).
-fn draw_setup_section(
+/// Backdrop settings and the searchable list of models.
+fn draw_character_subtab(
     ui: &mut egui::Ui,
     st: &mut AnimatorState,
     i18n: &I18n,
     local_glbs: &[PathBuf],
 ) -> AnimatorAction {
     let mut action = AnimatorAction::None;
-    let cur_lbl = st
-        .model_glb
-        .as_ref()
-        .and_then(|p| p.file_name())
-        .and_then(|s| s.to_str())
-        .map(str::to_string)
-        .unwrap_or_else(|| i18n.t("an_pick_model"));
-    ui_kit::prop_combo(ui, "an_glb_combo", &plabel(i18n, "ed_character"), cur_lbl, |ui| {
-        for g in local_glbs {
-            let nm = g.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            if ui.selectable_label(st.model_glb.as_ref() == Some(g), nm).clicked() {
-                st.model_glb = Some(g.clone());
-                st.selected_bone = None;
-                st.face_cal_offset = FaceCalOffset::default();
-                action = AnimatorAction::LoadModel(g.clone());
-            }
+    let title = i18n.t("an_sec_backdrop");
+    ui_kit::Section::new("an_backdrop", &title).icon(Icon::Image).default_open(false).show(ui, |ui| {
+        let a = draw_backdrop_section(ui, st, i18n);
+        if !matches!(a, AnimatorAction::None) {
+            action = a;
         }
     });
+    ui.add_space(space::SM);
+
+    ui_kit::search_field(ui, &mut st.model_search, &i18n.t("an_model_search"));
+    ui.add_space(space::XS);
+    let needle = st.model_search.trim().to_lowercase();
+    for glb in local_glbs {
+        let path = glb.to_string_lossy().replace('\\', "/").to_lowercase();
+        // Maps and animation-only files are not characters.
+        if path.contains("/maps/") || path.contains("/animations/") {
+            continue;
+        }
+        let name = crate::app::skin_import::model_card_label(glb);
+        if !needle.is_empty() && !name.to_lowercase().contains(&needle) {
+            continue;
+        }
+        let selected = st.model_glb.as_ref() == Some(glb);
+        let resp = ui_kit::list_row(ui, ("an_model_row", glb), selected, |ui, _| {
+            let tint = if selected { theme::ACCENT_BLUE() } else { theme::TEXT_MUTED() };
+            ui.add(icons::image(ui.ctx(), Icon::Person, size::ICON, tint));
+            ui.add(egui::Label::new(theme::strong(&name)).truncate().selectable(false));
+        });
+        if resp.on_hover_text(glb.display().to_string()).clicked() && !selected {
+            st.model_glb = Some(glb.clone());
+            st.selected_bone = None;
+            st.face_cal_offset = FaceCalOffset::default();
+            action = AnimatorAction::LoadModel(glb.clone());
+        }
+    }
+    action
+}
+
+fn draw_backdrop_section(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) -> AnimatorAction {
+    let mut action = AnimatorAction::None;
 
     // Backdrop: the Animator only ever shows a clean backdrop behind the
     // character (no 3D set, no VFX). Pick a flat colour, an image, or nothing.
@@ -218,32 +191,8 @@ pub(super) fn draw_facial_subtab(
     face_cal: Option<FaceCalibration>,
     alt_bodygroups: usize,
 ) -> AnimatorAction {
-    let mut action = AnimatorAction::None;
+    let action = AnimatorAction::None;
 
-    // View & tools.
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(space::XS, space::XS);
-        if ui
-            .add(Btn::secondary(i18n.t("an_focus_face")).icon(Icon::Face).size(BtnSize::Sm))
-            .clicked()
-        {
-            st.show_face_pins = true;
-            action = AnimatorAction::FocusFace;
-        }
-        if ui
-            .add(Btn::ghost(i18n.t("an_focus_body")).icon(Icon::AccessibilityNew).size(BtnSize::Sm))
-            .clicked()
-        {
-            action = AnimatorAction::FocusBody;
-        }
-        if ui
-            .add(Btn::ghost(i18n.t("an_btn_reset_face")).icon(Icon::RestartAlt).size(BtnSize::Sm))
-            .clicked()
-        {
-            st.apply_facial_preset("neutral", bones, bone_basis);
-        }
-    });
-    ui.add_space(space::XS);
     ui_kit::prop_toggle(ui, &i18n.t("an_face_mirror"), &mut st.face_mirror);
     ui_kit::prop_toggle(ui, &i18n.t("an_face_pins_toggle"), &mut st.show_face_pins);
 
@@ -277,6 +226,10 @@ pub(super) fn draw_facial_subtab(
         .icon(Icon::AutoAwesome)
         .default_open(false)
         .show(ui, |ui| {
+            if ui.add(Btn::secondary(i18n.t("an_btn_reset_face")).icon(Icon::RestartAlt).fill_width()).clicked() {
+                st.apply_facial_preset("neutral", bones, bone_basis);
+            }
+            ui.add_space(space::XS);
             ui_kit::property_row(ui, &i18n.t("an_preset_intensity"), |ui| {
                 ui_kit::fit_slider(ui, 
                     egui::Slider::new(&mut st.face_preset_intensity, 0.25..=1.50)
@@ -317,28 +270,41 @@ pub(super) fn draw_facial_subtab(
             });
             ui.add_space(space::XS);
             // ARKit face rig: deadlockrigs expression / viseme presets + 52 channels.
-            if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, &mut st.face_rig, i18n) {
+            if let Some(p) = crate::face_presets_ui::draw_face_rig(ui, "an_face_rig", &mut st.face_rig, i18n) {
                 st.push_undo();
                 let f = st.current_frame.round() as i32;
                 st.facial_keyframes.insert(f, p);
             }
         });
 
-    // "Pick a face part" grid + the selected part's controls.
+    // "Pick a face part" grid + the selected part's controls. Heads without a
+    // mouth offer no mouth or jaw.
+    let has_mouth = face_cal.is_none_or(|c| c.has_mouth);
+    let has_eyes = face_cal.is_none_or(|c| c.has_eyes);
+    let parts: Vec<FaceCategory> = FaceCategory::ALL
+        .into_iter()
+        .filter(|c| match c {
+            FaceCategory::Mouth | FaceCategory::Jaw => has_mouth,
+            _ => has_eyes,
+        })
+        .collect();
+    if st.active_face_category.is_some_and(|c| !parts.contains(&c)) {
+        st.active_face_category = None;
+    }
     let parts_title = i18n.t("an_facial_controls");
     let mut fp = st.eval_facial();
     let mut fp_changed = false;
     let mut fp_drag_started = false;
     let cur_f = st.current_frame.round() as i32;
     ui_kit::Section::new("an_face_parts", &parts_title).icon(Icon::Face).show(ui, |ui| {
-        ui_kit::hint(ui, i18n.t("an_pick_part_hint"));
+        ui_kit::hint(ui, i18n.t(if parts.is_empty() { "an_no_face_hint" } else { "an_pick_part_hint" }));
         ui.add_space(space::XS);
-        let items: Vec<(String, Color32, bool)> = FaceCategory::ALL
+        let items: Vec<(String, Color32, bool)> = parts
             .iter()
             .map(|c| (i18n.t(c.title_key()), c.color(), st.active_face_category == Some(*c)))
             .collect();
         if let Some(i) = part_grid(ui, &items, 3) {
-            let cat = FaceCategory::ALL[i];
+            let cat = parts[i];
             st.active_face_category = if st.active_face_category == Some(cat) { None } else { Some(cat) };
         }
 

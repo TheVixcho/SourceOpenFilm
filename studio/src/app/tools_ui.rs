@@ -1,7 +1,8 @@
 //! Install / update buttons for the tools the program can fetch itself
-//! (Source2Viewer-CLI, ffmpeg, Python), from their official GitHub releases
-//! into `tools/` (see `crate::tools`). Nothing is installed system-wide and the
-//! PATH is never touched. Used on Home and in Settings → Paths.
+//! (Source2Viewer-CLI, ffmpeg, Python and, optionally, Blender), from their
+//! official releases into `tools/` (see `crate::tools`). Nothing is installed
+//! system-wide and the PATH is never touched. Used on Home, in Settings → Paths
+//! and in the "Blender is needed" sheet (`app/blender_prompt.rs`).
 
 use crate::tools::{self, Release, Stage, Tool};
 use crate::ui_kit::{Btn, Tone};
@@ -24,6 +25,8 @@ struct Shared {
     latest: HashMap<Tool, Result<Release, String>>,
     jobs: HashMap<Tool, Job>,
     checking: bool,
+    /// The "Blender is needed" sheet is open.
+    blender_prompt: bool,
 }
 
 /// Installer state of the app (shared with the download threads).
@@ -31,6 +34,16 @@ struct Shared {
 pub(crate) struct ToolsUi {
     shared: Arc<Mutex<Shared>>,
     auto_checked: bool,
+}
+
+impl ToolsUi {
+    pub(crate) fn set_blender_prompt(&self, open: bool) {
+        self.shared.lock().unwrap().blender_prompt = open;
+    }
+
+    pub(crate) fn blender_prompt_open(&self) -> bool {
+        self.shared.lock().unwrap().blender_prompt
+    }
 }
 
 /// What the install block of one tool shows.
@@ -86,17 +99,21 @@ pub(crate) fn draw_tool_install(ui: &mut egui::Ui, i18n: &I18n, v: &ToolView) ->
                     ui_kit::badge(ui, &i18n.t("tm_up_to_date"), Tone::Success);
                 } else {
                     // "Update" only for what the program installed; a copy found elsewhere gets its own.
-                    let label = if v.installed.is_some() { i18n.tf("tm_update", "version", &l.label) } else { i18n.t("tm_install") };
-                    if ui.add(Btn::accent(label).icon(Icon::Download)).on_hover_text(i18n.tf("tm_source", "repo", v.tool.repo())).clicked() {
+                    let label = if v.installed.is_some() { i18n.tf("tm_update", "version", &l.label) } else { install_label(i18n, v.tool) };
+                    if ui.add(Btn::accent(label).icon(Icon::Download)).on_hover_text(i18n.tf("tm_source", "source", v.tool.source())).clicked() {
                         action = Some(ToolAction::Install);
                     }
                 }
             }
             Some(Err(e)) => {
                 ui.label(theme::caption(i18n.tf("tm_check_failed", "error", e)));
+                // Installing asks again, so a passing network error is no dead end.
+                if !v.present && ui.add(Btn::accent(install_label(i18n, v.tool)).icon(Icon::Download)).clicked() {
+                    action = Some(ToolAction::Install);
+                }
             }
             None if !v.present && v.installed.is_none() => {
-                if ui.add(Btn::accent(i18n.t("tm_install")).icon(Icon::Download)).clicked() {
+                if ui.add(Btn::accent(install_label(i18n, v.tool)).icon(Icon::Download)).clicked() {
                     action = Some(ToolAction::Install);
                 }
             }
@@ -111,6 +128,10 @@ pub(crate) fn draw_tool_install(ui: &mut egui::Ui, i18n: &I18n, v: &ToolView) ->
         }
     });
     action
+}
+
+fn install_label(i18n: &I18n, tool: Tool) -> String {
+    i18n.t(if tool == Tool::Blender { "tm_install_blender" } else { "tm_install" })
 }
 
 /// Python the scripts run on: the project's own, else one on the PATH.
@@ -139,16 +160,20 @@ fn config_path(root: &Path, tool: Tool) -> Option<String> {
 }
 
 impl StudioApp {
-    /// Point the config at the tools installed under `tools/`. `force`: even
-    /// when the configured one works (right after an install or update);
-    /// otherwise only when it does not.
-    pub(crate) fn adopt_bundled_tools(&mut self, force: bool) {
+    /// Point the config at the tools installed under `tools/`. Those in `force`
+    /// (just installed or updated) even when the configured one works; the
+    /// others only when it does not, so a user's own choice is kept.
+    pub(crate) fn adopt_bundled_tools(&mut self, force: &[Tool]) {
         let root = self.root();
         let mut changed = false;
-        for tool in [Tool::Ffmpeg, Tool::Source2Viewer] {
+        for tool in [Tool::Ffmpeg, Tool::Source2Viewer, Tool::Blender] {
             let Some(want) = config_path(&root, tool) else { continue };
-            let field = if tool == Tool::Ffmpeg { &mut self.cfg.ffmpeg } else { &mut self.cfg.source2viewer_cli };
-            if *field != want && (force || !check_tool_status(field, &root).is_ready()) {
+            let field = match tool {
+                Tool::Ffmpeg => &mut self.cfg.ffmpeg,
+                Tool::Blender => &mut self.cfg.blender,
+                _ => &mut self.cfg.source2viewer_cli,
+            };
+            if *field != want && (force.contains(&tool) || !check_tool_status(field, &root).is_ready()) {
                 *field = want;
                 changed = true;
             }
@@ -168,6 +193,7 @@ impl StudioApp {
                 Tool::Python => python_status(&root).is_ready(),
                 Tool::Ffmpeg => check_tool_status(&self.cfg.ffmpeg, &root).is_ready(),
                 Tool::Source2Viewer => check_tool_status(&self.cfg.source2viewer_cli, &root).is_ready(),
+                Tool::Blender => check_tool_status(&self.cfg.blender, &root).is_ready(),
             },
             latest: g.latest.get(&tool).cloned(),
             job: g.jobs.get(&tool).cloned(),
@@ -175,7 +201,8 @@ impl StudioApp {
         }
     }
 
-    /// Tools the program can install that are not usable yet.
+    /// Needed tools the program can install that are not usable yet (Blender is
+    /// optional, so it is not one of them).
     pub(crate) fn installable_missing(&self) -> Vec<Tool> {
         let root = self.root();
         let mut out = Vec::new();
@@ -277,7 +304,7 @@ impl StudioApp {
             done
         };
         if !done.is_empty() {
-            self.adopt_bundled_tools(true);
+            self.adopt_bundled_tools(&done);
         }
     }
 

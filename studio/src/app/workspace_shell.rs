@@ -16,6 +16,7 @@ impl eframe::App for StudioApp {
         self.dev_shot_tick(ctx);
         self.ui_shot_tick(ctx);
         self.poll_tools();
+        self.draw_blender_prompt(ctx);
         let now = Instant::now();
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
@@ -295,7 +296,10 @@ impl eframe::App for StudioApp {
                     && ((self.page == WorkspacePage::Editor
                         && (self.editor.playing || previewing_anim || vp.auto_rotate))
                         || (self.page == WorkspacePage::Animator
-                            && (self.animator.playing || vp.auto_rotate))
+                            && (self.animator.playing
+                                || vp.auto_rotate
+                                // Let the cloth settle while it is being tuned.
+                                || (self.animator.sub_tab == AnimatorSubTab::Physics && vp.cloth.enabled)))
                         || (self.page == WorkspacePage::Color && self.editor.playing)));
             drop(vp);
             // The Viewer library uses the independent preview renderer (supports models + live particles).

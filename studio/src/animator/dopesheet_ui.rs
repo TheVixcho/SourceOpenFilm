@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::theme::{radius, size, space};
-use crate::ui_kit::{self, Btn, BtnSize, TransportAction, TransportOpts, Variant};
+use crate::ui_kit::{self, Tab, Btn, BtnSize, TransportAction, TransportOpts, Variant};
 
 // ── UI: Bottom Dope-Sheet Keyframe Timeline (All + Facial + Per-Bone) ────────
 
@@ -85,43 +85,6 @@ pub fn draw_animator_timeline(
         }
         ui_kit::toolbar_divider(ui);
 
-        let eases = [
-            (AnimEasing::Smooth, "an_ease_smooth"),
-            (AnimEasing::Linear, "an_ease_linear"),
-            (AnimEasing::Step, "an_ease_step"),
-        ];
-        let cur_ease = eases.iter().find(|(e, _)| *e == st.easing).map(|(_, k)| *k).unwrap_or("an_ease_smooth");
-        egui::ComboBox::from_id_salt("an_easing_combo")
-            .width(size::CONTROL * 3.0)
-            .selected_text(i18n.t(cur_ease))
-            .show_ui(ui, |ui| {
-                for (ease, key) in eases {
-                    ui.selectable_value(&mut st.easing, ease, i18n.t(key));
-                }
-            })
-            .response
-            .on_hover_text(plabel_tl(i18n, "an_easing"));
-
-        let fps_unit = i18n.t("an_fps");
-        egui::ComboBox::from_id_salt("an_fps_combo")
-            .width(size::CONTROL * 2.5)
-            .selected_text(format!("{} {fps_unit}", st.fps))
-            .show_ui(ui, |ui| {
-                for fps in [24u32, 30, 60] {
-                    ui.selectable_value(&mut st.fps, fps, format!("{fps} {fps_unit}"));
-                }
-            })
-            .response
-            .on_hover_text(i18n.t("an_fps_tip"));
-
-        ui.add(
-            egui::DragValue::new(&mut st.total_frames)
-                .range(2..=1200)
-                .speed(1.0)
-                .suffix(format!(" {}", i18n.t("an_frames_unit"))),
-        )
-        .on_hover_text(i18n.t("ed_total_frames"));
-
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
                 .add(Btn::secondary(i18n.t("an_send_editor")).icon(Icon::Movie).size(BtnSize::Sm))
@@ -129,6 +92,7 @@ pub fn draw_animator_timeline(
             {
                 action = AnimatorAction::SendToEditorAsClip(st.to_custom_animation());
             }
+            draw_clip_settings_button(ui, st, i18n);
         });
     });
     match tr {
@@ -431,11 +395,6 @@ pub fn draw_animator_timeline(
     action
 }
 
-/// Label text without the trailing colon of the older inline labels.
-fn plabel_tl(i18n: &I18n, key: &str) -> String {
-    i18n.t(key).trim_end().trim_end_matches(':').to_string()
-}
-
 /// Geometry of the dopesheet canvas shared by input handling and painting.
 struct DopeGeom {
     rect: Rect,
@@ -596,4 +555,39 @@ fn paint_dopesheet(
         theme::PLAYHEAD(),
         Stroke::NONE,
     ));
+}
+
+/// Curve, frame rate and length, in a popover like the Editor's timeline.
+fn draw_clip_settings_button(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) {
+    let popup_id = ui.make_persistent_id("an_clip_settings");
+    let open = ui.memory(|m| m.is_popup_open(popup_id));
+    let tip = format!("{}\n{} {}  ·  {} {}", i18n.t("an_clip_settings"), st.fps, i18n.t("an_fps"), st.total_frames, i18n.t("an_frames_unit"));
+    let r = ui.add(Btn::icon_only(Variant::Ghost, Icon::Tune).size(BtnSize::Sm).tooltip(tip).selected(open));
+    if r.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(popup_id));
+    }
+    let close = egui::PopupCloseBehavior::CloseOnClickOutside;
+    egui::popup::popup_above_or_below_widget(ui, popup_id, &r, egui::AboveOrBelow::Above, close, |ui| {
+        ui.set_min_width(size::SIDE_PANEL_NARROW);
+        ui.spacing_mut().item_spacing.y = space::XS;
+        ui_kit::section_header(ui, Some(Icon::Tune), &i18n.t("an_clip_settings"));
+        ui.label(theme::caption(i18n.t("an_curve")));
+        let eases = [
+            Tab::new(AnimEasing::Smooth, Icon::Animation, i18n.t("an_ease_smooth")),
+            Tab::new(AnimEasing::Linear, Icon::Animation, i18n.t("an_ease_linear")),
+            Tab::new(AnimEasing::Step, Icon::Animation, i18n.t("an_ease_step")),
+        ];
+        if let Some(e) = ui_kit::segmented(ui, st.easing, &eases) {
+            st.easing = e;
+        }
+        ui.label(theme::caption(i18n.t("an_fps")));
+        let rates = [24u32, 30, 60].map(|f| Tab::new(f, Icon::Animation, f.to_string()));
+        if let Some(f) = ui_kit::segmented(ui, st.fps, &rates) {
+            st.fps = f;
+        }
+        ui_kit::property_row(ui, &i18n.t("ed_total_frames"), |ui| {
+            let w = ui.available_width();
+            ui.add_sized([w, size::CONTROL_SM], egui::DragValue::new(&mut st.total_frames).range(2..=1200).speed(1.0));
+        });
+    });
 }

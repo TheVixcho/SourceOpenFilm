@@ -455,8 +455,8 @@ impl StudioApp {
             if ui.add(item(&ctx, Icon::Animation, &self.i18n.t("menu_load_anim"), "")).clicked() {
                 ui.close_menu();
                 self.go_page(WorkspacePage::Editor);
-                self.editor.show_timeline = true;
-                self.editor.bottom_tab = editor::EditorBottomTab::Animations;
+                self.editor.sub_tab = editor::EditorSubTab::Animations;
+                self.editor.tool_panel_open = true;
             }
             ui.separator();
             if ui.add(item(&ctx, Icon::DeployedCode, &self.i18n.t("menu_browse_vpk"), "")).clicked() {

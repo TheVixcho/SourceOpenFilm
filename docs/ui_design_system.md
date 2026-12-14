@@ -26,14 +26,14 @@ app: flat surfaces, one accent, consistent sizes, no ad-hoc styling.
 | Regular action | `Btn::secondary(label)` · toolbar/inline: `Btn::ghost(label)` · destructive: `Btn::danger` · highlighted (record/bake/key): `Btn::accent` |
 | Compact (toolbars, dense rows) | `.small()` on any `Btn`; tooltips `.tooltip(..)`, shortcuts `.shortcut("Ctrl+S")`, toggles `.selected(on)` |
 | Icon-only action | `ui_kit::icon_button(ui, Icon, tip)` / `icon_button_sm`, toggle: `icon_toggle(ui, Icon, on, tip)` / `icon_toggle_sm` / `icon_toggle_value` |
-| Tabs / option switch | `ui_kit::tab_bar(ui, id, current, &tabs)` (fills width), `segmented(..)`, inline: `segmented_inline(..)`; page-level natural width: `compact_tabs` |
+| Tabs / option switch | `ui_kit::tab_bar(ui, id, current, &tabs)` (fills width; when narrow the current tab keeps its label), tooltips `Tab::new(..).tip(..)`, `segmented(..)`, inline: `segmented_inline(..)`; page-level natural width: `compact_tabs` |
 | Filter chips | `ui_kit::chip(ui, selected, label)` / `chip_value(ui, &mut v, value, label)` |
 | On/off setting | `ui_kit::prop_toggle(ui, label, &mut bool)` or `toggle(ui, &mut bool)` (switch, not checkbox) |
 | Labelled controls (inspectors) | `property_row(ui, label, |ui| ..)`, `prop_slider`, `prop_slider_suffix`, `prop_drag`, `prop_vec3`, `prop_color`, `prop_combo` |
 | Group of controls | `ui_kit::Section::new(id, title).icon(..).default_open(..).show(ui, |ui| ..)` (collapsible, hairline separated) / `section_header` / `card` / `well` / `divider` |
 | Lists (channels, lights, files) | `ui_kit::list_row(ui, id, selected, |ui, hovered| ..)` — show secondary actions only when `hovered` |
 | Search | `ui_kit::search_field(ui, &mut text, hint)` |
-| Help text | `ui_kit::hint(ui, text)`; notes/warnings: `callout(ui, Tone, Icon, text)` |
+| Help text | How-to text goes behind a `?`: `Section::new(..).help(text)` or `ui_kit::help_inline(ui, text)`. Short state hints: `ui_kit::hint(ui, text)`; notes/warnings: `callout(ui, Tone, Icon, text)` |
 | Status | `badge(ui, text, Tone)`, `status_dot(ui, Tone)`, empty lists: `empty_state(ui, Icon, title, body)` |
 | Over 3D viewports / canvases | `overlay_pill(ui, anchor, Align2, icon, text, Tone)`, `overlay_stack(..)` |
 | Playback controls | `ui_kit::transport(ui, i18n, playing, TransportOpts { show_stop, show_keys })` → `TransportAction`, then `ui_kit::timecode(ui, frame, total, fps)` |

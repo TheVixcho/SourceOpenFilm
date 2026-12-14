@@ -12,62 +12,46 @@ pub(super) fn draw_pose_subtab(
     i18n: &I18n,
     bones: &[String],
     bone_basis: &BoneBasisMap,
-    vp_anims: &[(String, f32)],
-    saved_anims: &[SavedAnimEntry],
-) -> AnimatorAction {
+) {
     if bones.is_empty() {
         ui_kit::empty_state(ui, Icon::AccessibilityNew, &i18n.t("an_no_model_title"), &i18n.t("an_empty_model"));
-        return AnimatorAction::None;
+        return;
     }
 
     // Pose tools: copy / paste / mirror / undo / reset, and the base clip.
     let tools_title = i18n.t("an_sec_pose_tools");
     ui_kit::Section::new("an_pose_tools", &tools_title).icon(Icon::Tune).show(ui, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(space::XS, space::XS);
-            let has_clip = !st.pose_clipboard.is_empty() || st.facial_clipboard.is_some();
-            if ui
-                .add(Btn::ghost(i18n.t("an_copy_pose")).icon(Icon::ContentCopy).size(BtnSize::Sm))
-                .clicked()
-            {
+        let has_clip = !st.pose_clipboard.is_empty() || st.facial_clipboard.is_some();
+        let can_undo = !st.undo_stack.is_empty();
+        // Two equal columns of labelled buttons.
+        let button = |ui: &mut egui::Ui, on: bool, icon: Icon, key: &str| {
+            ui.add_enabled(on, Btn::secondary(i18n.t(key)).icon(icon).size(BtnSize::Sm).fill_width()).clicked()
+        };
+        ui.columns(2, |c| {
+            if button(&mut c[0], true, Icon::ContentCopy, "an_copy_pose") {
                 st.copy_current_pose();
                 st.set_banner(i18n.t("an_pose_copied"), false);
             }
-            if ui
-                .add_enabled(has_clip, Btn::ghost(i18n.t("an_paste_pose")).icon(Icon::Download).size(BtnSize::Sm))
-                .clicked()
-            {
+            if button(&mut c[1], has_clip, Icon::Download, "an_paste_pose") {
                 st.paste_pose(false, bones, bone_basis);
             }
-            if ui
-                .add_enabled(has_clip, Btn::ghost(i18n.t("an_paste_mirror")).icon(Icon::SwapHoriz).size(BtnSize::Sm))
-                .clicked()
-            {
-                st.paste_pose(true, bones, bone_basis);
-            }
-            if ui
-                .add(Btn::ghost(i18n.t("an_mirror_pose")).icon(Icon::SwapHoriz).size(BtnSize::Sm))
-                .clicked()
-            {
+            if button(&mut c[0], true, Icon::SwapHoriz, "an_mirror_pose") {
                 st.mirror_full_pose_at_current_frame(bones, bone_basis);
             }
-            if ui
-                .add_enabled(!st.undo_stack.is_empty(), Btn::ghost(i18n.t("an_undo")).icon(Icon::Undo).size(BtnSize::Sm))
-                .clicked()
-            {
+            if button(&mut c[1], has_clip, Icon::SwapHoriz, "an_paste_mirror") {
+                st.paste_pose(true, bones, bone_basis);
+            }
+            if button(&mut c[0], can_undo, Icon::Undo, "an_undo") {
                 st.undo();
             }
-            if ui
-                .add(Btn::ghost(i18n.t("an_reset_all_pose")).icon(Icon::RestartAlt).size(BtnSize::Sm))
-                .clicked()
-            {
+            if button(&mut c[1], true, Icon::RestartAlt, "an_reset_all_pose") {
                 st.push_undo();
                 st.bone_keyframes.clear();
                 st.facial_keyframes.clear();
             }
         });
         ui.add_space(space::XS);
-        draw_base_clip_row(ui, st, i18n, vp_anims, saved_anims);
+        draw_base_clip_row(ui, st, i18n);
     });
 
     // "Pick a body part" grid (same idea as the Face Editor): selecting a
@@ -124,58 +108,24 @@ pub(super) fn draw_pose_subtab(
     ui_kit::Section::new("an_selected_bone", &bone_title).icon(Icon::Skeleton).show(ui, |ui| {
         draw_selected_bone_inspector(ui, st, i18n, bones, bone_basis);
     });
-
-    AnimatorAction::None
 }
 
-/// Optional base reference animation: rest pose, program animations (loaded as
-/// editable keys) or one of the model's own clips.
-fn draw_base_clip_row(
-    ui: &mut egui::Ui,
-    st: &mut AnimatorState,
-    i18n: &I18n,
-    vp_anims: &[(String, f32)],
-    saved_anims: &[SavedAnimEntry],
-) {
-    let base_lbl = st
+/// Base reference pose: the rest pose or one of the model's clips, picked in
+/// the Animations tool.
+fn draw_base_clip_row(ui: &mut egui::Ui, st: &mut AnimatorState, i18n: &I18n) {
+    let label = st
         .base_anim
         .as_deref()
         .map(|n| n.rsplit('/').next().unwrap_or(n).to_string())
         .unwrap_or_else(|| i18n.t("an_rest_pose"));
-    ui_kit::prop_combo(ui, "an_base_anim_combo", &plabel(i18n, "an_base_anim"), base_lbl, |ui| {
-        if ui.selectable_label(st.base_anim.is_none(), i18n.t("an_rest_pose")).clicked() {
-            st.base_anim = None;
-        }
-        // Program animations (bundled dances & moves): loaded as editable keys.
-        let builtins: Vec<&SavedAnimEntry> = saved_anims.iter().filter(|e| e.is_builtin).collect();
-        if !builtins.is_empty() {
-            ui.separator();
-            ui.label(theme::overline(i18n.t("an_base_program")));
-            for e in builtins {
-                let short = e.anim.name.trim_start_matches("Default:").trim().to_string();
-                if ui
-                    .add(Btn::ghost(short.clone()).icon(Icon::MusicNote).size(BtnSize::Sm).fill_width())
-                    .on_hover_text(format!("{}\n\n{}", e.anim.description, i18n.t("an_base_program_tip")))
-                    .clicked()
-                {
-                    st.load_custom_animation(&e.anim);
-                    st.anim_name = crate::animator::sanitize_anim_stem(&format!("my_{short}"));
-                    st.set_banner(i18n.tf("an_base_program_loaded", "name", &short), false);
-                }
-            }
-            ui.separator();
-            ui.label(theme::overline(i18n.t("an_base_model")));
-        }
-        for (name, _) in vp_anims.iter().filter(|(n, _)| !n.starts_with("custom/")).take(200) {
-            let short = name.rsplit('/').next().unwrap_or(name);
-            if ui
-                .selectable_label(st.base_anim.as_deref() == Some(name.as_str()), short)
-                .clicked()
-            {
-                st.base_anim = Some(name.clone());
-            }
-        }
+    ui_kit::property_row(ui, &plabel(i18n, "an_base_anim"), |ui| {
+        ui.add(egui::Label::new(theme::strong(label)).truncate());
     });
+    let b = Btn::ghost(i18n.t("an_base_choose")).icon(Icon::Animation).size(BtnSize::Sm).fill_width();
+    if ui.add(b).clicked() {
+        st.sub_tab = AnimatorSubTab::Library;
+        st.lib_source = AnimSource::Game;
+    }
 }
 
 pub(super) fn draw_selected_bone_inspector(

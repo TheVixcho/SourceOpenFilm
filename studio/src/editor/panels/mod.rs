@@ -2,24 +2,28 @@
 //! tab is a stack of `ui_kit::Section`s with property rows; lists use
 //! `ui_kit::list_row` with secondary actions on hover.
 //!
-//! - [`character`]: model channels, transform + movement keys, model & look, parts, animations
+//! - [`character`]: model channels, transform + movement keys, model & look, parts
+//! - [`animations`]: clips by source, live preview, add to timeline, import
 //! - [`bones`]: IK rig, face rig, bone list and the selected bone's pose
 //! - [`shaders`]: render mode, Deadlock look (basic / advanced) and material overrides
 //! - [`lights`]: lighting settings, light list and the selected light's inspector
 //! - [`environment`]: background source and 3D map placement
 //! - [`camera`]: camera keys and framing
 //! - [`effects`]: per-model effect clips (the scene VFX manager is `vfx_panel`)
+//! - [`physics`]: cloth physics of the active model (shared `cloth_ui`)
 
 use super::*;
 use crate::theme::{size, space};
 use crate::ui_kit;
 
+mod animations;
 mod bones;
 mod camera;
 mod character;
 mod effects;
 mod environment;
 mod lights;
+mod physics;
 mod shaders;
 
 pub use character::draw_model_parts_ui;
@@ -48,25 +52,29 @@ pub fn draw_editor_tool_panel(
     fps: u32,
     busy: bool,
     limb_poses: &[crate::viewport3d::LimbPose],
+    cloth_joints: Option<usize>,
 ) -> EditorAction {
     let mut action = EditorAction::None;
+    // Fills the panel itself (virtualised list + pinned preview).
+    if ed.sub_tab == EditorSubTab::Animations {
+        let ctx = animations::AnimationsCtx { local_glbs, vp_anims, fps, busy };
+        animations::draw(ui, ed, i18n, &ctx, import_source_glb, &mut action);
+        return action;
+    }
     egui::ScrollArea::vertical()
         .id_salt("ed_tool_panel_scroll")
         .auto_shrink([false, false])
         .show(ui, |ui| match ed.sub_tab {
             // Drawn by the app (needs thumbnails & renderers).
-            EditorSubTab::Library | EditorSubTab::Audio => {}
+            EditorSubTab::Library | EditorSubTab::Audio | EditorSubTab::Animations => {}
             EditorSubTab::Character => {
                 let ctx = character::CharacterCtx {
                     local_glbs,
                     local_maps,
                     scenes,
-                    vp_anims,
                     part_groups,
-                    fps,
-                    busy,
                 };
-                character::draw(ui, ed, i18n, &ctx, preview_glb, import_source_glb, selected_scene, &mut action);
+                character::draw(ui, ed, i18n, &ctx, preview_glb, selected_scene, &mut action);
             }
             EditorSubTab::Bones => bones::draw(ui, ed, i18n, bones, limb_poses),
             EditorSubTab::Shaders => shaders::draw(ui, ed, vp_settings, i18n, materials),
@@ -75,6 +83,7 @@ pub fn draw_editor_tool_panel(
                 environment::draw(ui, ed, vp_settings, i18n, local_maps, saved_backgrounds, &mut action)
             }
             EditorSubTab::Camera => camera::draw(ui, ed, vp_settings, i18n, char_base_center),
+            EditorSubTab::Physics => physics::draw(ui, ed, i18n, cloth_joints, &mut action),
             EditorSubTab::Effects => {
                 effects::draw(ui, ed, i18n, fps);
                 let a = super::vfx_panel::draw_vfx_panel(

@@ -71,7 +71,7 @@ impl StudioApp {
             .size(ui_kit::BtnSize::Sm)
             .tooltip(self.i18n.t("blend_skin_hint"));
         let resp = ui.add_enabled(!busy, btn);
-        if resp.clicked() {
+        if resp.clicked() && self.require_blender() {
             if let Some(file) = rfd::FileDialog::new().add_filter("Blender", &["blend"]).pick_file() {
                 self.open_blend_skin(file);
             }

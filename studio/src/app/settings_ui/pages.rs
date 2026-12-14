@@ -191,7 +191,8 @@ impl StudioApp {
             check_tool_status(&self.cfg.blender, &root),
             check_tool_status(&self.cfg.ffmpeg, &root),
         ];
-        let missing = statuses.iter().filter(|s| !s.is_ready()).count();
+        // Blender (the second one) is optional and never counts as missing.
+        let missing = [&statuses[0], &statuses[2]].iter().filter(|s| !s.is_ready()).count();
         let (tools_tone, tools_badge) = if missing == 0 {
             (Tone::Success, self.i18n.t("tools_all_ready"))
         } else {
@@ -214,11 +215,12 @@ impl StudioApp {
                 let ctx = ui.ctx().clone();
                 self.ensure_tools_checked(&ctx);
                 self.draw_install_missing(ui, &ctx);
-                let kinds = [Some(crate::tools::Tool::Source2Viewer), None, Some(crate::tools::Tool::Ffmpeg)];
+                let kinds = [Some(crate::tools::Tool::Source2Viewer), Some(crate::tools::Tool::Blender), Some(crate::tools::Tool::Ffmpeg)];
                 let views = kinds.map(|t| t.map(|t| self.tool_view(t)));
                 let mut tool_action = None;
                 for (k, (id, name, role, hint)) in roles.iter().enumerate() {
-                    let (tone, status, ready) = widgets::tool_check_status(&self.i18n, &statuses[k]);
+                    let check_status = if k == 1 { widgets::optional_tool_status } else { widgets::tool_check_status };
+                    let (tone, status, ready) = check_status(&self.i18n, &statuses[k]);
                     let check = Check { id, name, role, hint, tone, status, ready };
                     let mut open_s2v = false;
                     let open_tip = self.i18n.t("tools_open_s2v_folder");

@@ -3,6 +3,7 @@
 //! textures and animations in a resizable inspector on the right.
 
 use super::{row_split, trunc};
+use crate::animator::AnimSource;
 use crate::app::wardrobe::{build_wardrobes, hero_key};
 use crate::ui_kit::{self, Section, Tone};
 use crate::*;
@@ -73,6 +74,8 @@ impl RowKind {
 enum LibRow {
     Model(PathBuf, RowKind),
     Particle(LocalParticleAsset),
+    /// A saved Animator clip: display name and clip name.
+    Dance(String, String),
     /// One imported hero: folder name, display name, imported skins.
     Hero(String, String, usize),
 }
@@ -124,6 +127,10 @@ impl StudioApp {
                 ui_kit::chip_value(ui, &mut self.lib_category, cat, &self.i18n.t(key));
             }
         });
+        if self.lib_category == LibCategory::Animations {
+            ui.add_space(space::XS);
+            crate::animator::source_chips(ui, &mut self.lib_anim_source, &self.i18n, None);
+        }
     }
 
     fn library_rows(&mut self) -> Vec<LibRow> {
@@ -146,7 +153,9 @@ impl StudioApp {
                 LibRow::Hero(_, name, _) => name.to_lowercase(),
                 _ => String::new(),
             });
-        } else if self.lib_category != LibCategory::Particles {
+        } else if self.lib_category != LibCategory::Particles
+            && (self.lib_category != LibCategory::Animations || self.lib_anim_source == AnimSource::Mine)
+        {
             for g in glbs {
                 // Skins are not rows of their own: they are chosen per hero in the inspector.
                 if super::super::skin_import::skin_of(&g).is_some() {
@@ -169,6 +178,18 @@ impl StudioApp {
                 }
             }
         }
+        if self.lib_category == LibCategory::Animations {
+            if self.lib_anim_source == AnimSource::Game {
+                // The clips of the hero in the preview.
+                rows.extend(self.preview_clips().into_iter().filter(|(n, _)| !n.starts_with("custom/")).map(|(n, _)| {
+                    LibRow::Dance(n.rsplit('/').next().unwrap_or(&n).to_string(), n)
+                }));
+            } else {
+                let included = self.lib_anim_source == AnimSource::Included;
+                let saved = self.saved_custom_anims.iter().filter(|e| e.is_builtin == included);
+                rows.extend(saved.map(|e| LibRow::Dance(e.anim.name.clone(), e.anim.clip_name())));
+            }
+        }
         if matches!(self.lib_category, LibCategory::All | LibCategory::Particles) {
             for part in particles {
                 rows.push(LibRow::Particle(part));
@@ -180,6 +201,7 @@ impl StudioApp {
             }
             match row {
                 LibRow::Hero(key, name, _) => key.to_lowercase().contains(&q) || name.to_lowercase().contains(&q),
+                LibRow::Dance(name, _) => name.to_lowercase().contains(&q),
                 LibRow::Model(p, kind) => {
                     let n = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
                     n.contains(&q)
@@ -232,7 +254,13 @@ impl StudioApp {
 
         if rows.is_empty() {
             let (title, body) = if self.search_query.trim().is_empty() {
-                (self.i18n.t("lib_empty_title"), self.i18n.t("lib_empty"))
+                let body = match self.lib_anim_source {
+                    _ if self.lib_category != LibCategory::Animations => "lib_empty",
+                    AnimSource::Game => "anim_game_needs_hero",
+                    AnimSource::Included => "anim_included_empty",
+                    AnimSource::Mine => "anim_mine_empty",
+                };
+                (self.i18n.t("lib_empty_title"), self.i18n.t(body))
             } else {
                 (self.i18n.t("lib_no_matches"), self.i18n.t("lib_no_matches_body"))
             };
@@ -262,6 +290,10 @@ impl StudioApp {
                 for i in range {
                     let (name, kind, sel, tip) = match &rows[i] {
                         LibRow::Hero(key, name, _) => (name.clone(), RowKind::Hero, false, key.clone()),
+                        LibRow::Dance(name, clip) => {
+                            let sel = self.preview_settings.lock().unwrap().active_anim_name.as_deref() == Some(clip.as_str());
+                            (name.clone(), RowKind::Anim, sel, clip.clone())
+                        }
                         LibRow::Model(g, kind) => (
                             self.model_row_name(g, *kind),
                             *kind,
@@ -304,8 +336,41 @@ impl StudioApp {
                 self.library_preview_particle = Some(part.clone());
                 self.request_preview_particle(part);
             }
+            Some(LibRow::Dance(_, clip)) => self.preview_clip(clip.clone()),
             Some(LibRow::Hero(..)) | None => {}
         }
+    }
+
+    /// Clip names and durations of the model in the preview.
+    fn preview_clips(&self) -> Vec<(String, f32)> {
+        self.preview_renderer.as_ref().and_then(|r| r.lock().ok()).map(|g| g.loaded_anim_names()).unwrap_or_default()
+    }
+
+    /// Plays a clip in the preview, loading a hero first if it is empty.
+    fn preview_clip(&mut self, clip: String) {
+        if self.library_preview_glb.is_none() {
+            let first = {
+                let g = self.state.lock().unwrap();
+                g.local_glbs.iter().find(|p| Self::glb_matches_category(p, LibCategory::Roster)).cloned()
+            };
+            let Some(hero) = first else {
+                self.library_status = Some((self.i18n.t("anim_mocap_needs_hero"), true));
+                return;
+            };
+            self.select_library_glb(hero);
+        }
+        let duration = self
+            .saved_custom_anims
+            .iter()
+            .find(|e| e.anim.clip_name() == clip)
+            .map(|e| e.anim.duration_secs())
+            .or_else(|| self.preview_clips().into_iter().find(|(n, _)| *n == clip).map(|(_, d)| d))
+            .unwrap_or(1.0);
+        let mut pv = self.preview_settings.lock().unwrap();
+        pv.active_anim_name = Some(clip);
+        pv.current_time = 0.0;
+        pv.anim_duration = duration.max(0.01);
+        pv.playing = true;
     }
 
     /// Previews `g` in the Viewer's own renderer (no background) and loads its

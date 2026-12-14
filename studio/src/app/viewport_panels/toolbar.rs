@@ -1,6 +1,7 @@
 //! The Editor / Viewer viewport toolbar: one compact row with the title, the
-//! view and display popovers, the Editor's model tools, a help tooltip and, on
-//! the right, the shading dropdown, the look popover and the Cycles RT photo.
+//! view and display popovers, the Editor's mouse tool (Camera / Move / Pose,
+//! keys V / G / P) and model actions, a help tooltip and, on the right, the
+//! shading dropdown, the look popover and the Cycles RT photo.
 
 use super::chrome::{self, toolbar_title};
 use crate::*;
@@ -22,14 +23,46 @@ pub(super) fn reset_view(vp: &mut ViewportSettings) {
     vp.pan_z = 0.0;
 }
 
-/// Hint (shown in the Help tooltip) for the current mouse mode.
-pub(super) fn hint_key(editor_mode: bool, move_mode: bool) -> &'static str {
-    if editor_mode && move_mode {
-        "vp_hint_move"
-    } else if editor_mode {
-        "vp_hint_editor"
-    } else {
-        "vp_hint"
+/// Hint (shown in the Help tooltip) for the current mouse tool.
+pub(super) fn hint_key(editor_mode: bool, tool: editor::bone_pose::ViewportTool) -> &'static str {
+    use editor::bone_pose::ViewportTool;
+    match (editor_mode, tool) {
+        (false, _) => "vp_hint",
+        (true, ViewportTool::Move) => "vp_hint_move",
+        (true, ViewportTool::Pose) => "vp_hint_pose",
+        (true, ViewportTool::Camera) => "vp_hint_editor",
+    }
+}
+
+/// Camera / Move / Pose segmented switch (labels when there is room).
+fn viewport_tool_switch(ui: &mut egui::Ui, i18n: &I18n, ed: &mut EditorState) {
+    use editor::bone_pose::ViewportTool;
+    let tabs: Vec<ui_kit::Tab<ViewportTool>> = ViewportTool::ALL
+        .into_iter()
+        .map(|t| {
+            let (icon, label, tip) = match t {
+                ViewportTool::Camera => (Icon::Videocam, "vp_tool_camera", "vp_tool_camera_tip"),
+                ViewportTool::Move => (Icon::OpenWith, "vp_tool_move", "ed_move_3d_hint"),
+                ViewportTool::Pose => (Icon::AccessibilityNew, "vp_tool_pose", "vp_tool_pose_tip"),
+            };
+            let name = i18n.t(label);
+            let tip = format!("{name}  ·  {}\n{}", t.key_label(), i18n.t(tip));
+            ui_kit::Tab::new(t, icon, name).tip(tip)
+        })
+        .collect();
+    let labelled = ui_kit::compact_tabs_width(ui, &tabs) + size::INPUT_W < ui.available_width();
+    let current = ed.viewport_tool();
+    let picked = ui_kit::segmented_ex(
+        ui,
+        Some(current),
+        &tabs,
+        ui_kit::SegWidth::Natural,
+        !labelled,
+        true,
+        size::CONTROL_SM,
+    );
+    if let Some(t) = picked.filter(|t| *t != current) {
+        ed.set_viewport_tool(t);
     }
 }
 
@@ -82,28 +115,25 @@ pub(super) fn editor_toolbar(
 
         if editor_mode {
             ui_kit::toolbar_divider(ui);
-            let tip = |a: &str, b: &str| format!("{}\n{}", i18n.t(a), i18n.t(b));
-            if ui_kit::icon_button_sm(ui, Icon::CenterFocusStrong, &tip("ed_place_at_cam_btn", "ed_place_at_cam_hint")).clicked() {
+            viewport_tool_switch(ui, i18n, ed);
+            if ed.viewport_tool() == editor::bone_pose::ViewportTool::Pose {
+                // Joint limits only matter while posing: a labelled toggle.
+                let b = ui_kit::Btn::ghost(i18n.t("ed_bone_limits_btn"))
+                    .small()
+                    .selected(ed.bone_limits)
+                    .tooltip(i18n.t("ed_bone_limits_tip"));
+                if ui.add(b).clicked() {
+                    ed.bone_limits = !ed.bone_limits;
+                }
+            }
+            ui_kit::toolbar_divider(ui);
+            let tip = format!("{}\n{}", i18n.t("ed_place_at_cam_btn"), i18n.t("ed_place_at_cam_hint"));
+            if ui_kit::icon_button_sm(ui, Icon::CenterFocusStrong, &tip).clicked() {
                 out.place_at_cam = true;
-            }
-            if ui_kit::icon_toggle_sm(ui, Icon::OpenWith, ed.move_model_mode, &tip("ed_move_3d_btn", "ed_move_3d_hint")).clicked() {
-                ed.move_model_mode = !ed.move_model_mode;
-            }
-            let bones_mode = ed.mouse_mode == editor::bone_pose::MouseMode::Bones;
-            let mm_key = if bones_mode { "ed_mouse_bones" } else { "ed_mouse_camera" };
-            if ui_kit::icon_toggle_sm(ui, Icon::AccessibilityNew, bones_mode, &tip(mm_key, "ed_mouse_mode_tip")).clicked() {
-                ed.mouse_mode = if bones_mode {
-                    editor::bone_pose::MouseMode::Camera
-                } else {
-                    editor::bone_pose::MouseMode::Bones
-                };
-            }
-            if ui_kit::icon_toggle_sm(ui, Icon::Key, ed.bone_limits, &tip("ed_bone_limits_btn", "ed_bone_limits_tip")).clicked() {
-                ed.bone_limits = !ed.bone_limits;
             }
         }
         ui_kit::toolbar_divider(ui);
-        chrome::help_button(ui, i18n, hint_key(editor_mode, ed.move_model_mode));
+        chrome::help_button(ui, i18n, hint_key(editor_mode, ed.viewport_tool()));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if has_scene {

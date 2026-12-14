@@ -1,5 +1,5 @@
 //! Editor timeline toolbar (Source Filmmaker style), one row in three zones:
-//! Timeline / Animations switch + split on the left, the shared transport and
+//! split and key on the left, the shared transport and
 //! timecode (click = jump to a frame / change the length) in the centre, and
 //! time zoom + the timeline settings popover (track height, fold all, output
 //! resolution) on the right. Also the contextual strip of the selected clip and
@@ -18,29 +18,6 @@ pub(super) fn sm(b: Btn) -> Btn {
 /// Compact ghost icon button with tooltip.
 pub(super) fn ghost_icon(icon: Icon, tip: impl Into<String>) -> Btn {
     sm(Btn::icon_only(Variant::Ghost, icon)).tooltip(tip)
-}
-
-/// Timeline | Animations segmented switch.
-pub(super) fn draw_bottom_tab_switcher(ui: &mut egui::Ui, ed: &mut EditorState, anim_count: usize, i18n: &I18n) {
-    let tabs = [
-        Tab::new(EditorBottomTab::Timeline, Icon::ViewTimeline, i18n.t("ed_timeline")),
-        Tab::new(
-            EditorBottomTab::Animations,
-            Icon::Animation,
-            format!("{} ({})", i18n.t("ed_bottom_anims"), anim_count),
-        ),
-    ];
-    match ui_kit::segmented_inline(ui, ed.bottom_tab, &tabs) {
-        Some(EditorBottomTab::Timeline) => {
-            ed.bottom_tab = EditorBottomTab::Timeline;
-            ed.preview_anim = None;
-        }
-        Some(EditorBottomTab::Animations) => {
-            ed.bottom_tab = EditorBottomTab::Animations;
-            ed.playing = false;
-        }
-        None => {}
-    }
 }
 
 fn set_frame(ed: &mut EditorState, f: f32) {
@@ -76,16 +53,14 @@ fn zone(ui: &mut egui::Ui, salt: &str, rect: Rect, layout: egui::Layout) -> egui
     child
 }
 
-pub(super) fn draw_timeline_toolbar(ui: &mut egui::Ui, ed: &mut EditorState, anim_count: usize, i18n: &I18n, fps: u32) {
+pub(super) fn draw_timeline_toolbar(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, fps: u32) {
     ui_kit::toolbar(ui, |ui| {
         let h = size::CONTROL_SM + space::XXS;
         let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::hover());
         let centred = egui::Layout::left_to_right(egui::Align::Center);
 
-        // ── Left: bottom tabs + split at playhead ──
+        // ── Left: split at playhead ──
         let mut left = zone(ui, "left", row, centred);
-        draw_bottom_tab_switcher(&mut left, ed, anim_count, i18n);
-        ui_kit::toolbar_divider(&mut left);
         let can_split = ed.splittable_clip_at(ed.current_frame.round() as i32).is_some();
         let split_tip = format!("{}\n{}", i18n.t("ed_split_clip"), i18n.t("ed_timeline_clip_hint"));
         if left
@@ -93,6 +68,11 @@ pub(super) fn draw_timeline_toolbar(ui: &mut egui::Ui, ed: &mut EditorState, ani
             .clicked()
         {
             ed.split_clip_at_playhead();
+        }
+        // Key the active model's position / rotation / scale at the playhead.
+        let key_tip = format!("{}\n{}", i18n.t("ed_xform_key_btn"), i18n.t("ed_xform_key_tip"));
+        if left.add(ghost_icon(Icon::Key, key_tip).shortcut("K")).clicked() {
+            ed.key_active_transform();
         }
         let left_end = left.min_rect().right();
 

@@ -655,6 +655,7 @@ impl ViewportRenderer {
         cal: Option<&FaceCalibration>,
         pose: Option<FacialPose>,
     ) {
+        let pose = pose.map(|p| if cal.is_some_and(|c| !c.has_mouth) { p.without_mouth() } else { p });
         let active = match (cal, pose) {
             (Some(c), Some(p)) if c.head_joint_idx >= 0 && !c.has_full_face_bones && !p.is_neutral() => {
                 Some((c, p))

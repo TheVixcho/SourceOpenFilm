@@ -10,14 +10,19 @@ pub(crate) const KOFI_URL: &str = "https://ko-fi.com/vixcho";
 const REPO_URL: &str = "https://github.com/TheVixcho/SourceOpenFilm";
 
 /// Credits: name, role i18n key, licence, url.
-const CREDITS: [(&str, &str, &str, &str); 9] = [
+const CREDITS: [(&str, &str, &str, &str); 14] = [
     ("TheVixcho", "credit_vixcho", "GPL-3.0-or-later", REPO_URL),
     ("deadlockrigs · Sirsyorrz", "credit_deadlockrigs", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
     ("Deadlock Bridge · Divined", "credit_bridge", "GPL-3.0-or-later", "https://github.com/Sirsyorrz/deadlockrigs"),
     ("RenderLock · cravvnn", "credit_renderlock", "MIT", "https://github.com/cravvnn/RenderLock"),
+    ("CMU Graphics Lab Motion Capture Database", "credit_cmu_mocap", "CMU terms", "http://mocap.cs.cmu.edu/"),
     ("Source 2 Viewer (ValveResourceFormat)", "credit_s2v", "MIT", "https://valveresourceformat.github.io/"),
     ("Blender", "credit_blender", "GPL", "https://www.blender.org/"),
     ("FFmpeg", "credit_ffmpeg", "LGPL / GPL", "https://ffmpeg.org/"),
+    ("FFmpeg-Builds · BtbN", "credit_btbn", "MIT (builds: GPL-3.0)", "https://github.com/BtbN/FFmpeg-Builds"),
+    ("Python · python-build-standalone", "credit_python", "PSF-2.0 / MPL-2.0", "https://github.com/astral-sh/python-build-standalone"),
+    ("NumPy", "credit_numpy", "BSD-3-Clause", "https://numpy.org/"),
+    ("Pillow", "credit_pillow", "MIT-CMU", "https://python-pillow.org/"),
     ("Google Material Symbols", "credit_icons", "Apache-2.0", "https://fonts.google.com/icons"),
     ("egui / eframe", "credit_egui", "MIT / Apache-2.0", "https://github.com/emilk/egui"),
 ];
@@ -27,7 +32,7 @@ const CREDITS: [(&str, &str, &str, &str); 9] = [
 type Keys = &'static str;
 
 /// Shortcut groups: (group i18n key, icon, [(keys, action i18n key)]).
-const SHORTCUTS: [(&str, Icon, &[(Keys, &str)]); 3] = [
+const SHORTCUTS: [(&str, Icon, &[(Keys, &str)]); 4] = [
     (
         "sc_group_general",
         Icon::Keyboard,
@@ -57,6 +62,16 @@ const SHORTCUTS: [(&str, Icon, &[(Keys, &str)]); 3] = [
             ("@sc_key_ctrl_wheel", "sc_time_zoom"),
             ("@sc_key_shift_wheel", "sc_time_pan"),
             ("@sc_key_ctrl_wheel_names", "sc_track_height"),
+        ],
+    ),
+    (
+        "sc_group_editor",
+        Icon::Movie,
+        &[
+            ("@sc_key_rail", "sc_rail_tools"),
+            ("V", "sc_vp_camera"),
+            ("G", "sc_vp_move"),
+            ("P", "sc_vp_pose"),
         ],
     ),
     ("sc_group_viewport", Icon::ViewInAr, &[("@sc_key_fly", "sc_fly")]),

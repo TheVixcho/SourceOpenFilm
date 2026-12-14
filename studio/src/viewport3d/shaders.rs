@@ -409,6 +409,7 @@ in vec2 v_uv2;
 uniform sampler2D u_albedo;
 uniform sampler2D u_orm_tex;             // R = Baked AO, G = Roughness, B = Metallic
 uniform sampler2D u_emissive_tex;        // Emissive glow (eyes, magic jars, accents)
+uniform int u_face_role;                 // see FacePrimRole (shared with the vertex stage)
 uniform sampler2D u_normal_tex;          // Tangent-space normal map
 uniform sampler2D u_shadow_map;          // Directional skylight shadow map
 uniform sampler2D u_lm_irradiance;       // Baked indirect irradiance map (directional_irradiance_sh2_dc)
@@ -701,7 +702,8 @@ void shade_main() {
     }
     // alpha_mode 3: additive unlit card (Source 2 F_ADDITIVE_BLEND + F_UNLIT), w = brightness scale.
     if (u_mat_pbr.z > 2.5) {
-        vec3 glow_col = lin_albedo * u_mat_pbr.w * albedo_tex.a;
+        vec3 glow_self = pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * emissive_tint(lin_albedo);
+        vec3 glow_col = (lin_albedo + glow_self) * u_mat_pbr.w * albedo_tex.a;
         if (u_game_lighting == 1) {
             // Game-lit: base colour x alpha as deadlockrigs draws F_UNLIT additive cards (the
             // export already carries g_flUnlitAdditiveScale1's look; scaling again made the
@@ -753,7 +755,12 @@ void shade_main() {
     }
 
     if (u_mode == 0) {
-        frag_color = vec4(pow(max(lin_albedo, vec3(0.0)), vec3(1.0 / 2.2)), out_alpha);
+        // Unshaded keeps the eyes' own glow: some (Rem) are a flat grey without it.
+        vec3 flat_col = lin_albedo;
+        if (u_face_role == 2) {
+            flat_col += pow(max(texture(u_emissive_tex, v_uv).rgb, vec3(0.0)), vec3(2.2)) * emissive_tint(lin_albedo);
+        }
+        frag_color = vec4(pow(clamp(flat_col, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2)), out_alpha);
         return;
     }
 

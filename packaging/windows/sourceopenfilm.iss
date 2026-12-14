@@ -6,8 +6,9 @@
 ; SourceOpenFilm keeps its data (assets/, scenes/, renders/, logs/, the VPK
 ; clone, config/paths.json) next to the executable, so it installs per user
 ; into %LOCALAPPDATA%\Programs where it can write without admin rights.
-; Uninstalling removes the installed program files and the tools the program
-; downloaded (tools\); everything the user created or extracted stays.
+; The stage carries Python and ffmpeg in tools\ (packaging/bundle_tools.py).
+; Uninstalling removes the installed program files and tools\ (bundled or
+; downloaded by the program); everything the user created or extracted stays.
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -49,6 +50,16 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
+; A new bundled tool replaces the old folder whole, so files of two versions
+; never mix.
+[InstallDelete]
+#if DirExists(StageDir + "\tools\python")
+Type: filesandordirs; Name: "{app}\tools\python"
+#endif
+#if DirExists(StageDir + "\tools\ffmpeg")
+Type: filesandordirs; Name: "{app}\tools\ffmpeg"
+#endif
+
 [Files]
 ; The whole portable folder. The empty data folders carry a .gitkeep so they
 ; are created too.
@@ -59,7 +70,7 @@ Name: "{autoprograms}\SourceOpenFilm"; Filename: "{app}\sourceopenfilm.exe"; Wor
 Name: "{autodesktop}\SourceOpenFilm"; Filename: "{app}\sourceopenfilm.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [UninstallDelete]
-; The tools the program downloaded itself (Source2Viewer-CLI, ffmpeg, Python).
+; The bundled tools and those the program downloaded (Source2Viewer-CLI, Blender).
 Type: filesandordirs; Name: "{app}\tools"
 
 [Run]

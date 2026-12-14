@@ -125,6 +125,8 @@ pub(super) fn upload_cpu_scene(gl: &glow::Context, cpu: CpuScene) -> Result<GpuS
         textures,
         nodes: cpu.nodes,
         ik_limbs: ik::find_limbs(&cpu.node_by_name),
+        followers: cpu.followers,
+        grips: cpu.grips,
         face_key_names: cpu.face_key_names,
         node_by_name: cpu.node_by_name,
         topo_order: cpu.topo_order,

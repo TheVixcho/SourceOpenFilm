@@ -11,14 +11,18 @@
 //! converts back to the studio's model space (x, y up, z forward) at the end.
 //!
 //! Approximations versus handkeys.py: an eye's lid opening is measured once
-//! per eye (not per 3° bin), and the regions of a generated mouth bag (spec
-//! `open`, keys.py's `open_mouth`) are empty: that bag is not built yet. The
-//! generated tongue, the dark interior and `_mid` keys are (`mouth.rs`).
+//! per eye (not per 3° bin). Sealed mouths (spec `open`) are cut and given a
+//! bag (`open_mouth.rs`); the generated tongue, the dark interior and `_mid`
+//! keys are built too (`mouth.rs`).
 
 mod extras;
+mod bone_keys;
+mod game_morphs;
 mod head_split;
 mod mouth;
+mod open_mouth;
 
+pub use game_morphs::GameMorphs;
 use glam::{Quat, Vec3};
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -38,6 +42,13 @@ pub struct HeadMesh<'a> {
     pub ball: [&'a [bool]; 2],
     /// Head bone position (model space).
     pub head: Vec3,
+    /// Bone positions (model space), for rules that pivot about a bone.
+    pub bones: &'a HashMap<String, Vec3>,
+    /// The model's own morph targets: a delta per vertex.
+    pub morphs: &'a HashMap<String, Vec<Vec3>>,
+    /// Per vertex of a generated mouth bag: the lip it follows (1 upper,
+    /// −1 lower); 0 elsewhere. May be empty.
+    pub bag_side: &'a [i8],
 }
 
 /// Result: per ARKit key, a delta per input vertex (model space, metres).
@@ -165,6 +176,10 @@ struct Face<'s> {
     adj: Vec<Vec<(u32, f32)>>,
     lids: [Option<LidFrame>; 2],
     cache: HashMap<(String, bool), Vec<f32>>,
+    /// Bone positions and morph target deltas per welded vertex (Blender axes).
+    bones: HashMap<String, Vec3>,
+    morphs: HashMap<String, Vec<Vec3>>,
+    bag_side: Vec<i8>,
 }
 
 fn side_idx(s: char) -> usize {
@@ -187,7 +202,7 @@ impl<'s> Face<'s> {
                 let s = s.chars().next()?;
                 return self.eye_c[side_idx(s)].map(|(c, _)| c);
             }
-            return None;
+            return self.bones.get(&name).copied();
         }
         if v.get("lid").is_some() {
             let s = sub(v["lid"].as_str()?, side).chars().last()?;
@@ -403,8 +418,9 @@ impl<'s> Face<'s> {
             }
             return w;
         }
-        if r.get("bag").is_some() {
-            return vec![0.0; n];
+        if let Some(lip) = r.get("bag").and_then(|v| v.as_str()) {
+            let want = if lip == "upper" { 1 } else { -1 };
+            return self.bag_side.iter().map(|&b| (b == want) as u8 as f32).collect();
         }
         if let Some(pc) = r.get("piece").and_then(|v| v.as_str()) {
             return (0..n)
@@ -511,6 +527,9 @@ impl<'s> Face<'s> {
             let times = num(o, "times", 1.0);
             return self.key(&sub(k, side), tt).into_iter().map(|d| d * times).collect();
         }
+        if let Some(name) = o.get("morph").and_then(|v| v.as_str()) {
+            return self.morph(o, name, side, mirror, t);
+        }
         let Some(kind) = ["move", "turn", "scale", "push", "lid"].into_iter().find(|k| o.get(*k).is_some()) else {
             return vec![Vec3::ZERO; n];
         };
@@ -600,6 +619,21 @@ impl<'s> Face<'s> {
                     .collect()
             }
         }
+    }
+
+    /// `{"morph": name}`: one of the game's own targets; at the midpoint its
+    /// `half` target (the in-between shape), when the rule names one.
+    fn morph(&mut self, o: &Value, name: &str, side: Option<char>, mirror: bool, t: f32) -> Vec<Vec3> {
+        let n = self.nw();
+        let half = o.get("half").and_then(|v| v.as_str()).filter(|_| (t - 0.5).abs() < 1e-6).map(|h| sub(h, side));
+        let (name, scale) = match half {
+            Some(h) if self.morphs.contains_key(&h) => (h, 1.0),
+            _ => (sub(name, side), t),
+        };
+        let mask = o.get("mask").map(|m| self.region(m, side, mirror));
+        let Some(d) = self.morphs.get(&name) else { return vec![Vec3::ZERO; n] };
+        let scale = scale * num(o, "times", 1.0);
+        (0..n).map(|i| d[i] * scale * mask.as_ref().map_or(1.0, |m| m[i])).collect()
     }
 
     fn key(&mut self, name: &str, t: f32) -> Vec<Vec3> {
@@ -810,6 +844,13 @@ pub fn build_face_rig(spec: &Value, mesh: &HeadMesh, painted: Option<[f32; 5]>) 
     }
 
     let origin = to_b(mesh.head);
+    // The bag's first ring welds to the lips, which so take its side.
+    let mut bag_side = vec![0i8; nw];
+    for (i, &side) in mesh.bag_side.iter().enumerate() {
+        if side != 0 {
+            bag_side[weld_of[i] as usize] = side;
+        }
+    }
     // Painted eyes (eyeballs hidden behind the skin): the balls stay still and
     // the eye is a patch on the skin centred on the front surface.
     if painted.is_some() {
@@ -896,6 +937,22 @@ pub fn build_face_rig(spec: &Value, mesh: &HeadMesh, painted: Option<[f32; 5]>) 
         adj,
         lids,
         cache: HashMap::new(),
+        bag_side,
+        bones: mesh.bones.iter().map(|(n, v)| (n.clone(), to_b(*v))).collect(),
+        morphs: mesh
+            .morphs
+            .iter()
+            .map(|(name, d)| {
+                // Vertices welded together move as one: their mean delta.
+                let mut sum = vec![(Vec3::ZERO, 0.0_f32); nw];
+                for (i, v) in d.iter().enumerate() {
+                    let e = &mut sum[weld_of[i] as usize];
+                    e.0 += to_b(*v);
+                    e.1 += 1.0;
+                }
+                (name.clone(), sum.into_iter().map(|(s, c)| s / c.max(1.0)).collect())
+            })
+            .collect(),
     };
 
     // Spec "rest": reshape the head's rest first; keys are built on it.
@@ -973,7 +1030,7 @@ mod tests {
         let bw = vec![vec![("head".to_string(), 1.0)]; 3];
         let mat = vec!["skin".to_string(); 3];
         let none = vec![false; 3];
-        let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&none, &none], head: Vec3::ZERO };
+        let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&none, &none], head: Vec3::ZERO, bones: &Default::default(), morphs: &Default::default(), bag_side: &[] };
         // Region: everything; key "up" moves 10 mm up (Blender +z = studio +y).
         let spec = serde_json::json!({
             "regions": {"all_of_it": {"piece": "skin"}},
@@ -992,13 +1049,40 @@ mod tests {
     }
 
     #[test]
+    fn morph_and_bone_pivot_ops() {
+        let pos = vec![Vec3::new(0.0, 0.0, 0.10), Vec3::new(0.01, 0.0, 0.10), Vec3::new(0.0, 0.01, 0.10)];
+        let tris = vec![0, 1, 2];
+        let bw = vec![vec![("head".to_string(), 1.0)]; 3];
+        let mat = vec!["skin".to_string(); 3];
+        let none = vec![false; 3];
+        let morphs: HashMap<String, Vec<Vec3>> =
+            [("openL".to_string(), vec![Vec3::new(0.0, -0.01, 0.0); 3]), ("halfL".to_string(), vec![Vec3::new(0.0, -0.002, 0.0); 3])].into();
+        let bones: HashMap<String, Vec3> = [("jaw_0".to_string(), Vec3::ZERO)].into();
+        let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&none, &none], head: Vec3::ZERO, bones: &bones, morphs: &morphs, bag_side: &[] };
+        let spec = serde_json::json!({
+            "mid": ["open{S}"],
+            "regions": {"all_of_it": {"piece": "skin"}},
+            "keys": {"open{S}": [{"morph": "open{s}", "half": "half{s}"}],
+                     "bite": [{"turn": "all_of_it", "about": "jaw_0", "axis": [1, 0, 0], "deg": 10}]}
+        });
+        let keys = build_face_keys(&spec, &mesh, None).expect("keys");
+        let get = |name: &str| keys.iter().find(|(n, _)| n == name).unwrap_or_else(|| panic!("no key {name}")).1[0];
+        assert!((get("openLeft")[1] + 0.01).abs() < 1e-6, "{:?}", get("openLeft"));
+        // The midpoint takes the in-between target: the `_mid` corrective is its
+        // difference from half of the full one (-2 mm against -5 mm).
+        assert!((get("openLeft_mid")[1] - 0.003).abs() < 1e-6, "{:?}", get("openLeft_mid"));
+        // A turn about the jaw bone lowers a point in front of it.
+        assert!(get("bite")[1] < -0.015, "{:?}", get("bite"));
+    }
+
+    #[test]
     fn sided_keys_mirror_for_the_right() {
         let pos = vec![Vec3::new(0.03, 0.0, 0.1), Vec3::new(-0.03, 0.0, 0.1), Vec3::new(0.0, 0.02, 0.1)];
         let tris = vec![0, 1, 2];
         let bw = vec![vec![]; 3];
         let mat = vec!["skin".to_string(); 3];
         let none = vec![false; 3];
-        let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&none, &none], head: Vec3::ZERO };
+        let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&none, &none], head: Vec3::ZERO, bones: &Default::default(), morphs: &Default::default(), bag_side: &[] };
         // The left key affects things near +x (hero's left) and moves them outward (+x).
         let spec = serde_json::json!({
             "regions": {},
@@ -1032,22 +1116,39 @@ pub struct FaceSpec {
     pub painted: Option<[f32; 5]>,
     /// heroes.json `split.Head`: which faces are the head.
     pub split: Option<head_split::HeadSplit>,
+    /// heroes.json `face.bone`: the face's joint when it is not `head` (Baba,
+    /// and Mo & Krill, whose face is Krill's `rider_head`).
+    pub bone: Option<String>,
+    /// heroes.json `face.eyes` (model axes): the left eye's centre.
+    pub eyes: Option<Vec3>,
 }
 
-/// The face rule file for a hero model (`.../vampirebat.glb` → `faces/mina.json`),
-/// only for heroes built by deadlockrigs' region rules (handkeys.py).
-pub fn face_spec_for(glb: &std::path::Path) -> Option<FaceSpec> {
+/// The deadlockrigs `heroes.json` entry of the model at `glb`.
+fn hero_entry(glb: &std::path::Path) -> Option<Value> {
     let stem = glb.file_stem()?.to_str()?.to_ascii_lowercase();
     let dir = rig_data_dir(glb)?;
     let heroes: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("heroes.json")).ok()?).ok()?;
-    let entry = heroes.as_array()?.iter().find(|h| {
+    heroes.as_array()?.iter().find(|h| {
         h.get("model")
             .and_then(|m| m.as_str())
             .and_then(|m| m.rsplit('/').next())
             .map(|f| f.trim_end_matches(".vmdl").eq_ignore_ascii_case(&stem))
             .unwrap_or(false)
             || h.get("slug").and_then(|s| s.as_str()) == Some(stem.as_str())
-    })?;
+    }).cloned()
+}
+
+/// Whether the model's keys are baked from its own face bones, which the pose
+/// sliders then leave alone.
+pub(super) fn uses_bone_keys(glb: &std::path::Path) -> bool {
+    bone_keys::entry_for(glb).is_some()
+}
+
+/// The face rule file for a hero model (`.../vampirebat.glb` → `faces/mina.json`),
+/// only for heroes built by deadlockrigs' region rules (handkeys.py).
+pub fn face_spec_for(glb: &std::path::Path) -> Option<FaceSpec> {
+    let dir = rig_data_dir(glb)?;
+    let entry = hero_entry(glb)?;
     if entry["face"]["builder"].as_str() != Some("handkeys.py") {
         return None;
     }
@@ -1057,7 +1158,10 @@ pub fn face_spec_for(glb: &std::path::Path) -> Option<FaceSpec> {
         let v: Vec<f32> = a.iter().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         (v.len() == 5).then(|| [v[0], v[1], v[2], v[3], v[4]])
     });
-    Some(FaceSpec { rules, painted, split: head_split::from_entry(entry) })
+    let bone = entry["face"]["bone"].as_str().map(ToString::to_string);
+    // The left eye's centre, for heads whose eyes are part of the skin.
+    let eyes = vec3(&entry["face"]["eyes"]).map(from_b);
+    Some(FaceSpec { rules, painted, split: head_split::from_entry(&entry), bone, eyes })
 }
 
 /// Build the hero's ARKit shape keys (when deadlockrigs has face rules for
@@ -1070,9 +1174,14 @@ pub(super) fn attach_face_morphs(
     parents: &[Option<usize>],
     skin_joints: &[usize],
     head_node: usize,
-    head_origin: Vec3,
+    node_world: &[glam::Mat4],
+    game_morphs: &GameMorphs,
 ) -> Vec<String> {
     use super::{CpuVerts, FacePrimRole};
+    if let Some(cfg) = bone_keys::entry_for(glb) {
+        let model = bone_keys::Model { prims, node_names, parents, skin_joints, node_world };
+        return bone_keys::bake(&cfg, &model).map_or_else(Vec::new, |baked| attach_bone_keys(prims, baked));
+    }
     let Some(face_spec) = face_spec_for(glb) else {
         return Vec::new();
     };
@@ -1081,6 +1190,10 @@ pub(super) fn attach_face_morphs(
         return Vec::new();
     };
     let hj = hj as f32;
+    let bones: HashMap<String, Vec3> = node_names.iter().cloned().zip(node_world.iter().map(|m| m.transform_point3(Vec3::ZERO))).collect();
+    let Some(head_origin) = node_world.get(head_node).map(|m| m.transform_point3(Vec3::ZERO)) else {
+        return Vec::new();
+    };
     // Candidate primitives: visible, skinned to the main skeleton.
     let cand: Vec<usize> = (0..prims.len())
         .filter(|&pi| {
@@ -1121,11 +1234,23 @@ pub(super) fn attach_face_morphs(
     let (mut pos, mut tris, mut bw, mut mat, mut bl, mut br) = (vec![], vec![], vec![], vec![], vec![], vec![]);
     // Per head vertex its (primitive, vertex); per head triangle its (member, triangle).
     let (mut v_src, mut t_src): (Vec<(usize, usize)>, Vec<(usize, usize)>) = (vec![], vec![]);
+    // Face rules name materials as Blender does: a second material that shares a
+    // name (Rem's tongue and head are both `familiar_head`) gets a `.001` suffix.
+    let mut seen_mats: HashMap<String, Vec<Option<String>>> = HashMap::new();
     for (ci, &pi) in cand.iter().enumerate() {
         let Some(tri_keep) = &keep[ci] else { continue };
         let p = &prims[pi];
         let CpuVerts::Skinned(ref v) = p.vertices else { continue };
         let mut map = vec![u32::MAX; v.len()];
+        let variants = seen_mats.entry(p.mat_name.clone()).or_default();
+        let variant = variants.iter().position(|t| *t == p.tex_name).unwrap_or_else(|| {
+            variants.push(p.tex_name.clone());
+            variants.len() - 1
+        });
+        let blender_mat = match variant {
+            0 => p.mat_name.clone(),
+            n => format!("{}.{n:03}", p.mat_name),
+        };
         for (ti, (t, k)) in p.indices.chunks_exact(3).zip(tri_keep).enumerate() {
             if !*k {
                 continue;
@@ -1144,7 +1269,7 @@ pub(super) fn attach_face_morphs(
                             .filter_map(|k| skin_joints.get(x.joints[k] as usize).and_then(|&n| node_names.get(n)).map(|nm| (nm.clone(), x.weights[k])))
                             .collect::<Vec<_>>(),
                     );
-                    mat.push(p.mat_name.clone());
+                    mat.push(blender_mat.clone());
                     let eye = p.face_role == FacePrimRole::Eyeball;
                     bl.push(eye && x.pos[0] > head_origin.x);
                     br.push(eye && x.pos[0] <= head_origin.x);
@@ -1157,7 +1282,102 @@ pub(super) fn attach_face_morphs(
     if members.is_empty() {
         return Vec::new();
     }
-    let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: head_origin };
+    // Sealed mouths are cut open and get a bag (spec `open`).
+    let mut bag_side = vec![0i8; pos.len()];
+    let mut bag = None;
+    let mut dropped: std::collections::HashSet<(usize, usize)> = Default::default();
+    let n_skin = pos.len();
+    if spec["open"].as_bool() == Some(true) {
+        let nrm: Vec<Vec3> = v_src
+            .iter()
+            .map(|&(pi, vi)| match &prims[pi].vertices {
+                CpuVerts::Skinned(v) => Vec3::from(v[vi].normal),
+                _ => Vec3::Z,
+            })
+            .collect();
+        let head = open_mouth::Head {
+            pos: &pos,
+            nrm: &nrm,
+            tris: &tris,
+            mat: &mat,
+            ball: [&bl, &br],
+            origin: head_origin,
+            jaw: bones.get("jaw_0").or_else(|| bones.get("jaw")).copied(),
+        };
+        let eye = |names: [&str; 2]| names.iter().find_map(|n| bones.get(*n)).copied();
+        let cfg = open_mouth::Config {
+            eyes: [
+                face_spec.eyes.or_else(|| eye(["eye_0_L", "eye_L"])),
+                face_spec.eyes.map(|e| Vec3::new(-e.x, e.y, e.z)).or_else(|| eye(["eye_0_R", "eye_R"])),
+            ],
+            painted_eye: face_spec.painted.map(|p| (p[2], p[3])),
+            floor_mm: spec["bag_floor"].as_f64().map(|v| v as f32),
+            wrap: spec["bag_wrap"].as_bool() == Some(true),
+            lip_mid: vec3(&spec["lip_mid"]),
+            lip_path: spec["lip_path"].as_array().map(|a| a.iter().filter_map(vec3).collect()),
+        };
+        if let Some(opened) = open_mouth::open_mouth(&head, &cfg) {
+            // Copies of the lip line for the lower lip, in the same primitives.
+            let copies_at = pos.len();
+            for &(src, at) in &opened.copies {
+                let src = src as usize;
+                let (pi, vi) = v_src[src];
+                let CpuVerts::Skinned(ref mut v) = prims[pi].vertices else { continue };
+                let mut x = v[vi].clone();
+                x.pos = at.to_array();
+                v.push(x);
+                let new_vi = v.len() - 1;
+                if let Some(m) = members.iter_mut().find(|m| m.0 == pi) {
+                    m.1.push(pos.len() as u32);
+                }
+                v_src.push((pi, new_vi));
+                pos.push(at);
+                bw.push(bw[src].clone());
+                mat.push(mat[src].clone());
+                bl.push(false);
+                br.push(false);
+                bag_side.push(0);
+            }
+            for &(tri, corner, copy) in &opened.rewire {
+                let new = copies_at + copy;
+                tris[tri * 3 + corner] = new as u32;
+                let (mi, ti) = t_src[tri];
+                prims[members[mi].0].indices[ti * 3 + corner] = v_src[new].1 as u32;
+            }
+            let gone: std::collections::HashSet<usize> = opened.dropped.iter().copied().collect();
+            if !gone.is_empty() {
+                dropped = gone.iter().map(|&t| t_src[t]).collect();
+                tris = tris.chunks_exact(3).enumerate().filter(|(t, _)| !gone.contains(t)).flat_map(|(_, t)| t.to_vec()).collect();
+                t_src = t_src.iter().enumerate().filter(|(t, _)| !gone.contains(t)).map(|(_, s)| *s).collect();
+            }
+            if let Some(b) = opened.bag {
+                let base = pos.len() as u32;
+                for (&p, &side) in b.pos.iter().zip(&b.side) {
+                    // Skinned like the nearest skin vertex.
+                    let near = (0..n_skin).min_by(|&x, &y| (pos[x] - p).length_squared().total_cmp(&(pos[y] - p).length_squared())).unwrap_or(0);
+                    let w = bw[near].clone();
+                    pos.push(p);
+                    bw.push(w);
+                    mat.push("mouth_bag".to_string());
+                    bl.push(false);
+                    br.push(false);
+                    bag_side.push(side);
+                }
+                tris.extend(b.tris.iter().flatten().map(|&i| base + i));
+                bag = Some(b);
+            }
+        }
+    }
+    let verts: Vec<([f32; 3], [f32; 3])> = v_src
+        .iter()
+        .map(|&(pi, vi)| match &prims[pi].vertices {
+            CpuVerts::Skinned(v) => (v[vi].pos, v[vi].normal),
+            _ => ([0.0; 3], [0.0; 3]),
+        })
+        .collect();
+    let mut morphs = game_morphs.over(&verts);
+    morphs.values_mut().for_each(|d| d.resize(pos.len(), Vec3::ZERO));
+    let mesh = HeadMesh { pos: &pos, tris: &tris, bone_w: &bw, mat: &mat, ball: [&bl, &br], head: head_origin, bones: &bones, morphs: &morphs, bag_side: &bag_side };
     let Some(FaceRig { mut keys, tongue, tri_paint }) = build_face_rig(&spec, &mesh, face_spec.painted) else {
         return Vec::new();
     };
@@ -1186,8 +1406,27 @@ pub(super) fn attach_face_morphs(
         }
         prims[*pi].face_morph = morph;
     }
-    // Painted faces move to a plain-coloured copy of their primitive.
+    // The mouth bag: a dark primitive carrying its own share of every key.
+    if let Some(b) = bag {
+        let at = pos.len() - b.pos.len();
+        let tco: Vec<[f32; 3]> = b.pos.iter().map(|p| p.to_array()).collect();
+        let tkeys: FaceKeys = keys.iter().map(|(n, d)| (n.clone(), d[at..].to_vec())).collect();
+        if let Some(part) = generated_primitive(prims, &members, &pos[..v_src.len()], &v_src, &names, "mouth_interior", INTERIOR_COLOR, super::FacePrimRole::MouthInner, false, &tco, &b.tris, &tkeys) {
+            prims.push(part);
+        }
+    }
+    // Painted faces move to a plain-coloured copy of their primitive; the faces
+    // that sealed the lips are left out.
     for (mi, (pi, _)) in members.iter().enumerate() {
+        if dropped.iter().any(|d| d.0 == mi) {
+            let src = &mut prims[*pi];
+            // Collapse them in place, so triangle numbers stay valid below.
+            for &(_, ti) in dropped.iter().filter(|d| d.0 == mi) {
+                let first = src.indices[ti * 3];
+                src.indices[ti * 3 + 1] = first;
+                src.indices[ti * 3 + 2] = first;
+            }
+        }
         for (paint, color, name) in [(PAINT_INTERIOR, INTERIOR_COLOR, "mouth_interior"), (PAINT_TONGUE, TONGUE_COLOR, "tongue")] {
             let painted: std::collections::HashSet<usize> =
                 t_src.iter().zip(&tri_paint).filter(|(s, &p)| s.0 == mi && p == paint).map(|(s, _)| s.1).collect();
@@ -1206,11 +1445,59 @@ pub(super) fn attach_face_morphs(
         }
     }
     if let Some((tco, ttris, tkeys)) = tongue {
-        if let Some(part) = generated_primitive(prims, &members, &pos, &v_src, &names, "tongue", TONGUE_COLOR, super::FacePrimRole::MouthInner, true, &tco, &ttris, &tkeys) {
+        if let Some(part) = generated_primitive(prims, &members, &pos[..v_src.len()], &v_src, &names, "tongue", TONGUE_COLOR, super::FacePrimRole::MouthInner, true, &tco, &ttris, &tkeys) {
             prims.push(part);
         }
     }
     names
+}
+
+/// Give every primitive its share of the bone-baked keys, and darken the skin
+/// inside the mouth.
+fn attach_bone_keys(prims: &mut Vec<super::CpuPrimitive>, baked: bone_keys::Baked) -> Vec<String> {
+    use super::CpuVerts;
+    let count = |p: &super::CpuPrimitive| match &p.vertices {
+        CpuVerts::Skinned(v) => v.len(),
+        CpuVerts::Static(v) => v.len(),
+    };
+    let mut rows: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (row, &(pi, _)) in baked.at.iter().enumerate() {
+        rows.entry(pi).or_default().push(row);
+    }
+    let mut painted = Vec::new();
+    for (&pi, rows) in &rows {
+        let n = count(&prims[pi]);
+        let mut morph = Vec::new();
+        for (ki, d) in baked.deltas.iter().enumerate() {
+            if rows.iter().all(|&r| d[r].abs().max_element() <= 2.0e-5) {
+                continue;
+            }
+            let mut slice = vec![[0.0; 3]; n];
+            rows.iter().for_each(|&r| slice[baked.at[r].1] = d[r].to_array());
+            morph.push((ki as u16, slice));
+        }
+        prims[pi].face_morph = morph;
+        let mut bag = vec![0u8; n];
+        rows.iter().for_each(|&r| bag[baked.at[r].1] = baked.bag[r]);
+        if bag.contains(&2) {
+            painted.push((pi, bag));
+        }
+    }
+    painted.sort_by_key(|p| p.0);
+    for (pi, bag) in painted {
+        let (mut keep, mut moved) = (Vec::new(), Vec::new());
+        for t in prims[pi].indices.chunks_exact(3) {
+            let inside = t.iter().all(|&v| bag[v as usize] > 0) && t.iter().any(|&v| bag[v as usize] == 2);
+            if inside { &mut moved } else { &mut keep }.extend_from_slice(t);
+        }
+        if !moved.is_empty() {
+            prims[pi].indices = keep;
+            let mut part = plain_copy(&prims[pi], "mouth_interior", INTERIOR_COLOR);
+            part.indices = moved;
+            prims.push(part);
+        }
+    }
+    baked.names
 }
 
 /// A copy of `src` drawn in a plain colour (no textures): the generated

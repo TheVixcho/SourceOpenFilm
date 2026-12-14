@@ -1,6 +1,8 @@
 //! Skeletal node evaluation, lazy glTF keyframe sampling, `.sofanim` compilation,
 //! bone-driven facial fallback, and RGBA32F joint-matrix texture uploads.
 
+use super::follow;
+use std::collections::HashSet;
 use super::*;
 
 pub(super) fn safe_quat(r: [f32; 4]) -> Quat {
@@ -91,7 +93,7 @@ pub(super) fn apply_facial_pose_to_bones(
     fp: FacialPose,
     cal: &FaceCalibration,
 ) {
-    if fp.is_neutral() {
+    if fp.is_neutral() || cal.bone_keys {
         return;
     }
     let s = cal.face_scale.max(0.4);
@@ -361,7 +363,8 @@ pub(super) fn evaluate_nodes(
             &scene.face_cal,
         )
     });
-    evaluate_nodes_raw(
+    let user_motion = overrides.is_some() || ik.is_some();
+    let mut world = evaluate_nodes_raw(
         &scene.nodes,
         &scene.topo_order,
         anim,
@@ -370,7 +373,33 @@ pub(super) fn evaluate_nodes(
         facial_arg,
         &[],
         ik.map(|(tracks, frame)| (scene.ik_limbs.as_slice(), tracks, frame)),
-    )
+    );
+    if !(scene.followers.is_empty() && scene.grips.is_empty()) && (anim.is_some() || user_motion) {
+        carry_followers(scene, anim, time_raw, user_motion, &mut world);
+    }
+    world
+}
+
+/// Move cloth and props along with the body (see `follow`).
+fn carry_followers(scene: &GpuScene, anim: Option<&LoadedAnim>, time_raw: f32, user_motion: bool, world: &mut [Mat4]) {
+    // The clip whose baked bones already fit its own body pose.
+    let authored = anim.and_then(|a| match a.sofanim {
+        Some(base) => base.and_then(|b| scene.animations.get(b)),
+        None => Some(a),
+    });
+    let animated: HashSet<usize> = authored.and_then(|a| a.channels.as_ref()).map(|c| c.iter().map(|c| c.node).collect()).unwrap_or_default();
+    // A plain game clip is its own reference: no need to evaluate it twice.
+    let own = anim.is_some_and(|a| a.sofanim.is_none()) && !user_motion;
+    let pose = match authored {
+        Some(a) if own => Some((world.to_vec(), a)),
+        Some(a) => Some((evaluate_nodes_raw(&scene.nodes, &scene.topo_order, Some(a), time_raw, None, None, &[], None), a)),
+        None => None,
+    };
+    follow::apply(&scene.followers, world, &scene.static_world_mats, pose.as_ref().map(|(p, _)| (p.as_slice(), &animated)));
+    // Weapons follow their own clip; without one, the idle grip.
+    if !scene.grips.iter().any(|g| g.nodes.iter().any(|(n, _)| animated.contains(n))) {
+        follow::hold(&scene.grips, &scene.nodes, world, &scene.static_world_mats);
+    }
 }
 
 /// Pose with EVERY animation of the scene playing at once (each looping on its
@@ -581,6 +610,7 @@ pub(super) fn compile_custom_animation_for_scene(
         name: anim.clip_name(),
         duration,
         gltf_anim_idx: None,
+        sofanim: Some(base_idx),
         channels: Some(channels),
         facial_track,
     })

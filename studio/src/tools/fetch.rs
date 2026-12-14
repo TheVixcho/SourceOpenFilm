@@ -6,6 +6,9 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 const AGENT: &str = "SourceOpenFilm-tools";
@@ -16,14 +19,20 @@ fn agent() -> ureq::Agent {
 
 /// GET a JSON document (GitHub API).
 pub fn get_json(url: &str) -> Result<Value, String> {
-    let resp = agent().get(url).set("Accept", "application/vnd.github+json").call().map_err(|e| format!("{url}: {e}"))?;
+    let resp = agent().get(url).set("Accept", "application/vnd.github+json").call().map_err(|e| e.to_string())?;
     serde_json::from_reader(resp.into_reader()).map_err(|e| format!("{url}: {e}"))
+}
+
+/// GET a small text file (a directory listing, a checksum file).
+pub fn get_text(url: &str) -> Result<String, String> {
+    let resp = agent().get(url).call().map_err(|e| e.to_string())?;
+    resp.into_string().map_err(|e| format!("{url}: {e}"))
 }
 
 /// Download `url` into `dest` (written as `dest.part`, renamed when complete and
 /// verified). `on` gets (bytes so far, total bytes or 0).
 pub fn download(url: &str, dest: &Path, sha256: Option<&str>, on: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
-    let resp = agent().get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    let resp = agent().get(url).call().map_err(|e| e.to_string())?;
     let total: u64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
     let part = dest.with_extension("part");
     let result = (|| -> Result<(), String> {
@@ -86,7 +95,12 @@ pub fn extract(archive: &Path, dest: &Path, on: &mut dyn FnMut(f32)) -> Result<(
         let size = fs::metadata(archive).map(|m| m.len()).unwrap_or(1).max(1);
         extract_tar(flate2::read::GzDecoder::new(CountRead { inner: f, n: 0, size, on }), dest)
     } else if name.ends_with(".tar.xz") {
-        // The xz decoder writes the plain tar next to the archive, then it is unpacked.
+        // The system's `xz` streams, which matters for Blender's large archive.
+        if let Some(done) = extract_tar_xz_piped(archive, dest, on) {
+            return done;
+        }
+        // Without it: the built-in decoder (holds the file in memory) writes the
+        // plain tar next to the archive, then it is unpacked.
         let tar_path = archive.with_extension("tar");
         let result = (|| -> Result<(), String> {
             let mut input = BufReader::new(File::open(archive).map_err(|e| e.to_string())?);
@@ -101,6 +115,56 @@ pub fn extract(archive: &Path, dest: &Path, on: &mut dyn FnMut(f32)) -> Result<(
         result
     } else {
         Err(format!("unknown archive type: {name}"))
+    }
+}
+
+/// `xz -dc` piped into the same checked tar extraction as the other formats.
+/// `None` when there is no `xz` program to run.
+fn extract_tar_xz_piped(archive: &Path, dest: &Path, on: &mut dyn FnMut(f32)) -> Option<Result<(), String>> {
+    let mut input = File::open(archive).ok()?;
+    let size = input.metadata().map(|m| m.len()).unwrap_or(1).max(1);
+    let mut child = Command::new("xz").arg("-dc").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let (mut stdin, mut stdout) = (child.stdin.take()?, child.stdout.take()?);
+    let fed = Arc::new(AtomicU64::new(0));
+    let feeder = {
+        let fed = Arc::clone(&fed);
+        std::thread::spawn(move || {
+            let mut buf = vec![0u8; 64 * 1024];
+            while let Ok(n) = input.read(&mut buf) {
+                if n == 0 || stdin.write_all(&buf[..n]).is_err() {
+                    break;
+                }
+                fed.fetch_add(n as u64, Ordering::Relaxed);
+            }
+        })
+    };
+    let mut result = extract_tar(FedRead { inner: &mut stdout, fed, size, on }, dest);
+    if result.is_ok() {
+        // The tar ends before the stream does: read the rest so xz can finish.
+        result = io::copy(&mut stdout, &mut io::sink()).map(|_| ()).map_err(|e| e.to_string());
+    }
+    drop(stdout);
+    let status = child.wait();
+    let _ = feeder.join();
+    if result.is_ok() && !status.is_ok_and(|s| s.success()) {
+        result = Err(format!("xz could not unpack {}", archive.display()));
+    }
+    Some(result)
+}
+
+/// Reader over `xz`'s output that reports how much of the archive was fed to it.
+struct FedRead<'a, R> {
+    inner: R,
+    fed: Arc<AtomicU64>,
+    size: u64,
+    on: &'a mut dyn FnMut(f32),
+}
+
+impl<R: Read> Read for FedRead<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        (self.on)((self.fed.load(Ordering::Relaxed) as f32 / self.size as f32).min(1.0));
+        Ok(n)
     }
 }
 
@@ -218,6 +282,29 @@ mod tests {
         let out = t.join("tar_out");
         extract(&tp, &out, &mut |_| {}).unwrap();
         assert_eq!(fs::read(out.join("python/bin/python3")).unwrap(), b"abc");
+        let _ = fs::remove_dir_all(&t);
+    }
+
+    #[test]
+    fn tar_xz_round_trip_and_truncated_file() {
+        let t = tmp("xz");
+        let mut tar = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_size(3);
+        h.set_mode(0o755);
+        h.set_cksum();
+        tar.append_data(&mut h, "blender-5/blender", &b"abc"[..]).unwrap();
+        let mut xz = Vec::new();
+        lzma_rs::xz_compress(&mut &tar.into_inner().unwrap()[..], &mut xz).unwrap();
+        let ap = t.join("c.tar.xz");
+        fs::write(&ap, &xz).unwrap();
+        let out = t.join("out");
+        let mut last = 0.0;
+        extract(&ap, &out, &mut |f| last = f).unwrap();
+        assert_eq!(fs::read(out.join("blender-5/blender")).unwrap(), b"abc");
+        assert!(last > 0.0);
+        fs::write(&ap, &xz[..xz.len() / 2]).unwrap();
+        assert!(extract(&ap, &t.join("bad"), &mut |_| {}).is_err());
         let _ = fs::remove_dir_all(&t);
     }
 

@@ -11,6 +11,7 @@ pub(super) fn draw(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, fps: u3
     let target = ed.current_fx_target();
     Section::new("ed_model_fx", &i18n.t("mfx_heading"))
         .icon(Icon::Tune)
+        .help(format!("{}\n\n{}", i18n.t("mfx_hint"), i18n.t("mfx_video_moved")))
         .show_with_actions(
             ui,
             |ui| {
@@ -19,8 +20,6 @@ pub(super) fn draw(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, fps: u3
                 }
             },
             |ui| {
-                ui_kit::hint(ui, i18n.t("mfx_hint"));
-                ui.add_space(space::XS);
                 target_switch(ui, ed, i18n);
                 let Some(target) = ed.current_fx_target() else {
                     return;
@@ -36,8 +35,6 @@ pub(super) fn draw(ui: &mut egui::Ui, ed: &mut EditorState, i18n: &I18n, fps: u3
             clip_inspector(ui, ed, i18n);
         }
     }
-    ui_kit::callout(ui, ui_kit::Tone::Neutral, Icon::Info, i18n.t("mfx_video_moved"));
-    ui.add_space(space::SM);
 }
 
 /// "Add" button with a popup listing every effect kind (added at the playhead).

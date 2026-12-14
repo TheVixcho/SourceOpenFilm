@@ -39,6 +39,7 @@ impl ViewportRenderer {
                 return;
             };
 
+            let cloth: ClothSettings;
             let (
                 yaw,
                 pitch,
@@ -91,6 +92,7 @@ impl ViewportRenderer {
                 editor_channels,
             ) = {
                 let mut g = self.settings.lock().unwrap();
+                cloth = g.cloth;
                 if !g.use_editor_channels {
                     if let Some(ref name) = g.active_anim_name {
                         if let Some(ref sc) = self.scene {
@@ -934,7 +936,12 @@ impl ViewportRenderer {
                         std::borrow::Cow::Owned(wm)
                     } else if all_baked_static {
                         std::borrow::Cow::Borrowed(&[])
-                    } else if ch_anim.is_none() && ch_overrides.is_none() && ch_facial.is_none() && ch.ik_keys.is_empty() {
+                    } else if ch_anim.is_none()
+                        && ch_overrides.is_none()
+                        && ch_facial.is_none()
+                        && ch.ik_keys.is_empty()
+                        && !ch.cloth.enabled
+                    {
                         if ch_matrix == Mat4::IDENTITY {
                             std::borrow::Cow::Borrowed(&sc.static_world_mats)
                         } else {
@@ -957,6 +964,11 @@ impl ViewportRenderer {
                             );
                         for m in &mut wm {
                             *m = ch_matrix * *m;
+                        }
+                        if ch.cloth.enabled {
+                            // Timeline time: the same frames give the same cloth on export.
+                            let t = editor_frame / editor_fps.max(1.0);
+                            self.cloth_sims.entry(ch.id).or_default().step(&ch.cloth, &sc.nodes, &sc.node_by_name, &mut wm, t);
                         }
                         std::borrow::Cow::Owned(wm)
                     };
@@ -1308,7 +1320,7 @@ impl ViewportRenderer {
                     && scene.primitives.iter().all(|p| p.is_baked_world);
                 let world_mats_cow: std::borrow::Cow<'_, [Mat4]> = if all_baked_static {
                     std::borrow::Cow::Borrowed(&[])
-                } else if anim.is_none() && overrides_ref.is_none() && active_facial.is_none() {
+                } else if anim.is_none() && overrides_ref.is_none() && active_facial.is_none() && !cloth.enabled {
                     if char_matrix == Mat4::IDENTITY {
                         std::borrow::Cow::Borrowed(&scene.static_world_mats)
                     } else {
@@ -1325,6 +1337,14 @@ impl ViewportRenderer {
                         evaluate_nodes(scene, anim, cur_time, overrides_ref, active_facial, None);
                     for m in &mut wm {
                         *m = char_matrix * *m;
+                    }
+                    if cloth.enabled {
+                        // Previews loop their clip: wall time keeps the cloth continuous.
+                        let t = self.created_at.elapsed().as_secs_f32();
+                        self.cloth_sims
+                            .entry(SINGLE_CLOTH_KEY)
+                            .or_default()
+                            .step(&cloth, &scene.nodes, &scene.node_by_name, &mut wm, t);
                     }
                     std::borrow::Cow::Owned(wm)
                 };
@@ -1431,75 +1451,90 @@ impl ViewportRenderer {
                                 let br_l = fp.eff_brow_l();
                                 let br_r = fp.eff_brow_r();
 
+                                // Left-side rest points: the hero's authored landmarks, else estimates.
+                                let est = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+                                let at = |f: fn(&crate::viewport3d::FaceMarks) -> Vec3, other: Vec3| eff_cal.marks.as_ref().map_or(other, f);
+                                let lift = |v: Vec3, d: f32| v + Vec3::new(0.0, 0.0, d * sc);
+                                let flip = |v: Vec3| Vec3::new(-v.x, v.y, v.z);
+                                let brow_in = at(|m| m.brow_mid.lerp(m.brow, 0.45), est(eye_x * 0.50, brow_y, brow_z + 0.012 * sc));
+                                let brow_out = at(|m| m.brow * Vec3::new(1.25, 1.0, 0.97), est(eye_x * 1.28, brow_y, brow_z + 0.004 * sc));
+                                let lid = lift(at(|m| m.lid, est(eye_x, eye_y + eye_r * 0.52, eye_z + eye_r)), 0.012);
+                                let lid_r = lift(at(|m| m.lid_right, est(-eye_x, eye_y + eye_r * 0.52, eye_z + eye_r)), 0.012);
+                                let gaze = est(0.0, at(|m| m.lid - Vec3::new(0.0, 0.012, 0.0), est(0.0, eye_y, 0.0)).y, nose_z + 0.048 * sc);
+                                let cheek = at(|m| m.cheek, est((mhw + 0.018 * sc).max(eye_x * 1.12), my + (eye_y - my) * 0.42, mz - 0.006 * sc));
+                                let corner = lift(at(|m| m.corner, est(mhw, my, mz)), 0.006);
+                                let upper = lift(at(|m| m.lip_up * Vec3::new(0.0, 1.0, 1.0), est(0.0, my + 0.012 * sc, mz + 0.006 * sc)), 0.006);
+                                let jaw = lift(at(|m| m.jaw, est(0.0, my + (cy - my) * 0.68, mz)), 0.008);
+
                                 let pin_specs: [(&'static str, Option<&'static str>, FacePinGroup, Vec3, Vec3); 13] = [
                                     (
                                         "brow_in_l",
                                         Some("brow_in_r"),
                                         FacePinGroup::Brow,
-                                        Vec3::new(eye_x * 0.50, brow_y, brow_z + 0.012 * sc),
+                                        brow_in,
                                         Vec3::new(-fp.brow_angry * 0.006 * sc, (br_l - fp.brow_angry * 1.05 + fp.brow_sad * 0.95) * 0.012 * sc, 0.0),
                                     ),
                                     (
                                         "brow_in_r",
                                         Some("brow_in_l"),
                                         FacePinGroup::Brow,
-                                        Vec3::new(-eye_x * 0.50, brow_y, brow_z + 0.012 * sc),
+                                        flip(brow_in),
                                         Vec3::new(fp.brow_angry * 0.006 * sc, (br_r - fp.brow_angry * 1.05 + fp.brow_sad * 0.95) * 0.012 * sc, 0.0),
                                     ),
                                     (
                                         "brow_out_l",
                                         Some("brow_out_r"),
                                         FacePinGroup::Brow,
-                                        Vec3::new(eye_x * 1.28, brow_y, brow_z + 0.004 * sc),
+                                        brow_out,
                                         Vec3::new(0.0, (br_l + fp.brow_angry * 0.32 - fp.brow_sad * 0.65) * 0.012 * sc, 0.0),
                                     ),
                                     (
                                         "brow_out_r",
                                         Some("brow_out_l"),
                                         FacePinGroup::Brow,
-                                        Vec3::new(-eye_x * 1.28, brow_y, brow_z + 0.004 * sc),
+                                        flip(brow_out),
                                         Vec3::new(0.0, (br_r + fp.brow_angry * 0.32 - fp.brow_sad * 0.65) * 0.012 * sc, 0.0),
                                     ),
                                     (
                                         "lid_l",
                                         Some("lid_r"),
                                         FacePinGroup::Eyelid,
-                                        Vec3::new(eye_x, eye_y + eye_r * 0.52, eye_z + eye_r + 0.012 * sc),
+                                        lid,
                                         Vec3::new(0.0, (-fp.blink_l * 0.72 + fp.eye_wide * 0.42) * eye_r, 0.0),
                                     ),
                                     (
                                         "lid_r",
                                         Some("lid_l"),
                                         FacePinGroup::Eyelid,
-                                        Vec3::new(-eye_x, eye_y + eye_r * 0.52, eye_z + eye_r + 0.012 * sc),
+                                        lid_r,
                                         Vec3::new(0.0, (-fp.blink_r * 0.72 + fp.eye_wide * 0.42) * eye_r, 0.0),
                                     ),
                                     (
                                         "gaze",
                                         None,
                                         FacePinGroup::Gaze,
-                                        Vec3::new(0.0, eye_y, nose_z + 0.048 * sc),
+                                        gaze,
                                         Vec3::new(fp.eye_gaze_x * 0.032 * sc, fp.eye_gaze_y * 0.024 * sc, 0.0),
                                     ),
                                     (
                                         "cheek_l",
                                         Some("cheek_r"),
                                         FacePinGroup::Cheek,
-                                        Vec3::new((mhw + 0.018 * sc).max(eye_x * 1.12), my + (eye_y - my) * 0.42, mz - 0.006 * sc),
+                                        cheek,
                                         Vec3::new(fp.cheek_puff * 0.012 * sc, (fp.squint * 0.010 + sm_l.max(0.0) * 0.006) * sc, fp.cheek_puff * 0.006 * sc),
                                     ),
                                     (
                                         "cheek_r",
                                         Some("cheek_l"),
                                         FacePinGroup::Cheek,
-                                        Vec3::new(-(mhw + 0.018 * sc).max(eye_x * 1.12), my + (eye_y - my) * 0.42, mz - 0.006 * sc),
+                                        flip(cheek),
                                         Vec3::new(-fp.cheek_puff * 0.012 * sc, (fp.squint * 0.010 + sm_r.max(0.0) * 0.006) * sc, fp.cheek_puff * 0.006 * sc),
                                     ),
                                     (
                                         "mouth_l",
                                         Some("mouth_r"),
                                         FacePinGroup::Mouth,
-                                        Vec3::new(mhw, my, mz + 0.006 * sc),
+                                        corner,
                                         Vec3::new(
                                             (sm_l * 0.007 - fp.mouth_pucker * 0.010 + fp.mouth_shift * 0.009) * sc,
                                             sm_l * 0.013 * sc,
@@ -1510,7 +1545,7 @@ impl ViewportRenderer {
                                         "mouth_r",
                                         Some("mouth_l"),
                                         FacePinGroup::Mouth,
-                                        Vec3::new(-mhw, my, mz + 0.006 * sc),
+                                        flip(corner),
                                         Vec3::new(
                                             (-sm_r * 0.007 + fp.mouth_pucker * 0.010 + fp.mouth_shift * 0.009) * sc,
                                             sm_r * 0.013 * sc,
@@ -1521,7 +1556,7 @@ impl ViewportRenderer {
                                         "upper_lip",
                                         None,
                                         FacePinGroup::Mouth,
-                                        Vec3::new(0.0, my + 0.012 * sc, mz + 0.012 * sc),
+                                        upper,
                                         Vec3::new(
                                             fp.mouth_shift * 0.008 * sc,
                                             (fp.upper_lip_up * 0.009 + fp.sneer * 0.008) * sc,
@@ -1532,7 +1567,7 @@ impl ViewportRenderer {
                                         "jaw",
                                         None,
                                         FacePinGroup::Jaw,
-                                        Vec3::new(0.0, my + (cy - my) * 0.68, mz + 0.008 * sc),
+                                        jaw,
                                         Vec3::new(
                                             fp.jaw_shift * 0.012 * sc,
                                             (-fp.mouth_open * 0.025 - fp.lower_lip_dn * 0.007) * sc,
@@ -1541,7 +1576,12 @@ impl ViewportRenderer {
                                     ),
                                 ];
 
+                                let mouthless = !eff_cal.has_mouth;
                                 for (id, mirror_id, group, rest_rel, disp) in pin_specs {
+                                    let is_mouth = matches!(group, FacePinGroup::Mouth | FacePinGroup::Jaw);
+                                    if (is_mouth && mouthless) || (!is_mouth && !eff_cal.has_eyes) {
+                                        continue;
+                                    }
                                     if let (Some((rx, ry, _)), Some((px, py, dz))) = (
                                         proj_pt(rest_rel),
                                         proj_pt(rest_rel + disp),

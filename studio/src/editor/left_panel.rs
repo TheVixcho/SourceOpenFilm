@@ -41,10 +41,6 @@ pub(super) fn matches_anim_category(name: &str, cat: AnimCategoryFilter) -> bool
     if cat == AnimCategoryFilter::All {
         return true;
     }
-    let is_custom = name.starts_with("custom/");
-    if cat == AnimCategoryFilter::Custom {
-        return is_custom;
-    }
     let lo = name.to_lowercase();
     let is_idle_ui = lo.contains("idle")
         || lo.contains("ui_")
@@ -94,11 +90,10 @@ pub(super) fn matches_anim_category(name: &str, cat: AnimCategoryFilter) -> bool
         || lo.contains("knock");
     match cat {
         AnimCategoryFilter::All => true,
-        AnimCategoryFilter::Custom => is_custom,
         AnimCategoryFilter::IdleUi => is_idle_ui,
         AnimCategoryFilter::Move => is_move,
         AnimCategoryFilter::Combat => is_combat,
         AnimCategoryFilter::Ability => is_ability,
-        AnimCategoryFilter::Other => !is_custom && !is_idle_ui && !is_move && !is_combat && !is_ability,
+        AnimCategoryFilter::Other => !is_idle_ui && !is_move && !is_combat && !is_ability,
     }
 }

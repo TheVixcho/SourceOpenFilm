@@ -11,11 +11,13 @@ mod color;
 mod composition;
 mod editor;
 mod game_source;
+mod retarget;
 mod tools;
 mod i18n;
 mod icons;
 mod modding;
 mod face_presets_ui;
+mod cloth_ui;
 mod render_mode_ui;
 mod ui_kit;
 mod theme;
@@ -30,7 +32,7 @@ use animator::{
     body_part_of_bone, custom_anims_dir, delete_custom_animation, draw_animator_left_panel, draw_animator_timeline,
     import_custom_animation_file as import_sofanim_file, import_custom_animation_json,
     is_facial_bone, matches_animator_bone_group, save_custom_animation, scan_custom_animations,
-    AnimatorAction, AnimatorBoneGroup, AnimatorState, AnimatorSubTab, SavedAnimEntry,
+    AnimatorAction, AnimatorBoneGroup, AnimatorState, AnimatorSubTab, SavedAnimEntry, ANIMATOR_TOOLS,
 };
 use composition::{draw_composition_page, CompositionAction, CompositionState};
 use editor::{
@@ -412,6 +414,11 @@ pub(crate) struct StudioApp {
     pub(crate) local_build_info: LocalBuildInfo,
     pub(crate) vpk_filter_kind: VpkFilterKind,
     pub(crate) lib_category: LibCategory,
+    /// Sub-category of Library → Animations.
+    pub(crate) lib_anim_source: animator::AnimSource,
+    /// Source filter of the Viewer inspector's animation list.
+    pub(crate) preview_anim_source: animator::AnimSource,
+    pub(crate) an_panel_open: bool,
     /// Hero names and portrait textures of the Viewer's roster.
     pub(crate) roster: app::wardrobe::RosterCache,
     /// Install / update state of Source2Viewer-CLI, ffmpeg and Python.
@@ -511,6 +518,8 @@ pub(crate) struct StudioApp {
     pub(crate) show_deadlock_style_bar: bool,
     /// Active Composition sub-section (Textures / Backgrounds).
     pub(crate) comp_section: CompositionSection,
+    /// Animator → Physics: cloth settings of the Animator's model.
+    pub(crate) anim_physics: app::animator_physics::AnimatorPhysicsUi,
     /// Composition → Mod export settings and last result.
     pub(crate) mod_export: app::mod_export_ui::ModExportUi,
     /// Composition → Model: geometry editor.
@@ -646,9 +655,9 @@ pub(crate) fn vpk_entry_matches_filter(entry: &str, kind: &VpkFilterKind) -> boo
 }
 
 impl StudioApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>, mut cfg: PathsConfig) -> Self {
-        theme::install_fonts(&cc.egui_ctx);
-        theme::apply_theme(&cc.egui_ctx, theme::index_of(&cfg.theme));
+    pub(crate) fn new(egui_ctx: &egui::Context, gl: Option<&Arc<eframe::glow::Context>>, mut cfg: PathsConfig) -> Self {
+        theme::install_fonts(egui_ctx);
+        theme::apply_theme(egui_ctx, theme::index_of(&cfg.theme));
         if cfg.deadlock_dir.is_empty() {
             cfg.deadlock_dir = Path::new(&cfg.deadlock_vpk)
                 .ancestors()
@@ -666,7 +675,7 @@ impl StudioApp {
         }));
 
         let viewport_settings = Arc::new(Mutex::new(ViewportSettings::default()));
-        let viewport_renderer = cc.gl.as_ref().and_then(|gl| {
+        let viewport_renderer = gl.and_then(|gl| {
             match ViewportRenderer::new(gl, Arc::clone(&viewport_settings)) {
                 Ok(r) => Some(Arc::new(Mutex::new(r))),
                 Err(err) => {
@@ -678,15 +687,15 @@ impl StudioApp {
 
         // Separate studio renderers (Viewer Library preview, Composition Paint 3D, VPK Explorer preview).
         let (preview_settings, preview_renderer) =
-            init_studio_renderer(cc.gl.as_ref(), RenderMode::Shaded, "Preview viewport", &state);
+            init_studio_renderer(gl, RenderMode::Shaded, "Preview viewport", &state);
         let (paint_settings, paint_renderer) =
-            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Paint viewport", &state);
+            init_studio_renderer(gl, RenderMode::Deadlock, "Paint viewport", &state);
         let (vpk_preview_settings, vpk_preview_renderer) =
-            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "VPK preview viewport", &state);
+            init_studio_renderer(gl, RenderMode::Deadlock, "VPK preview viewport", &state);
         let (bg_settings, bg_renderer) =
-            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Background Builder viewport", &state);
+            init_studio_renderer(gl, RenderMode::Deadlock, "Background Builder viewport", &state);
         let (thumb_settings, thumb_renderer) =
-            init_studio_renderer(cc.gl.as_ref(), RenderMode::Deadlock, "Thumbnail renderer", &state);
+            init_studio_renderer(gl, RenderMode::Deadlock, "Thumbnail renderer", &state);
 
         let mut app = Self {
             render_fps: cfg.default_fps,
@@ -699,6 +708,9 @@ impl StudioApp {
             local_build_info,
             vpk_filter_kind: VpkFilterKind::Heroes,
             lib_category: LibCategory::Roster,
+            lib_anim_source: Default::default(),
+            preview_anim_source: Default::default(),
+            an_panel_open: true,
             roster: Default::default(),
             tools_ui: Default::default(),
             vpk_page: 0,
@@ -756,10 +768,11 @@ impl StudioApp {
             library_active_preset_slug: None,
             library_status: None,
             pending_editor_bg: None,
-            app_icon_tex: load_app_icon_texture(&cc.egui_ctx),
+            app_icon_tex: load_app_icon_texture(egui_ctx),
             pending_face_focus_glb: None,
             show_deadlock_style_bar: false,
             comp_section: CompositionSection::Model,
+            anim_physics: Default::default(),
             mod_export: Default::default(),
             model_editor: Default::default(),
             blend_skin: Default::default(),
@@ -783,7 +796,7 @@ impl StudioApp {
         app.sync_game_source();
         // Tools the program installed itself (tools/) are found without any PATH.
         tools::set_root(&app.root());
-        app.adopt_bundled_tools(false);
+        app.adopt_bundled_tools(&[]);
 
         let first_scene = app.state.lock().unwrap().scenes.first().cloned();
         let first_glb = app.state.lock().unwrap().local_glbs.first().cloned();
@@ -804,11 +817,15 @@ impl StudioApp {
 
 fn main() -> eframe::Result<()> {
     let cfg = load_paths_config();
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([1480.0, 920.0])
-        .with_min_inner_size([1100.0, 680.0])
-        .with_maximized(true)
-        .with_title("SourceOpenFilm");
+    use app::splash::{BootApp, MAIN_MIN_SIZE, MAIN_SIZE, SPLASH_SIZE};
+    // The splash opens small and frameless, then becomes the main window.
+    let splash = app::splash::enabled();
+    let mut viewport = if splash {
+        egui::ViewportBuilder::default().with_inner_size(SPLASH_SIZE).with_decorations(false)
+    } else {
+        egui::ViewportBuilder::default().with_inner_size(MAIN_SIZE).with_min_inner_size(MAIN_MIN_SIZE).with_maximized(true)
+    }
+    .with_title("SourceOpenFilm");
     if let Some(icon) = load_window_icon() {
         viewport = viewport.with_icon(icon);
     }
@@ -816,13 +833,14 @@ fn main() -> eframe::Result<()> {
         viewport,
         renderer: eframe::Renderer::Glow,
         depth_buffer: 24,
+        centered: splash,
         ..Default::default()
     };
 
     eframe::run_native(
         "SourceOpenFilm",
         options,
-        Box::new(move |cc| Ok(Box::new(StudioApp::new(cc, cfg)))),
+        Box::new(move |cc| Ok(Box::new(BootApp::new(cc, cfg, splash)))),
     )
 }
 

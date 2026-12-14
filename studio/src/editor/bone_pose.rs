@@ -5,6 +5,7 @@
 //! axes (trackball feel), converted into the bone-local delta the timeline stores.
 
 use super::{EditorState, SelectedEditorKey};
+use eframe::egui;
 use crate::viewport3d::{eval_bone_delta, BonePoseDelta};
 use glam::{EulerRot, Quat, Vec3};
 
@@ -15,6 +16,73 @@ pub enum MouseMode {
     Camera,
     /// Left drag on the model poses the nearest joint.
     Bones,
+}
+
+/// What a left drag does in the Editor viewport. One exclusive choice built on
+/// `move_model_mode` + `mouse_mode`, so "move" and "pose" are never on together.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ViewportTool {
+    /// Orbit the camera (click a model to select its channel).
+    Camera,
+    /// Move the selected model (transform gizmo).
+    Move,
+    /// Pose the nearest joint.
+    Pose,
+}
+
+impl ViewportTool {
+    pub const ALL: [ViewportTool; 3] = [ViewportTool::Camera, ViewportTool::Move, ViewportTool::Pose];
+
+    /// Keyboard shortcut (no modifiers).
+    pub fn key(self) -> egui::Key {
+        match self {
+            ViewportTool::Camera => egui::Key::V,
+            ViewportTool::Move => egui::Key::G,
+            ViewportTool::Pose => egui::Key::P,
+        }
+    }
+
+    /// Shortcut as shown in tooltips.
+    pub fn key_label(self) -> &'static str {
+        match self {
+            ViewportTool::Camera => "V",
+            ViewportTool::Move => "G",
+            ViewportTool::Pose => "P",
+        }
+    }
+}
+
+impl EditorState {
+    pub fn viewport_tool(&self) -> ViewportTool {
+        if self.mouse_mode == MouseMode::Bones {
+            ViewportTool::Pose
+        } else if self.move_model_mode {
+            ViewportTool::Move
+        } else {
+            ViewportTool::Camera
+        }
+    }
+
+    pub fn set_viewport_tool(&mut self, tool: ViewportTool) {
+        self.move_model_mode = tool == ViewportTool::Move;
+        self.mouse_mode = if tool == ViewportTool::Pose { MouseMode::Bones } else { MouseMode::Camera };
+    }
+}
+
+/// V / G / P pick the viewport tool (no modifiers, no text focus).
+pub fn handle_viewport_tool_shortcuts(ctx: &egui::Context, ed: &mut EditorState) {
+    if ctx.wants_keyboard_input() {
+        return;
+    }
+    let hit = ctx.input(|i| {
+        if i.modifiers.any() {
+            return None;
+        }
+        ViewportTool::ALL.into_iter().find(|t| i.key_pressed(t.key()))
+    });
+    if let Some(t) = hit {
+        ed.set_viewport_tool(t);
+    }
 }
 
 /// Maximum total rotation (degrees) away from the rest pose for a bone.
@@ -124,6 +192,19 @@ mod tests {
         let small = BonePoseDelta { rot_deg: [20.0, 5.0, 0.0], pos_offset: [0.0; 3] };
         let s = limit_delta("finger_index_1_L", small);
         assert!((s.rot_deg[0] - 20.0).abs() < 1e-3 && (s.rot_deg[1] - 5.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn viewport_tools_are_exclusive() {
+        let mut ed = EditorState::default();
+        assert_eq!(ed.viewport_tool(), ViewportTool::Camera);
+        ed.set_viewport_tool(ViewportTool::Move);
+        assert!(ed.move_model_mode && ed.mouse_mode == MouseMode::Camera);
+        ed.set_viewport_tool(ViewportTool::Pose);
+        assert!(!ed.move_model_mode && ed.mouse_mode == MouseMode::Bones);
+        assert_eq!(ed.viewport_tool(), ViewportTool::Pose);
+        ed.set_viewport_tool(ViewportTool::Camera);
+        assert!(!ed.move_model_mode && ed.mouse_mode == MouseMode::Camera);
     }
 
     #[test]

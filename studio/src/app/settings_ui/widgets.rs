@@ -58,6 +58,15 @@ pub(crate) fn tool_check_status(i18n: &I18n, st: &ToolStatus) -> (Tone, String, 
     }
 }
 
+/// Like [`tool_check_status`] for a tool the program works without: a missing
+/// one is noted, not warned about.
+pub(crate) fn optional_tool_status(i18n: &I18n, st: &ToolStatus) -> (Tone, String, bool) {
+    match st {
+        ToolStatus::Missing(_) => (Tone::Neutral, i18n.t("tools_status_optional"), false),
+        _ => tool_check_status(i18n, st),
+    }
+}
+
 /// Checklist row: status dot, name, role and a status badge; below it (when
 /// open) the path field, the hint if not ready and `extra` controls.
 ///

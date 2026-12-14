@@ -10,16 +10,22 @@ use crate::icons::{self, Icon};
 use crate::theme::{self, radius, size, space};
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 
-/// One tab: value, icon and (already translated) label.
+/// One tab: value, icon and (already translated) label, optional tooltip.
 pub struct Tab<T> {
     pub value: T,
     pub icon: Icon,
     pub label: String,
+    pub tip: Option<String>,
 }
 
 impl<T> Tab<T> {
     pub fn new(value: T, icon: Icon, label: impl Into<String>) -> Self {
-        Self { value, icon, label: label.into() }
+        Self { value, icon, label: label.into(), tip: None }
+    }
+    /// Hover text (replaces the label tooltip of icon-only segments).
+    pub fn tip(mut self, tip: impl Into<String>) -> Self {
+        self.tip = Some(tip.into());
+        self
     }
 }
 
@@ -46,6 +52,9 @@ pub enum SegWidth {
     Fill,
     /// Each segment is as wide as its content.
     Natural,
+    /// The selected segment shows icon + label at its natural width; the others
+    /// share the rest as icon-only segments (narrow panels).
+    Selected,
 }
 
 /// Low-level segmented control. Returns the clicked value (also when the
@@ -69,6 +78,14 @@ pub fn segmented_ex<T: PartialEq + Copy>(
             let w = (ui.available_width() - TRACK_PAD * 2.0) / n as f32;
             vec![w.max(size::CONTROL); n]
         }
+        SegWidth::Selected => {
+            let avail = ui.available_width() - TRACK_PAD * 2.0;
+            let sel = tabs.iter().position(|t| Some(t.value) == current);
+            let sel_w = sel.map(|i| seg_width(ui, &tabs[i], false, true)).unwrap_or(0.0);
+            let others = n - usize::from(sel.is_some());
+            let rest = ((avail - sel_w) / others.max(1) as f32).max(size::CONTROL);
+            (0..n).map(|i| if Some(i) == sel { sel_w } else { rest }).collect()
+        }
     };
     let total = widths.iter().sum::<f32>() + TRACK_PAD * 2.0;
     let (track, _) = ui.allocate_exact_size(Vec2::new(total, height), Sense::hover());
@@ -88,10 +105,11 @@ pub fn segmented_ex<T: PartialEq + Copy>(
         x += widths[i];
         let id = ui.id().with(("seg", track.min.x as i32, track.min.y as i32, i));
         let mut resp = ui.interact(r, id, Sense::click());
-        if icon_only || !show_icons {
-            if icon_only {
-                resp = resp.on_hover_text(&t.label);
-            }
+        let seg_icon_only = icon_only || (width == SegWidth::Selected && Some(t.value) != current);
+        if let Some(tip) = &t.tip {
+            resp = resp.on_hover_text(tip);
+        } else if seg_icon_only {
+            resp = resp.on_hover_text(&t.label);
         }
         if resp.clicked() {
             clicked = Some(t.value);
@@ -121,7 +139,7 @@ pub fn segmented_ex<T: PartialEq + Copy>(
         let ink = if selected { theme::TEXT_PRIMARY() } else { theme::TEXT_MUTED() };
         let icon_tint = if selected { theme::ACCENT_BLUE() } else { ink };
         let clip = painter.with_clip_rect(r.shrink(2.0));
-        if icon_only {
+        if icon_only || (width == SegWidth::Selected && !selected) {
             let ir = Rect::from_center_size(r.center(), Vec2::splat(size::ICON_MD));
             icons::image(ui.ctx(), t.icon, size::ICON_MD, icon_tint).paint_at(ui, ir);
             continue;
@@ -168,6 +186,11 @@ pub fn tab_bar<T: PartialEq + Copy>(ui: &mut egui::Ui, id_salt: &str, current: T
         segmented_ex(ui, Some(current), tabs, SegWidth::Fill, false, true, size::CONTROL)
     } else if avail / n >= need_no_icon {
         segmented_ex(ui, Some(current), tabs, SegWidth::Fill, false, false, size::CONTROL)
+    } else if tabs.iter().find(|t| t.value == current).is_some_and(|t| {
+        avail >= seg_width(ui, t, false, true) + (n - 1.0) * size::CONTROL * 1.25
+    }) {
+        // Narrow: keep the current tab readable, the others as icons.
+        segmented_ex(ui, Some(current), tabs, SegWidth::Selected, false, true, size::CONTROL)
     } else if avail / n >= size::CONTROL {
         segmented_ex(ui, Some(current), tabs, SegWidth::Fill, true, false, size::CONTROL)
     } else {

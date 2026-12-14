@@ -1,6 +1,7 @@
 //! Zero-copy glTF/GLB buffer & accessor decoding (`AccView`), static map material batching,
 //! bounded worker-pool texture decoding, and automatic hero facial landmark detection.
 
+use super::follow;
 use super::*;
 
 pub(super) fn read_gltf_buffers(doc: &Gltf, base_path: &Path) -> Result<Vec<Vec<u8>>, String> {
@@ -112,6 +113,7 @@ pub(super) fn merge_animations_from_gltf(scene: &mut GpuScene, path: &Path) -> R
             name: unique_name,
             duration,
             gltf_anim_idx: None,
+            sofanim: None,
             channels: Some(channels),
             facial_track: None,
         });
@@ -321,6 +323,12 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     };
 
     let base_dir = path.parent().unwrap_or(Path::new("."));
+    // Read before the buffers are dropped; only face rules need them.
+    let game_morphs = if super::face_keys::face_spec_for(path).is_some() {
+        super::face_keys::GameMorphs::read(&anim_source.doc, |i| anim_source.buffer_slice(i))
+    } else {
+        Default::default()
+    };
 
     // 1. Collect unique albedo, ORM, emissive, normal, and companion lightmap/material-layer texture jobs
     //    (decoded AFTER freeing huge .bin buffers).
@@ -659,6 +667,22 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 _ => (alpha_mode, alpha_cutoff),
             };
             let img_idx = recipe.and_then(|r| r.layer2_img_idx).or(img_idx);
+            // Hero glows and clear glass need the game's blend mode, which glTF cannot express.
+            let (mut alpha_mode, mut alpha_cutoff, mut base_color) = (alpha_mode, alpha_cutoff, base_color);
+            if skin_idx.is_some() && !batch_static_map {
+                match super::hero_blend::of(&mat) {
+                    super::hero_blend::HeroBlend::Additive => (alpha_mode, alpha_cutoff) = (3, 1.0),
+                    super::hero_blend::HeroBlend::ClearGlass => {
+                        alpha_mode = 2;
+                        base_color[3] *= super::hero_blend::CLEAR_GLASS_ALPHA;
+                    }
+                    super::hero_blend::HeroBlend::GooHead => {
+                        alpha_mode = 2;
+                        base_color[3] *= super::hero_blend::GOO_HEAD_ALPHA;
+                    }
+                    super::hero_blend::HeroBlend::AsExported => {}
+                }
+            }
             let is_glass = recipe
                 .map(|r| r.is_glass)
                 .unwrap_or_else(|| mat_name.to_ascii_lowercase().contains("glass_structure_trans"));
@@ -1082,6 +1106,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
                 name,
                 duration,
                 gltf_anim_idx: Some(idx),
+                sofanim: None,
                 channels: None,
                 facial_track: None,
             });
@@ -1253,7 +1278,11 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     // Calibrate facial rig anchor, primitive roles, and anatomical 3D landmarks directly
     // from each hero's own head/eye/brow geometry (works on Haze, Necro, Chessmaster, Abrams, etc.).
     let mut face_cal = FaceCalibration::default();
-    if let Some(&head_node) = node_by_name.get("head") {
+    let face_node = super::face_keys::face_spec_for(path)
+        .and_then(|s| s.bone)
+        .and_then(|b| node_by_name.get(&b).copied())
+        .or_else(|| node_by_name.get("head").copied());
+    if let Some(head_node) = face_node {
         let head_origin = static_world_mats[head_node].transform_point3(Vec3::ZERO);
         face_cal.head_origin = head_origin;
         if let Some(skin0) = skins.first() {
@@ -1362,7 +1391,7 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
             let is_rigid_accessory = [
                 "glass", "goggle", "visor", "hat", "helmet", "scarf", "backpack", "bag",
                 "clock", "weapon", "gun", "smoke", "fx", "earring", "clothes", "upper",
-                "lower", "board", "piece", "satchel", "collar", "cape",
+                "lower", "board", "piece", "satchel", "collar", "cape", "glow",
             ]
             .iter()
             .any(|k| mat_low.contains(k) || node_low.contains(k));
@@ -1671,16 +1700,58 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
     let map_fog = map_fog.or_else(|| skybox_faces.as_deref().map(sky_haze_fog));
 
     // ARKit shape keys from the hero's own head (deadlockrigs face rules).
-    let face_key_names = match (node_by_name.get("head"), skins.first()) {
-        (Some(&head), Some(skin0)) => {
+    let face_key_names = match (face_node, skins.first()) {
+        (Some(head), Some(skin0)) => {
             let names: Vec<String> = nodes.iter().map(|n| n.name.clone()).collect();
-            let origin = static_world_mats[head].transform_point3(Vec3::ZERO);
             let parents: Vec<Option<usize>> = nodes.iter().map(|n| n.parent).collect();
-            super::face_keys::attach_face_morphs(path, &mut primitives, &names, &parents, &skin0.joints, head, origin)
+            super::face_keys::attach_face_morphs(path, &mut primitives, &names, &parents, &skin0.joints, head, &static_world_mats, &game_morphs)
         }
         _ => Vec::new(),
     };
 
+    face_cal.bone_keys = !face_key_names.is_empty() && super::face_keys::uses_bone_keys(path);
+
+    let joints: Vec<usize> = skins.iter().flat_map(|s| s.joints.iter().copied()).collect();
+    if let Some(marks) = super::face_marks::for_glb(path) {
+        face_cal.set_marks(marks);
+    }
+    face_cal.has_mouth = super::face_marks::has_mouth(path);
+    face_cal.has_eyes = super::face_marks::has_eyes(path);
+    if !face_cal.has_mouth {
+        for p in &mut primitives {
+            p.face_morph.retain(|(k, _)| face_key_names.get(*k as usize).is_some_and(|n| !super::face_marks::is_mouth_key(n)));
+        }
+    }
+    // Paige's teeth for the heads that have a mouth and none of their own.
+    let mut decoded_textures = decoded_textures;
+    if let Some(head) = face_node.filter(|_| face_cal.has_mouth) {
+        let jaw = ["jaw_0", "jaw"].iter().find_map(|n| node_by_name.get(*n)).map(|&n| static_world_mats[n].transform_point3(Vec3::ZERO));
+        let head_origin = static_world_mats[head].transform_point3(Vec3::ZERO);
+        if let Some((teeth, texture)) = super::donor_teeth::build(path, &primitives, &face_key_names, head_origin, jaw) {
+            primitives.push(teeth);
+            decoded_textures.push(texture);
+        }
+    }
+
+    let mut followers = follow::find_followers(&nodes, &node_by_name, &joints, &static_world_mats);
+    // How the game holds the weapons, from the first frame of an idle clip.
+    let idle = ["primary_stand_idle", "primary_idle", "idle_loadout"]
+        .iter()
+        .find_map(|hint| animations.iter().find(|a: &&LoadedAnim| a.name.to_ascii_lowercase().contains(hint)))
+        .and_then(|a| {
+            let (channels, duration) = decode_anim_channels(&anim_source, a.gltf_anim_idx?, a.duration)?;
+            Some(LoadedAnim { duration, channels: Some(channels), ..a.clone() })
+        });
+    let grips = idle.filter(|_| keep_anim_source).map_or_else(Vec::new, |idle| {
+        let pose = evaluate_nodes_raw(&nodes, &topo_order, Some(&idle), 0.0, None, None, &[], None);
+        follow::find_grips(&nodes, &node_by_name, &joints, &pose)
+    });
+    // A weapon in a grip is not also carried as a loose prop.
+    let held: HashSet<usize> = grips.iter().flat_map(|g| g.nodes.iter().map(|n| n.0)).collect();
+    for f in &mut followers {
+        f.nodes.retain(|n| !held.contains(n));
+    }
+    followers.retain(|f| !f.nodes.is_empty());
     Ok(CpuScene {
         face_key_names,
         textures: decoded_textures,
@@ -1689,6 +1760,8 @@ pub(super) fn load_cpu_scene(path: &Path, max_tex_dim: u32, load_animations: boo
         node_by_name,
         topo_order,
         skins,
+        followers,
+        grips,
         animations,
         anim_by_name,
         anim_source: if keep_anim_source {

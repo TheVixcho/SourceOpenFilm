@@ -54,6 +54,9 @@ pub fn sheet<R>(
                     ui.add_space(space::MD);
                     egui::ScrollArea::vertical()
                         .max_height(screen.height() * 0.8)
+                        // Content that grows after the first frame (progress
+                        // bars) would otherwise stay clipped at that height.
+                        .min_scrolled_height(screen.height() * 0.8)
                         .auto_shrink([false, true])
                         .show(ui, |ui| body(ui))
                         .inner
